@@ -654,3 +654,62 @@ it('records POS invoice with relative time ago on POS history, collections, and 
         ->assertSee('25,000')
         ->assertSee('ago');
 });
+
+it('hides inactive products from POS catalog and search and blocks selling them', function () {
+    $branch = Location::factory()->brandShop()->create(['name' => 'Cox Active Branch']);
+    $manager = User::factory()->create([
+        'email_verified_at' => now(),
+        'status' => 'active',
+        'branch_id' => $branch->id,
+    ]);
+    $manager->assignRole('Outlet Manager');
+    $manager->givePermissionTo(['pos.access', 'sales-invoices.manage']);
+
+    $activeProduct = Product::factory()->create([
+        'name' => 'Active Galaxy Phone',
+        'sale_price' => 20000,
+        'status' => 'active',
+    ]);
+    $inactiveProduct = Product::factory()->inactive()->create([
+        'name' => 'Inactive Hidden Phone',
+        'sale_price' => 18000,
+    ]);
+
+    $activeUnit = Unit::factory()->for($activeProduct)->create(['quantity' => 8]);
+    $inactiveUnit = Unit::factory()->for($inactiveProduct)->create(['quantity' => 8]);
+    stockAtLocation($activeUnit, 8, $branch->id);
+    stockAtLocation($inactiveUnit, 8, $branch->id);
+
+    // 1. Restricted branch manager does not see inactive products on POS page or search
+    $this->actingAs($manager)
+        ->get(route('pos.index'))
+        ->assertOk()
+        ->assertSee('Active Galaxy Phone')
+        ->assertDontSee('Inactive Hidden Phone');
+
+    $this->actingAs($manager)
+        ->getJson(route('pos.search-units', ['search' => 'Phone']))
+        ->assertOk()
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $activeUnit->id);
+
+    // 2. Super Admin also does not see inactive products in POS search
+    actingAsSuperAdmin();
+    $this->getJson(route('pos.search-units', ['location_id' => $branch->id, 'search' => 'Inactive Hidden Phone']))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    // 3. Direct POST with an inactive product's unit_id is rejected without creating an invoice or reducing stock
+    $this->actingAs($manager)
+        ->post(route('pos.store'), [
+            'location_id' => $branch->id,
+            'paid_amount' => 18000,
+            'items' => [
+                ['unit_id' => $inactiveUnit->id, 'quantity' => 1, 'unit_price' => 18000, 'discount' => 0],
+            ],
+        ])
+        ->assertSessionHasErrors('items.0.unit_id');
+
+    expect(SalesInvoice::count())->toBe(0)
+        ->and(StockService::saleableQuantitiesAt($branch->id)[$inactiveUnit->id] ?? 0)->toBe(8);
+});
