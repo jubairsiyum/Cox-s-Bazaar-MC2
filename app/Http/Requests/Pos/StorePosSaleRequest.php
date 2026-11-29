@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\Pos;
 
 use App\Models\SalesInvoice;
+use App\Models\Unit;
 use App\Services\CustomerResolver;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
@@ -74,6 +75,31 @@ class StorePosSaleRequest extends FormRequest
             function (Validator $validator): void {
                 if ($validator->errors()->isNotEmpty()) {
                     return;
+                }
+
+                $items = (array) $this->input('items', []);
+                $unitIds = collect($items)->pluck('unit_id')->filter()->map(fn (mixed $id): int => (int) $id)->all();
+                if ($unitIds !== []) {
+                    $units = Unit::query()
+                        ->with('product:id,name,storage,color,status')
+                        ->whereIn('id', $unitIds)
+                        ->get()
+                        ->keyBy('id');
+
+                    foreach ($items as $index => $item) {
+                        $unit = $units->get((int) ($item['unit_id'] ?? 0));
+                        if (! $unit || ! $unit->product || ! $unit->product->isActive()) {
+                            $productName = $unit?->displayName() ?? 'Selected product';
+                            $validator->errors()->add(
+                                "items.{$index}.unit_id",
+                                "{$productName} is inactive and cannot be sold."
+                            );
+                        }
+                    }
+
+                    if ($validator->errors()->isNotEmpty()) {
+                        return;
+                    }
                 }
 
                 $name = $this->input('customer_name');

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Enums\LocationType;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
 use App\Exceptions\DayClosedException;
@@ -384,8 +383,8 @@ class SalesOrderController extends Controller
 
     /**
      * Unit ids holding stock rows at the location, read the same way
-     * resolveLocationStock() reads them: a warehouse also holds the unassigned
-     * opening movements.
+     * resolveLocationStock() reads them: only the Main Warehouse also holds
+     * the unassigned opening movements.
      */
     private static function stockedUnitIdsQuery(Location $location): Builder
     {
@@ -394,7 +393,7 @@ class SalesOrderController extends Controller
             ->where(function (Builder $query) use ($location): void {
                 $query->where('location_id', $location->id)
                     ->when(
-                        $location->type === LocationType::Warehouse,
+                        StockService::holdsCentralPool($location->id),
                         fn (Builder $inner) => $inner->orWhereNull('location_id')
                     );
             });
@@ -409,8 +408,7 @@ class SalesOrderController extends Controller
             return (int) $unit->quantity;
         }
 
-        $location = Location::query()->find($locationId);
-        $isWarehouse = $location?->type === LocationType::Warehouse;
+        $holdsCentralPool = StockService::holdsCentralPool($locationId);
 
         // Check whether any location-specific movements exist for this unit across the system
         $hasAnyLocationMovements = StockMovement::query()
@@ -425,11 +423,11 @@ class SalesOrderController extends Controller
         }
 
         // Location-specific movements exist:
-        // For a warehouse, sum warehouse movements plus unassigned opening movements.
-        // For non-warehouse locations, sum movements for this specific location.
+        // For the Main Warehouse, sum warehouse movements plus unassigned opening movements.
+        // For other branches/locations, sum movements for this specific location only.
         $hasLocationMovements = StockMovement::query()
             ->where('unit_id', $unit->id)
-            ->when($isWarehouse, function ($query) use ($locationId) {
+            ->when($holdsCentralPool, function ($query) use ($locationId) {
                 $query->where(function ($q) use ($locationId) {
                     $q->where('location_id', $locationId)
                         ->orWhereNull('location_id');
@@ -440,12 +438,12 @@ class SalesOrderController extends Controller
             ->exists();
 
         if (! $hasLocationMovements) {
-            return $isWarehouse ? (int) $unit->quantity : 0;
+            return $holdsCentralPool ? (int) $unit->quantity : 0;
         }
 
         $stock = (int) StockMovement::query()
             ->where('unit_id', $unit->id)
-            ->when($isWarehouse, function ($query) use ($locationId) {
+            ->when($holdsCentralPool, function ($query) use ($locationId) {
                 $query->where(function ($q) use ($locationId) {
                     $q->where('location_id', $locationId)
                         ->orWhereNull('location_id');

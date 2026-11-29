@@ -23,6 +23,7 @@ use App\Services\MoneyMath;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -161,12 +162,22 @@ class PosController extends Controller
                 // Concurrency: sort unit IDs and lock rows in consistent order to prevent deadlocks & race conditions
                 $unitIds = collect($validated['items'])->pluck('unit_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
                 $lockedUnits = Unit::query()
-                    ->with('product:id,sale_price')
+                    ->with('product:id,name,status,sale_price')
                     ->whereIn('id', $unitIds)
                     ->orderBy('id')
                     ->lockForUpdate()
                     ->get()
                     ->keyBy('id');
+
+                foreach ($validated['items'] as $index => $item) {
+                    $lockedUnit = $lockedUnits->get((int) $item['unit_id']);
+                    if (! $lockedUnit || ! $lockedUnit->product || ! $lockedUnit->product->isActive()) {
+                        $productName = $lockedUnit?->displayName() ?? 'Selected product';
+                        throw ValidationException::withMessages([
+                            "items.{$index}.unit_id" => "{$productName} is inactive and cannot be sold.",
+                        ]);
+                    }
+                }
 
                 $canOverridePrice = $user->isSuperAdmin() || $user->can('pos.override-price');
                 $cartDiscount = MoneyMath::clean((string) ($validated['cart_discount'] ?? '0.00'));
@@ -320,6 +331,7 @@ class PosController extends Controller
                 'product:id,name,barcode,sale_price,brand_id,photo,storage,color',
                 'product.brand:id,name,logo',
             ])
+            ->whereHas('product', fn (Builder $p) => $p->active())
             ->search($term)
             ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
             ->limit($term === '' ? 80 : 30);

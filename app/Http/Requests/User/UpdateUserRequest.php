@@ -56,7 +56,15 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
-            'supplier_name' => [Rule::requiredIf(fn (): bool => $this->hasSupplierRole()), 'string', 'max:255'],
+            'supplier_name' => [
+                'string',
+                'max:255',
+                Rule::when(
+                    $this->hasSupplierRole(),
+                    ['required'],
+                    ['nullable'],
+                ),
+            ],
         ];
     }
 

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\SalesOrderController;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
@@ -515,6 +516,30 @@ it('offers unassigned opening stock in the warehouse picker', function () {
         ->assertJsonCount(1, 'units')
         ->assertJsonPath('units.0.id', (int) $openingOnly->id)
         ->assertJsonPath('units.0.quantity', 4);
+});
+
+it('does not expose central-pool opening stock to a secondary warehouse branch in sales orders', function () {
+    actingAsSuperAdmin();
+
+    $mainWarehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $secondaryWarehouse = Location::factory()->warehouse()->create(['name' => 'Secondary Warehouse']);
+    $otherBranch = Location::factory()->brandShop()->create(['name' => 'Other Outlet']);
+
+    $centralOnly = Unit::factory()->create([
+        'quantity' => 8,
+        'product_id' => Product::factory()->create(['name' => 'Central Only Item', 'storage' => null, 'color' => null])->id,
+    ]);
+    StockMovement::factory()->create(['unit_id' => $centralOnly->id, 'location_id' => $mainWarehouse->id, 'quantity' => 2]);
+
+    $seededAtOther = Unit::factory()->create(['quantity' => 5]);
+    StockMovement::factory()->create(['unit_id' => $seededAtOther->id, 'location_id' => $otherBranch->id, 'quantity' => 5]);
+
+    $this->get(route('sales-orders.search-units', ['location_id' => $secondaryWarehouse->id]))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    expect(SalesOrderController::resolveLocationStock($centralOnly, $mainWarehouse->id))->toBe(10)
+        ->and(SalesOrderController::resolveLocationStock($centralOnly, $secondaryWarehouse->id))->toBe(0);
 });
 
 it('returns the stock of the requested units at the selected location', function () {
