@@ -94,7 +94,12 @@
             {{-- Invoice No & Date --}}
             <td class="py-3.5 pr-4 whitespace-nowrap">
               <span class="font-bold text-ink">{{ $inv['invoice_no'] }}</span>
-              <span class="block text-[11px] text-muted">{{ $inv['date'] }}</span>
+              <span class="block text-[11px] text-muted">
+                {{ $inv['date'] }}
+                @if (!empty($inv['date_iso']))
+                  <span class="text-brand-500 font-medium"> · {{ \Illuminate\Support\Carbon::parse($inv['date_iso'])->diffForHumans() }}</span>
+                @endif
+              </span>
             </td>
 
             {{-- Retailer & Location --}}

@@ -242,7 +242,7 @@
         />
       </div>
       <div class="flex flex-col">
-        @if ($isOutletScope)
+        @if ($isOutletScope || ($isSingleWarehouseScope ?? false))
           <x-dashboard.stat-card 
             title="Today's Collection" 
             :amount="$todayCollection" 
@@ -255,12 +255,12 @@
           />
         @else
           <x-dashboard.stat-card 
-            title="Collection from Branches" 
-            :amount="(float) ($networkPayable['today_sent_to_hq'] ?? 0)" 
-            :change="(int) ($networkPayable['progress_pct'] ?? 0)" 
+            :title="($todayWarehouseCollection ?? 0) > 0 ? 'HQ & Branch Collections' : 'Collection from Branches'" 
+            :amount="(float) ($hqCollectionAmount ?? ($networkPayable['today_sent_to_hq'] ?? 0))" 
+            :change="(int) ($networkPayable['progress_pct'] ?? (($todayWarehouseCollection ?? 0) > 0 ? 100 : 0))" 
             :progress="true"
             :caption="$hqCollectionCaption" 
-            :href="route('account-transfers.index')"
+            :href="($todayWarehouseCollection ?? 0) > 0 ? route('collections.index') : route('account-transfers.index')"
             icon="wallet"
             class="rv mv-blur lift"
             style="--i:2; --stagger:160ms; --d:80ms"

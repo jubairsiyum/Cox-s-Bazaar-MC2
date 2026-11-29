@@ -250,3 +250,58 @@ it('paginates the collections list', function () {
         ->assertSee('Showing', false)
         ->assertSee('<strong>26</strong> records', false);
 });
+
+it('filters collections by source, customer, walk-in, date range, and per_page', function () {
+    actingAsSuperAdmin();
+
+    $unit = stockRowFor('Galaxy A55');
+    $customer = Customer::factory()->create(['name' => 'Cox Telecom']);
+    $otherCustomer = Customer::factory()->create(['name' => 'Teknaf Mobile']);
+
+    $posWalkinToday = distributorInvoice($unit, [
+        'customer_id' => null,
+        'sales_order_id' => null,
+        'invoice_date' => Carbon::create(2026, 11, 20, 14, 0),
+    ]);
+    $orderNamedOld = distributorInvoice($unit, [
+        'customer_id' => $customer->id,
+        'sales_order_id' => SalesOrder::factory()->create(['customer_id' => $customer->id])->id,
+        'invoice_date' => Carbon::create(2026, 11, 10, 10, 0),
+    ]);
+    $orderOther = distributorInvoice($unit, [
+        'customer_id' => $otherCustomer->id,
+        'sales_order_id' => SalesOrder::factory()->create(['customer_id' => $otherCustomer->id])->id,
+        'invoice_date' => Carbon::create(2026, 11, 20, 16, 0),
+    ]);
+
+    $this->get(route('collections.index', ['source' => 'pos']))
+        ->assertOk()
+        ->assertSee($posWalkinToday->invoice_no)
+        ->assertDontSee($orderNamedOld->invoice_no);
+
+    $this->get(route('collections.index', ['source' => 'order']))
+        ->assertOk()
+        ->assertSee($orderNamedOld->invoice_no)
+        ->assertDontSee($posWalkinToday->invoice_no);
+
+    $this->get(route('collections.index', ['customer_id' => 'walkin']))
+        ->assertOk()
+        ->assertSee($posWalkinToday->invoice_no)
+        ->assertDontSee($orderNamedOld->invoice_no);
+
+    $this->get(route('collections.index', ['customer_id' => $customer->id]))
+        ->assertOk()
+        ->assertSee($orderNamedOld->invoice_no)
+        ->assertDontSee($posWalkinToday->invoice_no)
+        ->assertDontSee($orderOther->invoice_no);
+
+    $this->get(route('collections.index', [
+        'date_from' => '2026-11-20',
+        'date_to' => '2026-11-20',
+        'per_page' => 10,
+    ]))
+        ->assertOk()
+        ->assertSee($posWalkinToday->invoice_no)
+        ->assertSee($orderOther->invoice_no)
+        ->assertDontSee($orderNamedOld->invoice_no);
+});

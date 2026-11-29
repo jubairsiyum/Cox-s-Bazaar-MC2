@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesPaymentStatus;
 use App\Services\NumberingService;
+use App\Services\SalesScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -163,11 +164,56 @@ class SalesInvoice extends Model
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($term) {
-            $q->where('invoice_no', 'like', "%{$term}%")
-                ->orWhere('note', 'like', "%{$term}%")
-                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$term}%"))
-                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"));
+        $needle = trim($term);
+
+        return $query->where(function (Builder $q) use ($needle) {
+            $q->where('invoice_no', 'like', "%{$needle}%")
+                ->orWhere('note', 'like', "%{$needle}%")
+                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('items.unit.product', fn (Builder $p) => $p->where('name', 'like', "%{$needle}%"));
+
+            if (str_contains(strtolower($needle), 'walk')) {
+                $q->orWhereNull('customer_id');
+            }
         });
+    }
+
+    /**
+     * Apply the shared sales list/report filters (source, search, customer/walk-in,
+     * document status, payment status, date range, and branch scope).
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public function scopeApplyFilters(Builder $query, array $filters, ?User $user = null): Builder
+    {
+        $source = trim((string) ($filters['source'] ?? ''));
+        $search = trim((string) ($filters['search'] ?? ''));
+        $customer = trim((string) ($filters['customer_id'] ?? ''));
+        $status = trim((string) ($filters['status'] ?? ''));
+        $paymentStatus = trim((string) ($filters['payment_status'] ?? ''));
+        $dateFrom = trim((string) ($filters['date_from'] ?? ''));
+        $dateTo = trim((string) ($filters['date_to'] ?? ''));
+        $location = trim((string) ($filters['location_id'] ?? ''));
+
+        $query
+            ->when($source === 'pos', fn (Builder $q) => $q->whereNull('sales_order_id'))
+            ->when($source === 'order', fn (Builder $q) => $q->whereNotNull('sales_order_id'))
+            ->when($search !== '', fn (Builder $q) => $q->search($search))
+            ->when($customer === 'walkin', fn (Builder $q) => $q->whereNull('customer_id'))
+            ->when($customer !== '' && $customer !== 'walkin' && (int) $customer > 0, fn (Builder $q) => $q->where('customer_id', (int) $customer))
+            ->when($status !== '', fn (Builder $q) => $q->where('status', $status))
+            ->when($paymentStatus !== '', fn (Builder $q) => $q->where('payment_status', $paymentStatus))
+            ->when($dateFrom !== '', fn (Builder $q) => $q->where('invoice_date', '>=', $dateFrom.' 00:00:00'))
+            ->when($dateTo !== '', fn (Builder $q) => $q->where('invoice_date', '<=', $dateTo.' 23:59:59'));
+
+        if ($user !== null) {
+            $query = SalesScope::scopeQuery($query, $user);
+        }
+
+        return $query->when(
+            $location !== '' && (int) $location > 0 && ($user === null || ! SalesScope::isRestricted($user)),
+            fn (Builder $q) => $q->where('location_id', (int) $location)
+        );
     }
 }

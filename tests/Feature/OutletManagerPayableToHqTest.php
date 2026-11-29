@@ -324,7 +324,7 @@ it('displays account transfers in the unified transactions page and filters by t
         ->assertDontSee('INC-TEST-888');
 });
 
-it('only aggregates retail branch sales and excludes central warehouse sales on All Network view', function () {
+it('aggregates all branch and warehouse sales on All Network view for super admin', function () {
     $admin = User::factory()->create(['status' => 'active']);
     $admin->assignRole('Super Admin');
 
@@ -341,7 +341,7 @@ it('only aggregates retail branch sales and excludes central warehouse sales on 
         'invoice_date' => $today,
     ]);
 
-    // Central warehouse wholesale: 80,000
+    // Central warehouse sale: 80,000
     SalesInvoice::factory()->posted()->create([
         'location_id' => $warehouse->id,
         'grand_total' => 80000,
@@ -349,18 +349,18 @@ it('only aggregates retail branch sales and excludes central warehouse sales on 
         'invoice_date' => $today,
     ]);
 
-    // 1. All Network view shows ONLY branch sales (15,000) on Today's Sales
+    // 1. All Network view shows combined total (15,000 + 80,000 = 95,000) for Super Admin
     $this->actingAs($admin)
         ->get(route('dashboard'))
         ->assertOk()
-        ->assertSee('15,000')
-        ->assertDontSee('95,000');
+        ->assertSee('95,000');
 
-    // 2. Scoping to Main Warehouse explicitly shows warehouse sales (80,000)
+    // 2. Scoping to Main Warehouse shows only warehouse sales (80,000)
     $this->actingAs($admin)
         ->get(route('dashboard', ['location_id' => $warehouse->id]))
         ->assertOk()
-        ->assertSee('80,000');
+        ->assertSee('80,000')
+        ->assertDontSee('95,000');
 });
 
 it('renders a dismissible daily closing notice for super admin with unclosed branches', function () {
@@ -463,4 +463,32 @@ it('includes live unclosed branch cash sales in super admin receivable and updat
         ->assertSee('325,000') // Collected at HQ
         ->assertSee('265,000') // Left so far at Branch Beta
         ->assertSee('55%');
+});
+
+it('includes paid main warehouse sales in dashboard collection card on both network and warehouse scopes', function () {
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('Super Admin');
+
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+
+    SalesInvoice::factory()->posted()->create([
+        'location_id' => $warehouse->id,
+        'grand_total' => 75000,
+        'paid_amount' => 75000,
+        'due_amount' => 0,
+        'invoice_date' => now()->toDateTimeString(),
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertSee('HQ &amp; Branch Collections', false)
+        ->assertSee('75,000')
+        ->assertSee('collected at Main Warehouse today');
+
+    $this->actingAs($admin)
+        ->get(route('dashboard', ['location_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertSee("Today's Collection")
+        ->assertSee('75,000');
 });

@@ -545,3 +545,56 @@ it('prevents double credit or double restocking when sales return approval is su
     expect((float) $invoice->fresh()->credit_amount)->toBe(1000.0)
         ->and($unit->fresh()->quantity)->toBe(15);
 });
+
+it('filters sales returns by product name search, status, and date range', function () {
+    actingAsSuperAdmin();
+
+    $branch = Location::factory()->brandShop()->create();
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $unit->product->update(['name' => 'Xiaomi Return Model']);
+    $otherUnit = Unit::factory()->create(['quantity' => 50]);
+    $otherUnit->product->update(['name' => 'Oppo Other Model']);
+
+    $invoice = salesReturnParentInvoice($unit, 5, 400.0, ['location_id' => $branch->id]);
+
+    $matched = SalesReturn::factory()->forInvoice($invoice)->create([
+        'status' => 'pending',
+        'return_date' => '2026-11-25 18:15:00',
+        'refund_amount' => 400,
+    ]);
+    $matched->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 400,
+        'subtotal' => 400,
+        'condition' => 'good',
+        'restock' => true,
+    ]);
+
+    $other = SalesReturn::factory()->forInvoice($invoice)->approved()->create([
+        'return_date' => '2026-11-12 08:00:00',
+        'refund_amount' => 400,
+    ]);
+    $other->items()->create([
+        'unit_id' => $otherUnit->id,
+        'quantity' => 1,
+        'unit_price' => 400,
+        'subtotal' => 400,
+        'condition' => 'good',
+        'restock' => true,
+    ]);
+
+    $this->get(route('sales-returns.index', ['search' => 'Xiaomi Return']))
+        ->assertOk()
+        ->assertSee($matched->return_no)
+        ->assertDontSee($other->return_no);
+
+    $this->get(route('sales-returns.index', [
+        'status' => 'pending',
+        'date_from' => '2026-11-25',
+        'date_to' => '2026-11-25',
+    ]))
+        ->assertOk()
+        ->assertSee($matched->return_no)
+        ->assertDontSee($other->return_no);
+});

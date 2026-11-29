@@ -68,20 +68,35 @@ function salesDraftInvoice(Unit $unit, int $quantity = 2, float $rate = 500.0, a
     return $invoice->fresh();
 }
 
-it('lists only order-generated invoices on the register and hides the add button', function () {
+it('lists both order-generated and POS invoices on the register with working filters', function () {
     actingAsSuperAdmin();
 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $fromOrder = salesDraftInvoice($unit, 1, 500.0, ['sales_order_id' => SalesOrder::factory()->create()->id]);
-    $direct = salesDraftInvoice($unit, 1, 500.0);
+    $posSale = salesDraftInvoice($unit, 1, 500.0, ['status' => 'posted', 'paid_amount' => 500.0]);
 
     $this->get(route('sales-invoices.index'))
         ->assertOk()
         ->assertSee($fromOrder->invoice_no)
-        ->assertDontSee($direct->invoice_no)
+        ->assertSee($posSale->invoice_no)
         ->assertDontSee('Create Invoice')
         ->assertSee('Edit')
         ->assertSee('Delete');
+
+    $this->get(route('sales-invoices.index', ['source' => 'pos']))
+        ->assertOk()
+        ->assertSee($posSale->invoice_no)
+        ->assertDontSee($fromOrder->invoice_no);
+
+    $this->get(route('sales-invoices.index', ['source' => 'order']))
+        ->assertOk()
+        ->assertSee($fromOrder->invoice_no)
+        ->assertDontSee($posSale->invoice_no);
+
+    $this->get(route('sales-invoices.index', ['search' => $posSale->invoice_no, 'payment_status' => 'paid', 'date_from' => now()->toDateString()]))
+        ->assertOk()
+        ->assertSee($posSale->invoice_no)
+        ->assertDontSee($fromOrder->invoice_no);
 });
 
 it('creates a draft invoice with items and computes totals', function () {
@@ -452,4 +467,29 @@ it('serves logo.svg fallback and renders unified print-color-adjust CSS on invoi
         ->assertSee('print-color-adjust: exact !important;', false)
         ->assertSee('Print / Save as PDF')
         ->assertSee('cmc2-logo.jpeg', false);
+});
+
+it('filters the sales invoice register by walkin customer and trimmed search terms', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $customer = Customer::factory()->create(['name' => 'Marine Plaza']);
+
+    $walkin = SalesInvoice::factory()->posted()->create([
+        'customer_id' => null,
+        'sales_order_id' => null,
+    ]);
+    $walkin->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0, 'subtotal' => 100]);
+
+    $named = salesDraftInvoice($unit, 1, 100.0, ['customer_id' => $customer->id]);
+
+    $this->get(route('sales-invoices.index', ['customer_id' => 'walkin']))
+        ->assertOk()
+        ->assertSee($walkin->invoice_no)
+        ->assertDontSee($named->invoice_no);
+
+    $this->get(route('sales-invoices.index', ['search' => '  '.$walkin->invoice_no.'  ']))
+        ->assertOk()
+        ->assertSee($walkin->invoice_no)
+        ->assertDontSee($named->invoice_no);
 });

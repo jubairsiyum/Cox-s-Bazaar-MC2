@@ -131,12 +131,19 @@ class SalesReturn extends Model
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($term) {
-            $q->where('return_no', 'like', "%{$term}%")
-                ->orWhere('reason', 'like', "%{$term}%")
-                ->orWhereHas('salesInvoice', fn (Builder $i) => $i->where('invoice_no', 'like', "%{$term}%"))
-                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$term}%"))
-                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"));
+        $needle = trim($term);
+
+        return $query->where(function (Builder $q) use ($needle) {
+            $q->where('return_no', 'like', "%{$needle}%")
+                ->orWhere('reason', 'like', "%{$needle}%")
+                ->orWhereHas('salesInvoice', fn (Builder $i) => $i->where('invoice_no', 'like', "%{$needle}%"))
+                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('items.unit.product', fn (Builder $p) => $p->where('name', 'like', "%{$needle}%"));
+
+            if (str_contains(strtolower($needle), 'walk')) {
+                $q->orWhereNull('customer_id');
+            }
         });
     }
 }

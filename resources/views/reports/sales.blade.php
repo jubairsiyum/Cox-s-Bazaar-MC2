@@ -55,24 +55,42 @@
 
     {{-- Filters --}}
     <form method="GET" action="{{ route('reports.sales') }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3.5 items-end">
             <div class="xl:col-span-2">
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Search</label>
-                <input type="text" name="search" value="{{ request('search') }}" placeholder="Invoice no, customer..."
+                <input type="text" name="search" value="{{ request('search') }}" placeholder="Invoice no, product, customer..."
                        class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
             </div>
             <div>
-                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Customer</label>
-                <select name="customer_id" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Source</label>
+                <select name="source" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                     <option value="">All</option>
+                    <option value="pos" @selected(request('source') === 'pos')>POS Sale</option>
+                    <option value="order" @selected(request('source') === 'order')>Sales Order</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Customer</label>
+                <select name="customer_id" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                    <option value="">All</option>
+                    <option value="walkin" @selected(request('customer_id') === 'walkin')>Walk-in Customer</option>
                     @foreach($customers as $customer)
-                        <option value="{{ $customer->id }}" @selected(request('customer_id') == $customer->id)>{{ $customer->name }}</option>
+                        <option value="{{ $customer->id }}" @selected((string) request('customer_id') === (string) $customer->id)>{{ $customer->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Status</label>
+                <select name="status" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                    <option value="">All</option>
+                    @foreach($statusOptions as $value => $label)
+                        <option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
             <div>
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Payment Status</label>
-                <select name="payment_status" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                <select name="payment_status" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                     <option value="">All</option>
                     <option value="due" @selected(request('payment_status') === 'due')>Due</option>
                     <option value="partial" @selected(request('payment_status') === 'partial')>Partial</option>
@@ -80,13 +98,13 @@
                     <option value="cancelled" @selected(request('payment_status') === 'cancelled')>Cancelled</option>
                 </select>
             </div>
-            @if(auth()->user()?->hasRole('Super Admin'))
+            @if(! \App\Services\SalesScope::isRestricted(auth()->user()))
                 <div>
                     <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Branch</label>
-                    <select name="location_id" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                    <select name="location_id" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                         <option value="">All</option>
                         @foreach($locations as $location)
-                            <option value="{{ $location->id }}" @selected(request('location_id') == $location->id)>{{ $location->name }}</option>
+                            <option value="{{ $location->id }}" @selected((string) request('location_id') === (string) $location->id)>{{ $location->name }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -94,14 +112,22 @@
             <div>
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">From</label>
                 <input type="date" name="date_from" value="{{ request('date_from') }}"
-                       class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                       class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
             </div>
             <div>
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">To</label>
                 <input type="date" name="date_to" value="{{ request('date_to') }}"
-                       class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                       class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
             </div>
-            <div class="flex items-end gap-2">
+            <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Rows</label>
+                <select name="per_page" onchange="this.form.submit()" class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                    @foreach([10, 25, 50, 100] as $size)
+                        <option value="{{ $size }}" @selected(($perPage ?? 50) === $size)>{{ $size }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="flex items-end gap-2 sm:col-span-2 lg:col-span-2 xl:col-span-2">
                 <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 px-5 py-2.5 text-xs font-semibold text-on-brand transition-colors cursor-pointer">
                     <x-icon name="search" class="size-4" />
                     Filter
@@ -142,7 +168,10 @@
                                         <span class="text-sm font-semibold text-ink tabular-nums">{{ $invoice->invoice_no }}</span>
                                     @endcan
                                 </td>
-                                <td class="py-3 px-5 text-sm text-ink tabular-nums">{{ $invoice->invoice_date->format('d/m/Y') }}</td>
+                                <td class="py-3 px-5 text-sm text-ink tabular-nums">
+                                    <span>{{ $invoice->invoice_date->format('d/m/Y h:i A') }}</span>
+                                    <span class="block text-[11px] font-medium text-brand-500">{{ $invoice->invoice_date->diffForHumans() }}</span>
+                                </td>
                                 <td class="py-3 px-5 text-sm text-ink">{{ $invoice->customer?->name ?? 'Walk-in' }}</td>
                                 <td class="py-3 px-5"><x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" /></td>
                                 <td class="py-3 px-5 text-right text-sm font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($invoice->grand_total) }}</td>

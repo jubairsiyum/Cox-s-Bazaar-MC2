@@ -495,19 +495,27 @@ class SalesOrderController extends Controller
      */
     private function filteredQuery(Request $request): Builder
     {
+        $search = trim($request->string('search')->toString());
+        $customerFilter = trim($request->string('customer_id')->toString());
+        $status = trim($request->string('status')->toString());
+        $dateFrom = trim($request->string('date_from')->toString());
+        $dateTo = trim($request->string('date_to')->toString());
+        $locationFilter = trim($request->string('location_id')->toString());
+
         $query = SalesOrder::query()
             ->with(['customer', 'location', 'branch'])
-            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
-            ->when($request->filled('customer_id'), fn ($q) => $q->where('customer_id', (int) $request->input('customer_id')))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('order_date', '>=', $request->string('date_from')->toString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('order_date', '<=', $request->string('date_to')->toString()));
+            ->when($search !== '', fn (Builder $q) => $q->search($search))
+            ->when($customerFilter === 'walkin', fn (Builder $q) => $q->whereNull('customer_id'))
+            ->when($customerFilter !== '' && $customerFilter !== 'walkin' && (int) $customerFilter > 0, fn (Builder $q) => $q->where('customer_id', (int) $customerFilter))
+            ->when($status !== '', fn (Builder $q) => $q->where('status', $status))
+            ->when($dateFrom !== '', fn (Builder $q) => $q->where('order_date', '>=', $dateFrom.' 00:00:00'))
+            ->when($dateTo !== '', fn (Builder $q) => $q->where('order_date', '<=', $dateTo.' 23:59:59'));
 
         $query = SalesScope::scopeQuery($query, $request->user());
 
         return $query->when(
-            $request->filled('location_id') && ! SalesScope::isRestricted($request->user()),
-            fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))
+            $locationFilter !== '' && (int) $locationFilter > 0 && ! SalesScope::isRestricted($request->user()),
+            fn (Builder $q) => $q->where('location_id', (int) $locationFilter)
         );
     }
 

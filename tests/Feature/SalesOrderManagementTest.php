@@ -554,3 +554,40 @@ it('renders the product search field on the create and edit forms', function () 
         ->assertSee('Search product or scan barcode')
         ->assertSee('searchUnits', false);
 });
+
+it('filters sales orders by product name search, status, branch, and date range', function () {
+    actingAsSuperAdmin();
+
+    $branchA = Location::factory()->brandShop()->create();
+    $branchB = Location::factory()->brandShop()->create();
+    $galaxy = Unit::factory()->create(['quantity' => 50]);
+    $galaxy->product->update(['name' => 'Galaxy Filter Pro']);
+    $pixel = Unit::factory()->create(['quantity' => 50]);
+    $pixel->product->update(['name' => 'Pixel Filter Lite']);
+
+    $orderA = salesOrderWithItem($galaxy, 1, 500.0, [
+        'location_id' => $branchA->id,
+        'status' => 'confirmed',
+        'order_date' => '2026-11-22 14:30:00',
+    ]);
+    $orderB = salesOrderWithItem($pixel, 1, 300.0, [
+        'location_id' => $branchB->id,
+        'status' => 'draft',
+        'order_date' => '2026-11-10 09:00:00',
+    ]);
+
+    $this->get(route('sales-orders.index', ['search' => 'Galaxy Filter Pro']))
+        ->assertOk()
+        ->assertSee($orderA->order_no)
+        ->assertDontSee($orderB->order_no);
+
+    $this->get(route('sales-orders.index', ['location_id' => $branchB->id, 'status' => 'draft']))
+        ->assertOk()
+        ->assertSee($orderB->order_no)
+        ->assertDontSee($orderA->order_no);
+
+    $this->get(route('sales-orders.index', ['date_from' => '2026-11-22', 'date_to' => '2026-11-22']))
+        ->assertOk()
+        ->assertSee($orderA->order_no)
+        ->assertDontSee($orderB->order_no);
+});

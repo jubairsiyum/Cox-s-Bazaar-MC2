@@ -32,7 +32,7 @@
                 @endif
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
-                {{ $invoice->invoice_date->format('d/m/Y H:i') }} · {{ $invoice->location?->name ?? '—' }} · Created by {{ $invoice->creator?->name ?? '—' }}
+                {{ $invoice->invoice_date->format('d/m/Y h:i A') }} ({{ $invoice->invoice_date->diffForHumans() }}) · {{ $invoice->location?->name ?? '—' }} · Created by {{ $invoice->creator?->name ?? '—' }}
             </p>
         </div>
 

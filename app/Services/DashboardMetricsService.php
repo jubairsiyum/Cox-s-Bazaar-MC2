@@ -107,7 +107,7 @@ class DashboardMetricsService
             : ($isSuperAdmin ? 'super:'.($requestedLocationId ?? 'network') : 'unrestricted:'.($requestedLocationId ?? 'network'));
 
         $cacheKey = sprintf(
-            'dashboard.payload.v%d.%s.%s.sa%d.om%d',
+            'dashboard.payload.all.v2.%d.%s.%s.sa%d.om%d',
             self::version(),
             now()->toDateString(),
             $scopeTag,
@@ -165,6 +165,9 @@ class DashboardMetricsService
             'activeScopeLocation' => is_array($raw['activeScopeLocationData'] ?? null) ? (object) $raw['activeScopeLocationData'] : null,
             'branchScoped' => $raw['branchScoped'],
             'isOutletScope' => $raw['isOutletScope'],
+            'isSingleWarehouseScope' => (bool) ($raw['isSingleWarehouseScope'] ?? false),
+            'todayWarehouseCollection' => (float) ($raw['todayWarehouseCollection'] ?? 0.0),
+            'hqCollectionAmount' => (float) ($raw['hqCollectionAmount'] ?? ($raw['networkPayable']['today_sent_to_hq'] ?? 0.0)),
             'todaySales' => $raw['todaySales'],
             'salesChangePct' => $raw['salesChangePct'],
             'todayCollection' => $raw['todayCollection'],
@@ -247,6 +250,7 @@ class DashboardMetricsService
         $salesKpis = $this->computeSalesKpis($viewer, $isRestricted, $targetLocationId, $yesterdayStart, $yesterdayEnd, $todayStart, $todayEnd);
 
         $isOutletScope = $hasOutletRole || $isRestricted || ($targetLocationId !== null && ! $isWarehouseOrAllBranches);
+        $isSingleWarehouseScope = ! $isOutletScope && ($targetLocationId !== null && $isWarehouseOrAllBranches);
         $payableLocationId = $targetLocationId ?? ($isRestricted ? $assignedLocationId : null);
         $payableSummary = DayClosingService::getPayableToHqSummary($payableLocationId);
         $isTodayClosed = $payableLocationId !== null && DayClosingService::isDayClosed((int) $payableLocationId, today());
@@ -297,10 +301,19 @@ class DashboardMetricsService
             ? 'Collected today at '.($activeScopeLocation ? $activeScopeLocation->name : 'outlets')
             : 'No collections today';
 
-        $hqCollectionToday = (float) ($networkPayable['today_sent_to_hq'] ?? 0);
-        $hqCollectionCaption = $hqCollectionToday > 0
-            ? '৳'.number_format($hqCollectionToday).' remitted to Central HQ today'
-            : 'No remittances collected at HQ today';
+        $hqRemittedToday = (float) ($networkPayable['today_sent_to_hq'] ?? 0);
+        $warehouseCollectionToday = (float) ($salesKpis['today_warehouse_collection'] ?? 0);
+        $hqCollectionAmount = round($warehouseCollectionToday + $hqRemittedToday, 2);
+
+        if ($warehouseCollectionToday > 0 && $hqRemittedToday > 0) {
+            $hqCollectionCaption = '৳'.number_format($warehouseCollectionToday).' Main Warehouse + ৳'.number_format($hqRemittedToday).' remitted from branches';
+        } elseif ($warehouseCollectionToday > 0) {
+            $hqCollectionCaption = '৳'.number_format($warehouseCollectionToday).' collected at Main Warehouse today';
+        } elseif ($hqRemittedToday > 0) {
+            $hqCollectionCaption = '৳'.number_format($hqRemittedToday).' remitted to Central HQ today';
+        } else {
+            $hqCollectionCaption = 'No remittances collected at HQ today';
+        }
 
         $totalStockUnits = $stockMetrics['total_stock_units'];
         $stockValueCaption = $totalStockUnits > 0
@@ -329,6 +342,9 @@ class DashboardMetricsService
             'scopedLocationId' => $scopedLocationId,
             'branchScoped' => $branchScoped,
             'isOutletScope' => $isOutletScope,
+            'isSingleWarehouseScope' => $isSingleWarehouseScope,
+            'todayWarehouseCollection' => $warehouseCollectionToday,
+            'hqCollectionAmount' => $hqCollectionAmount,
             'todaySales' => $salesKpis['today_sales'],
             'salesChangePct' => $salesKpis['sales_change_pct'],
             'todayCollection' => $salesKpis['today_collection'],
@@ -362,6 +378,8 @@ class DashboardMetricsService
 
     /**
      * Scope a SalesInvoice query cleanly by user permissions and selected location.
+     * On network-wide view ($targetLocationId === null), Super Admin sees every
+     * active branch and warehouse sale combined.
      */
     private function applySalesScope(Builder $query, User $viewer, bool $isRestricted, ?int $targetLocationId): Builder
     {
@@ -373,10 +391,7 @@ class DashboardMetricsService
             return $query->where('sales_invoices.location_id', $targetLocationId);
         }
 
-        return $query
-            ->join('locations', 'locations.id', '=', 'sales_invoices.location_id')
-            ->whereNull('locations.deleted_at')
-            ->where('locations.type', '!=', LocationType::Warehouse->value);
+        return $query;
     }
 
     /**
@@ -421,34 +436,53 @@ class DashboardMetricsService
         CarbonInterface $todayEnd,
     ): array {
         $posted = SalesInvoiceStatus::Posted->value;
+        $warehouseType = LocationType::Warehouse->value;
         $yStart = $yesterdayStart->toDateTimeString();
         $yEnd = $yesterdayEnd->toDateTimeString();
         $tStart = $todayStart->toDateTimeString();
         $tEnd = $todayEnd->toDateTimeString();
 
-        $row = $this->applySalesScope(SalesInvoice::query(), $viewer, $isRestricted, $targetLocationId)
-            ->whereBetween('sales_invoices.invoice_date', [$yStart, $tEnd])
-            ->selectRaw(
-                'COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as today_sales,
-                 COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as yesterday_sales,
-                 COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) as today_invoices_count,
-                 COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as today_collection,
-                 COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as yesterday_collection',
-                [
-                    $posted, $tStart, $tEnd,
-                    $posted, $yStart, $yEnd,
-                    $posted, $tStart, $tEnd,
-                    $tStart, $tEnd,
-                    $yStart, $yEnd,
-                ]
-            )
-            ->first();
+        $query = $this->applySalesScope(SalesInvoice::query(), $viewer, $isRestricted, $targetLocationId)
+            ->whereBetween('sales_invoices.invoice_date', [$yStart, $tEnd]);
+
+        if (! $isRestricted && $targetLocationId === null) {
+            $query->leftJoin('locations', 'locations.id', '=', 'sales_invoices.location_id');
+            $warehouseExpr = 'COALESCE(SUM(CASE WHEN locations.type = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as today_warehouse_collection';
+            $bindings = [
+                $posted, $tStart, $tEnd,
+                $posted, $yStart, $yEnd,
+                $posted, $tStart, $tEnd,
+                $tStart, $tEnd,
+                $yStart, $yEnd,
+                $warehouseType, $tStart, $tEnd,
+            ];
+        } else {
+            $warehouseExpr = '0 as today_warehouse_collection';
+            $bindings = [
+                $posted, $tStart, $tEnd,
+                $posted, $yStart, $yEnd,
+                $posted, $tStart, $tEnd,
+                $tStart, $tEnd,
+                $yStart, $yEnd,
+            ];
+        }
+
+        $row = $query->selectRaw(
+            "COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as today_sales,
+             COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as yesterday_sales,
+             COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) as today_invoices_count,
+             COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as today_collection,
+             COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as yesterday_collection,
+             {$warehouseExpr}",
+            $bindings
+        )->first();
 
         $todaySales = (float) ($row->today_sales ?? 0);
         $yesterdaySales = (float) ($row->yesterday_sales ?? 0);
         $todayInvoicesCount = (int) ($row->today_invoices_count ?? 0);
         $todayCollection = (float) ($row->today_collection ?? 0);
         $yesterdayCollection = (float) ($row->yesterday_collection ?? 0);
+        $todayWarehouseCollection = (float) ($row->today_warehouse_collection ?? 0);
 
         return [
             'today_sales' => $todaySales,
@@ -458,6 +492,7 @@ class DashboardMetricsService
             'today_collection' => $todayCollection,
             'yesterday_collection' => $yesterdayCollection,
             'collection_change_pct' => $this->percentDelta($todayCollection, $yesterdayCollection),
+            'today_warehouse_collection' => $todayWarehouseCollection,
         ];
     }
 
@@ -783,6 +818,7 @@ class DashboardMetricsService
                 'amount' => (float) $inv->grand_total,
                 'status' => $inv->payment_status?->value ?? 'due',
                 'date' => $inv->invoice_date ? $inv->invoice_date->format('d M, h:i A') : 'Today',
+                'date_iso' => $inv->invoice_date?->toIso8601String(),
                 'url' => route('sales-invoices.show', $inv),
             ];
         })->all();

@@ -13,6 +13,7 @@ use App\Services\StockService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $this->seed(RolesAndPermissionsSeeder::class);
@@ -559,4 +560,97 @@ it('enforces catalog unit price and discount bounds for branch staff on POS sale
             ],
         ])
         ->assertSessionHasErrors('cart_discount');
+});
+
+it('preloads only the logged-in branch products on POS index with no horizontal-scrolling cart table', function () {
+    $branchA = Location::factory()->brandShop()->create(['name' => 'Marine Drive Outlet']);
+    $branchB = Location::factory()->brandShop()->create(['name' => 'Teknaf Outlet']);
+
+    $manager = User::factory()->create(['email_verified_at' => now(), 'status' => 'active', 'branch_id' => $branchA->id]);
+    $manager->assignRole('Outlet Manager');
+
+    $unitA = Unit::factory()->for(Product::factory()->create(['name' => 'Branch A Exclusive Phone']))->create(['quantity' => 6]);
+    $unitB = Unit::factory()->for(Product::factory()->create(['name' => 'Branch B Exclusive Phone']))->create(['quantity' => 9]);
+    stockAtLocation($unitA, 6, $branchA->id);
+    stockAtLocation($unitB, 9, $branchB->id);
+
+    $response = $this->actingAs($manager)
+        ->get(route('pos.index'))
+        ->assertOk()
+        ->assertSee('Marine Drive Outlet')
+        ->assertSee('Branch A Exclusive Phone')
+        ->assertDontSee('Branch B Exclusive Phone');
+
+    $cartHtml = Str::between($response->getContent(), 'Selected Products', 'Customer Details');
+    expect($cartHtml)
+        ->not->toContain('<table')
+        ->not->toContain('overflow-x-auto');
+});
+
+it('returns empty POS search results for an unassigned restricted user', function () {
+    $branch = Location::factory()->brandShop()->create(['name' => 'Some Branch']);
+    $unit = Unit::factory()->for(Product::factory()->create(['name' => 'Protected Branch Stock']))->create(['quantity' => 5]);
+    stockAtLocation($unit, 5, $branch->id);
+
+    $unassigned = User::factory()->create(['email_verified_at' => now(), 'status' => 'active', 'branch_id' => null]);
+    $unassigned->assignRole('Sales Staff');
+
+    $this->actingAs($unassigned)
+        ->getJson(route('pos.search-units'))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+});
+
+it('records POS invoice with relative time ago on POS history, collections, and sales report', function () {
+    $branch = Location::factory()->brandShop()->create(['name' => 'Cox Pos Branch']);
+    $manager = User::factory()->create([
+        'email_verified_at' => now(),
+        'status' => 'active',
+        'branch_id' => $branch->id,
+    ]);
+    $manager->assignRole('Outlet Manager');
+    $manager->givePermissionTo(['pos.access', 'sales-invoices.manage', 'sales-invoices.view', 'reports.view']);
+
+    $product = Product::factory()->create(['name' => 'Pos Receipt Phone', 'sale_price' => 25000]);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $branch->id);
+
+    $this->actingAs($manager)
+        ->post(route('pos.store'), [
+            'location_id' => $branch->id,
+            'paid_amount' => 25000,
+            'items' => [
+                ['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 25000, 'discount' => 0],
+            ],
+        ])
+        ->assertRedirect(route('pos.index'))
+        ->assertSessionHas('pos_invoice_id')
+        ->assertSessionHas('pos_invoice_no');
+
+    $invoice = SalesInvoice::latest('id')->firstOrFail();
+
+    $this->actingAs($manager)
+        ->get(route('pos.index'))
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('View Invoice')
+        ->assertSee('ago');
+
+    $this->actingAs($manager)
+        ->get(route('collections.index'))
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('ago');
+
+    $this->actingAs($manager)
+        ->get(route('reports.sales'))
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('ago');
+
+    $this->actingAs($manager)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertSee('25,000')
+        ->assertSee('ago');
 });

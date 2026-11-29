@@ -7,7 +7,6 @@ namespace App\Exports;
 use App\Helpers\Money;
 use App\Models\SalesInvoice;
 use App\Models\User;
-use App\Services\SalesScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -104,23 +103,13 @@ class SalesInvoiceExport implements FromCollection, WithHeadings, WithMapping
      */
     private function filteredQuery(): Builder
     {
-        $query = SalesInvoice::query()
+        $filters = array_merge($this->filters, [
+            'search' => $this->search,
+        ]);
+
+        return SalesInvoice::query()
             ->with(['customer', 'location', 'branch'])
             ->withCount('items')
-            ->when($this->search, fn ($q) => $q->search($this->search))
-            ->when($this->filters['customer_id'] ?? null, fn ($q) => $q->where('customer_id', (int) $this->filters['customer_id']))
-            ->when($this->filters['status'] ?? null, fn ($q) => $q->where('status', (string) $this->filters['status']))
-            ->when($this->filters['payment_status'] ?? null, fn ($q) => $q->where('payment_status', (string) $this->filters['payment_status']))
-            ->when($this->filters['date_from'] ?? null, fn ($q) => $q->whereDate('invoice_date', '>=', (string) $this->filters['date_from']))
-            ->when($this->filters['date_to'] ?? null, fn ($q) => $q->whereDate('invoice_date', '<=', (string) $this->filters['date_to']));
-
-        if ($this->user !== null) {
-            $query = SalesScope::scopeQuery($query, $this->user);
-        }
-
-        return $query->when(
-            $this->filters['location_id'] ?? null,
-            fn (Builder $q) => $q->where('location_id', (int) $this->filters['location_id'])
-        );
+            ->applyFilters($filters, $this->user);
     }
 }

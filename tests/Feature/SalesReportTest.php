@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Enums\SalesInvoiceStatus;
+use App\Models\Customer;
 use App\Models\Location;
 use App\Models\SalesInvoice;
+use App\Models\SalesOrder;
 use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
@@ -100,4 +103,28 @@ it('blocks users without report permissions', function () {
     $user->assignRole('Storekeeper');
 
     $this->actingAs($user)->get(route('reports.sales'))->assertForbidden();
+});
+
+it('filters the sales report by source, status, and walk-in customer', function () {
+    actingAsSuperAdmin();
+
+    $posWalkin = reportInvoice(1200, 1200, [
+        'customer_id' => null,
+        'sales_order_id' => null,
+    ]);
+    $orderInvoice = reportInvoice(800, 800, [
+        'customer_id' => Customer::factory()->create()->id,
+        'sales_order_id' => SalesOrder::factory()->create()->id,
+        'status' => SalesInvoiceStatus::Voided,
+    ]);
+
+    $this->get(route('reports.sales', ['source' => 'pos', 'customer_id' => 'walkin']))
+        ->assertOk()
+        ->assertSee($posWalkin->invoice_no)
+        ->assertDontSee($orderInvoice->invoice_no);
+
+    $this->get(route('reports.sales', ['source' => 'order', 'status' => 'voided']))
+        ->assertOk()
+        ->assertSee($orderInvoice->invoice_no)
+        ->assertDontSee($posWalkin->invoice_no);
 });

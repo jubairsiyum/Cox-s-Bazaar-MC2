@@ -100,11 +100,18 @@ class SalesOrder extends Model
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($term) {
-            $q->where('order_no', 'like', "%{$term}%")
-                ->orWhere('note', 'like', "%{$term}%")
-                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$term}%"))
-                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"));
+        $needle = trim($term);
+
+        return $query->where(function (Builder $q) use ($needle) {
+            $q->where('order_no', 'like', "%{$needle}%")
+                ->orWhere('note', 'like', "%{$needle}%")
+                ->orWhereHas('customer', fn (Builder $c) => $c->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$needle}%"))
+                ->orWhereHas('items.unit.product', fn (Builder $p) => $p->where('name', 'like', "%{$needle}%"));
+
+            if (str_contains(strtolower($needle), 'walk')) {
+                $q->orWhereNull('customer_id');
+            }
         });
     }
 }

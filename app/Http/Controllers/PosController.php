@@ -14,6 +14,7 @@ use App\Models\Location;
 use App\Models\Product;
 use App\Models\SalesInvoice;
 use App\Models\Unit;
+use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
 use App\Services\CustomerResolver;
@@ -43,25 +44,39 @@ class PosController extends Controller
         $this->authorize('create', SalesInvoice::class);
 
         $user = $request->user();
-        $user = $request->user();
-        // The Super Admin's terminal is the Main Warehouse, where the whole
+        $isRestricted = BranchScope::isRestricted($user);
+
+        // The Super Admin's terminal defaults to the Main Warehouse, where the whole
         // catalog is stocked. Other users are pinned to their assigned outlet.
-        $defaultLocationId = BranchScope::isRestricted($user)
-            ? ($user->branch_id ?: Location::query()->active()->orderBy('name')->value('id'))
+        $defaultLocationId = $isRestricted
+            ? BranchScope::locationId($user)
             : (Location::mainWarehouse()?->id ?? Location::query()->active()->orderBy('name')->value('id'));
 
         // A rejected sale flashes the submitted input back to the terminal.
         // Only the Super Admin may switch locations, so everyone else is
         // pinned to their assigned outlet even when a different id was posted.
-        $restoreLocationId = BranchScope::isRestricted($user)
+        $restoreLocationId = $isRestricted
             ? $defaultLocationId
             : (is_numeric(old('location_id')) ? (int) old('location_id') : $defaultLocationId);
 
+        $locations = Location::query()->active()->orderBy('name')->get(['id', 'name']);
+
+        $recentPosSales = SalesScope::scopeQuery(SalesInvoice::query(), $user)
+            ->whereNull('sales_order_id')
+            ->with(['customer:id,name', 'location:id,name', 'items.unit.product'])
+            ->latest('invoice_date')
+            ->take($isRestricted ? 8 : 15)
+            ->get();
+
         return view('pos.index', [
             'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'name', 'mobile']),
-            'locations' => Location::query()->active()->orderBy('name')->get(['id', 'name']),
+            'locations' => $locations,
             'defaultLocationId' => $defaultLocationId,
             'restoreLocationId' => $restoreLocationId,
+            'isRestrictedPosUser' => $isRestricted,
+            'activeLocationName' => $locations->firstWhere('id', $restoreLocationId)?->name,
+            'initialUnits' => $this->resolveUnitsForTerminal($user, $restoreLocationId, ''),
+            'recentPosSales' => $recentPosSales,
             'cartRows' => $this->oldCartRows($restoreLocationId),
             'oldPaidAmount' => (float) old('paid_amount', 0),
             'oldCartDiscount' => (float) old('cart_discount', 0),
@@ -247,6 +262,8 @@ class PosController extends Controller
         AuditService::posted($invoice, "POS sale '{$invoice->invoice_no}' posted. Stock issued.");
 
         return redirect()->route('pos.index')
+            ->with('pos_invoice_id', $invoice->id)
+            ->with('pos_invoice_no', $invoice->invoice_no)
             ->with('success', "Sale {$invoice->invoice_no} completed"
                 .((float) $change > 0 ? ' · Change returned: '.Money::format($change) : '')
                 .'.');
@@ -278,14 +295,34 @@ class PosController extends Controller
             ? BranchScope::locationId($user)
             : $this->requestedLocationId($request);
 
+        return response()->json([
+            'success' => true,
+            'units' => $this->resolveUnitsForTerminal($user, $sellLocationId, $term),
+        ]);
+    }
+
+    /**
+     * Load and serialize POS catalog units for a given user, active selling branch, and search term.
+     * Restricted branch users only see products stocked at their assigned branch.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function resolveUnitsForTerminal(User $user, ?int $sellLocationId, string $term = ''): array
+    {
+        $restricted = BranchScope::isRestricted($user);
+
+        if ($restricted && $sellLocationId === null) {
+            return [];
+        }
+
         $query = Unit::query()
             ->with([
-                'product:id,name,barcode,sale_price,brand_id,photo',
+                'product:id,name,barcode,sale_price,brand_id,photo,storage,color',
                 'product.brand:id,name,logo',
             ])
             ->search($term)
             ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
-            ->limit($term === '' ? 60 : 20);
+            ->limit($term === '' ? 80 : 30);
 
         $branchQuantities = [];
         $branchName = null;
@@ -295,6 +332,9 @@ class PosController extends Controller
             $branchName = Location::query()->whereKey($sellLocationId)->value('name');
 
             if ($restricted) {
+                if ($branchQuantities === []) {
+                    return [];
+                }
                 // Show every unit stocked at the branch — including sold-out
                 // rows (net zero) so the picker can disable them rather than
                 // hide them.
@@ -315,39 +355,47 @@ class PosController extends Controller
             ])
             : StockService::availabilityAcross($units)->groupBy('unit_id');
 
-        return response()->json([
-            'success' => true,
-            'units' => $units->map(function (Unit $unit) use ($branchQuantities, $branchName, $sellLocationId, $availability) {
-                $quantity = $sellLocationId !== null
-                    ? (int) ($branchQuantities[$unit->id] ?? 0)
-                    : (int) $unit->quantity;
+        $mapped = $units->map(function (Unit $unit) use ($branchQuantities, $branchName, $sellLocationId, $availability): array {
+            $quantity = $sellLocationId !== null
+                ? (int) ($branchQuantities[$unit->id] ?? 0)
+                : (int) $unit->quantity;
 
-                $branches = $availability->has($unit->id)
-                    ? $availability->get($unit->id)
-                        ->map(fn (array $row): array => [
-                            'name' => (string) $row['location_name'],
-                            'quantity' => (int) $row['quantity'],
-                        ])
-                        ->values()
-                        ->all()
-                    : [];
+            $branches = $availability->has($unit->id)
+                ? $availability->get($unit->id)
+                    ->map(fn (array $row): array => [
+                        'name' => (string) $row['location_name'],
+                        'quantity' => (int) $row['quantity'],
+                    ])
+                    ->values()
+                    ->all()
+                : [];
 
-                return [
-                    'id' => (int) $unit->id,
-                    'display_name' => $unit->displayName(),
-                    'unit' => $unit->unit,
-                    'quantity' => $quantity,
-                    'in_stock' => $quantity > 0,
-                    'sale_price' => (float) ($unit->product?->sale_price ?? 0),
-                    'barcode' => $unit->product?->barcode,
-                    'brand_name' => $unit->product?->brand?->name,
-                    'brand_logo' => $unit->product?->brand?->logo_url,
-                    'photo' => $unit->product?->photo_url,
-                    'sell_location' => $branchName,
-                    'branches' => $branches,
-                ];
-            })->values()->all(),
-        ]);
+            $variant = collect([$unit->product?->storage, $unit->product?->color])
+                ->filter()
+                ->implode(' · ');
+
+            return [
+                'id' => (int) $unit->id,
+                'display_name' => $unit->displayName(),
+                'variant' => $variant !== '' ? $variant : null,
+                'unit' => $unit->unit,
+                'quantity' => $quantity,
+                'in_stock' => $quantity > 0,
+                'sale_price' => (float) ($unit->product?->sale_price ?? 0),
+                'barcode' => $unit->product?->barcode,
+                'brand_name' => $unit->product?->brand?->name,
+                'brand_logo' => $unit->product?->brand?->logo_url,
+                'photo' => $unit->product?->photo_url,
+                'sell_location' => $branchName,
+                'branches' => $branches,
+            ];
+        });
+
+        // Surface in-stock units at the active selling branch first while keeping alphabetical order inside each group.
+        return $mapped
+            ->sortByDesc(fn (array $item): int => $item['in_stock'] ? 1 : 0)
+            ->values()
+            ->all();
     }
 
     /**

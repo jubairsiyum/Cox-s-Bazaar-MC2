@@ -81,13 +81,20 @@ class SalesInvoiceController extends Controller
     {
         $this->authorize('viewAny', SalesInvoice::class);
 
+        $perPage = (int) $request->input('per_page', 25);
+        if (! in_array($perPage, [10, 25, 50, 100], true)) {
+            $perPage = 25;
+        }
+
         $invoices = $this->distributorQuery($request)
             ->orderBy('invoice_date', 'desc')
-            ->paginate(25)
+            ->paginate($perPage)
             ->withQueryString();
 
         return view('collections.index', [
             'invoices' => $invoices,
+            'perPage' => $perPage,
+            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'name']),
             'locations' => SalesScope::scopeQuery(Location::query(), $request->user(), 'id')->active()->orderBy('name')->get(['id', 'name']),
             'statusOptions' => SalesInvoiceStatus::options(),
             'canFilterBranch' => ! SalesScope::isRestricted($request->user()),
@@ -361,6 +368,7 @@ class SalesInvoiceController extends Controller
         $columns = $request->string('columns')->toString();
 
         $filters = array_filter([
+            'source' => $request->string('source')->toString(),
             'customer_id' => $request->input('customer_id'),
             'status' => $request->string('status')->toString(),
             'payment_status' => $request->string('payment_status')->toString(),
@@ -378,48 +386,27 @@ class SalesInvoiceController extends Controller
     }
 
     /**
-     * Base query for the register with all filters applied.
-     * The register only lists order-generated invoices — POS/direct sales
-     * are shown on the Collections page. Outlet Managers only see invoices
-     * of their branch/location.
+     * Base query for the sales invoice register with all filters applied.
+     * Lists all distributor invoices — both order-generated and POS quick sales —
+     * scoped to the viewer's branch (or unrestricted for Super Admin).
      */
     private function filteredQuery(Request $request): Builder
     {
-        $query = SalesInvoice::query()
-            ->with(['customer', 'location', 'branch'])
-            ->whereNotNull('sales_order_id')
-            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
-            ->when($request->filled('customer_id'), fn ($q) => $q->where('customer_id', (int) $request->input('customer_id')))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
-            ->when($request->filled('payment_status'), fn ($q) => $q->where('payment_status', $request->string('payment_status')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('invoice_date', '>=', $request->string('date_from')->toString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('invoice_date', '<=', $request->string('date_to')->toString()));
-
-        $query = SalesScope::scopeQuery($query, $request->user());
-
-        return $query->when(
-            $request->filled('location_id') && ! SalesScope::isRestricted($request->user()),
-            fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))
-        );
+        return SalesInvoice::query()
+            ->with(['customer', 'location', 'branch', 'salesOrder:id,order_no'])
+            ->applyFilters($request->all(), $request->user());
     }
 
     /**
      * Base query for the Collections list: all distributor invoices —
-     * order-generated and POS/direct alike — with the simple page filters
-     * applied and the usual branch/location scoping for restricted users.
+     * order-generated and POS/direct alike — with all filters applied
+     * and the usual branch/location scoping for restricted users.
      */
     private function distributorQuery(Request $request): Builder
     {
-        $query = SalesInvoice::query()
+        return SalesInvoice::query()
             ->with(['customer' => fn ($q) => $q->withTrashed(), 'location', 'items.unit.product'])
-            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
-            ->when($request->filled('payment_status'), fn ($q) => $q->where('payment_status', $request->string('payment_status')->toString()));
-
-        return SalesScope::scopeQuery($query, $request->user())->when(
-            $request->filled('location_id') && ! SalesScope::isRestricted($request->user()),
-            fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))
-        );
+            ->applyFilters($request->all(), $request->user());
     }
 
     /**
