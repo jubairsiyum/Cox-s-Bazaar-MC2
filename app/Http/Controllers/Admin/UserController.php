@@ -12,7 +12,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
-use App\Services\DuplicateCheckService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -76,6 +76,26 @@ class UserController extends Controller
         return view('admin.users.create', [
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
+            'supplierOptions' => $this->supplierOptionData($this->availableSuppliers()),
+        ]);
+    }
+
+    /**
+     * Supplier companies available to link, as JSON. The Add/Edit User page
+     * calls this when it regains focus after a supplier is created in the
+     * separate "Register a New Supplier" tab, so the dropdown picks up the
+     * new company without a reload (which would wipe the entered fields).
+     */
+    public function supplierChoices(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', User::class);
+
+        return response()->json([
+            'success' => true,
+            'suppliers' => $this->supplierOptionData(
+                $this->availableSuppliers(),
+                $request->integer('user_id') ?: null,
+            ),
         ]);
     }
 
@@ -107,7 +127,7 @@ class UserController extends Controller
         }
 
         if (in_array('Supplier', $validated['roles'] ?? [], true)) {
-            $this->linkSupplierProfile($user, $validated['supplier_name'], $request->user());
+            $this->linkSupplierProfile($user, (int) $validated['supplier_id']);
         }
 
         AuditService::created($user, 'User account created.');
@@ -126,6 +146,7 @@ class UserController extends Controller
             'user' => $user->load('roles', 'supplier'),
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
+            'supplierOptions' => $this->supplierOptionData($this->availableSuppliers(), $user->id),
         ]);
     }
 
@@ -164,7 +185,7 @@ class UserController extends Controller
         }
 
         if (in_array('Supplier', $validated['roles'] ?? [], true)) {
-            $this->linkSupplierProfile($user, $validated['supplier_name'], $request->user());
+            $this->linkSupplierProfile($user, (int) $validated['supplier_id']);
         }
 
         AuditService::updated($user, $original, 'User account updated.');
@@ -210,38 +231,93 @@ class UserController extends Controller
     }
 
     /**
-     * Create the supplier profile a Supplier-role login opens, or refresh the
-     * one already linked to the account. Reuses a soft-deleted supplier with
-     * the same identity instead of duplicating it, like the supplier form does.
+     * Point the Supplier-role login at the company chosen in the form. The
+     * supplier registered with its full details is linked as-is — it is never
+     * duplicated or overwritten. A user may own only one profile, so a
+     * previously linked company is released first.
      */
-    private function linkSupplierProfile(User $user, string $supplierName, User $actor): void
+    private function linkSupplierProfile(User $user, int $supplierId): void
     {
-        $attributes = [
-            'user_id' => $user->id,
-            'name' => $supplierName,
-            'mobile' => $user->phone,
-            'email' => $user->email,
-            'status' => 'active',
-            'created_by' => $actor->id,
-        ];
+        $supplier = Supplier::query()->findOrFail($supplierId);
 
-        $supplier = $user->supplier ?? DuplicateCheckService::reusableRecord(Supplier::class, $attributes);
+        Supplier::query()
+            ->where('user_id', $user->id)
+            ->where('id', '!=', $supplier->id)
+            ->update(['user_id' => null]);
 
-        if ($supplier === null) {
-            $supplier = Supplier::create($attributes);
-
-            AuditService::created($supplier, "Supplier '{$supplier->name}' ({$supplier->supplier_id}) created for {$user->email}.");
-
+        if ((int) $supplier->user_id === $user->id) {
             return;
         }
 
-        DuplicateCheckService::purgeTrashConflicts(Supplier::class, $attributes, $supplier->id);
-
         $original = $supplier->getOriginal();
 
-        $supplier->fill($attributes)->restore();
+        $supplier->user_id = $user->id;
+        $supplier->save();
 
         AuditService::updated($supplier, $original, "Supplier '{$supplier->name}' ({$supplier->supplier_id}) linked to {$user->email}.");
+    }
+
+    /**
+     * Supplier companies offered in the user form for a Supplier-role login.
+     * Soft-deleted vendors are excluded.
+     *
+     * @return Collection<int, Supplier>
+     */
+    private function availableSuppliers(): Collection
+    {
+        return Supplier::query()
+            ->orderBy('name')
+            ->get([
+                'id',
+                'supplier_id',
+                'name',
+                'mobile',
+                'tel_no',
+                'email',
+                'tax_number',
+                'address',
+                'city',
+                'state',
+                'country',
+                'postcode',
+                'status',
+                'user_id',
+            ]);
+    }
+
+    /**
+     * One payload drives both the Blade <option> list and the JSON refresh
+     * endpoint, so labels and availability never drift apart.
+     *
+     * @param  Collection<int, Supplier>  $suppliers
+     * @return list<array<string, mixed>>
+     */
+    private function supplierOptionData(Collection $suppliers, ?int $userId = null): array
+    {
+        return $suppliers->map(function (Supplier $supplier) use ($userId): array {
+            $linkedToOtherUser = $supplier->user_id !== null
+                && (int) $supplier->user_id !== (int) $userId;
+
+            return [
+                'id' => (int) $supplier->id,
+                'label' => $supplier->supplier_id.' — '.$supplier->name
+                    .($linkedToOtherUser ? ' (login already assigned)' : '')
+                    .($supplier->status !== 'active' ? ' · inactive' : ''),
+                'disabled' => $linkedToOtherUser,
+                'name' => (string) $supplier->name,
+                'code' => (string) $supplier->supplier_id,
+                'mobile' => (string) ($supplier->mobile ?? ''),
+                'tel_no' => (string) ($supplier->tel_no ?? ''),
+                'email' => (string) ($supplier->email ?? ''),
+                'tax_number' => (string) ($supplier->tax_number ?? ''),
+                'address' => (string) ($supplier->address ?? ''),
+                'city' => (string) ($supplier->city ?? ''),
+                'state' => (string) ($supplier->state ?? ''),
+                'country' => (string) ($supplier->country ?? ''),
+                'postcode' => (string) ($supplier->postcode ?? ''),
+                'status' => (string) $supplier->status,
+            ];
+        })->values()->all();
     }
 
     /**

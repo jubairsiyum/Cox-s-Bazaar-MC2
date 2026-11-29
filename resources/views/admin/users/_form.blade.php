@@ -41,6 +41,13 @@
             'desc' => 'Unrestricted access across all branches, users & system settings.',
         ],
     ];
+
+    $initialSupplierId = (string) old('supplier_id', $isEdit ? ($user->supplier?->id ?? '') : '');
+    $initialName = (string) old('name', $user?->name ?? '');
+    $initialEmail = (string) old('email', $user?->email ?? '');
+    $initialPhone = (string) old('phone', $user?->phone ?? '');
+    $createSupplierUrl = route('suppliers.create');
+    $supplierChoicesUrl = route('users.supplier-choices', $isEdit ? ['user_id' => $user->id] : []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -64,6 +71,13 @@
     x-data="{
         selectedRoles: @js($selectedRoles),
         branchId: @js($initialBranchId),
+        name: @js($initialName),
+        email: @js($initialEmail),
+        phone: @js($initialPhone),
+        supplierId: @js($initialSupplierId),
+        suppliers: @js($supplierOptions),
+        choicesUrl: @js($supplierChoicesUrl),
+        refreshingSuppliers: false,
         showPassword: false,
         showConfirm: false,
         branchScopedRoles: ['Outlet Manager', 'Manager', 'Sales Staff', 'Storekeeper', 'Accountant'],
@@ -78,6 +92,85 @@
         },
         get needsBranchWarning() {
             return this.hasBranchRole && !this.hasSuperAdmin && !this.branchId;
+        },
+        get selectedSupplier() {
+            return this.suppliers.find((supplier) => String(supplier.id) === String(this.supplierId)) || null;
+        },
+        get detail() {
+            return this.selectedSupplier || {
+                name: '', code: '', mobile: '', tel_no: '', email: '', tax_number: '',
+                address: '', city: '', state: '', country: '', postcode: '', status: ''
+            };
+        },
+        onSupplierChange() {
+            const supplier = this.selectedSupplier;
+
+            if (! supplier) {
+                return;
+            }
+
+            this.name = supplier.name;
+            this.email = supplier.email;
+            this.phone = supplier.mobile || supplier.tel_no || '';
+        },
+        init() {
+            // A company created in the separate supplier registration tab must
+            // show up here without reloading, which would wipe the already
+            // entered account fields. Keep comments free of double quotes:
+            // this object lives inside an HTML attribute delimited by them.
+            const refresh = () => this.refreshSuppliers();
+            window.addEventListener('focus', refresh);
+            document.addEventListener('visibilitychange', () => {
+                if (! document.hidden) {
+                    refresh();
+                }
+            });
+        },
+        async refreshSuppliers() {
+            const select = this.$refs.supplierSelect;
+
+            if (this.refreshingSuppliers || ! select) {
+                return;
+            }
+
+            this.refreshingSuppliers = true;
+
+            try {
+                const response = await fetch(this.choicesUrl, {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                });
+
+                if (! response.ok) {
+                    return;
+                }
+
+                const data = await response.json();
+                const suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
+
+                this.suppliers = suppliers;
+
+                const previous = String(this.supplierId);
+                select.innerHTML = '';
+                select.add(new Option('— Select a supplier company —', ''));
+
+                suppliers.forEach((supplier) => {
+                    const option = new Option(supplier.label, String(supplier.id));
+                    option.disabled = Boolean(supplier.disabled);
+                    select.add(option);
+                });
+
+                const stillAvailable = suppliers.some(
+                    (supplier) => String(supplier.id) === previous && ! supplier.disabled
+                );
+
+                select.value = stillAvailable ? previous : '';
+                this.supplierId = select.value;
+            } catch (error) {
+                // Keep the current list; the manual refresh button is still available.
+            } finally {
+                this.refreshingSuppliers = false;
+            }
         },
         isRoleSelected(roleName) {
             return this.selectedRoles.includes(roleName);
@@ -103,7 +196,7 @@
                     <label for="name" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                         Full Name <span class="text-danger">*</span>
                     </label>
-                    <input type="text" id="name" name="name" value="{{ old('name', $user?->name) }}" required
+                    <input type="text" id="name" name="name" value="{{ old('name', $user?->name) }}" x-model="name" required
                            placeholder="e.g. RM Anik"
                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('name') border-danger @enderror">
                     @error('name')
@@ -115,19 +208,22 @@
                     <label for="email" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                         Email Address <span class="text-danger">*</span>
                     </label>
-                    <input type="email" id="email" name="email" value="{{ old('email', $user?->email) }}" required
+                    <input type="email" id="email" name="email" value="{{ old('email', $user?->email) }}" x-model="email" required
                            placeholder="e.g. anik@cberp.local"
                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('email') border-danger @enderror">
                     @error('email')
                         <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                     @enderror
+                    <p x-show="hasSupplier" x-cloak class="mt-1 text-[11px] leading-relaxed text-muted">
+                        This is the <strong class="text-ink">Login ID (User ID)</strong> for the Supplier Portal. It is filled from the supplier profile — change it here if needed.
+                    </p>
                 </div>
 
                 <div>
                     <label for="phone" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                         Phone Number
                     </label>
-                    <input type="text" id="phone" name="phone" value="{{ old('phone', $user?->phone) }}"
+                    <input type="text" id="phone" name="phone" value="{{ old('phone', $user?->phone) }}" x-model="phone"
                            placeholder="e.g. +8801712345678"
                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all tabular-nums @error('phone') border-danger @enderror">
                     @error('phone')
@@ -335,7 +431,7 @@
              x-transition:enter="transition ease-out duration-200"
              x-transition:enter-start="opacity-0 -translate-y-1"
              x-transition:enter-end="opacity-100 translate-y-0"
-             class="rounded-2xl border border-brand-500/30 bg-brand-500/5 p-5 space-y-4">
+             class="rounded-2xl border border-brand-500/30 bg-brand-500/5 p-5 space-y-5">
             <div class="flex items-start gap-3">
                 <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-500/15 text-brand-500">
                     <x-icon name="truck" class="size-4" />
@@ -343,26 +439,125 @@
                 <div>
                     <h3 class="text-sm font-bold text-ink">Supplier Portal Profile</h3>
                     <p class="text-xs text-muted mt-0.5">
-                        Required because the <strong class="text-ink">Supplier</strong> role is selected. Creates or links a vendor profile in Suppliers so this login opens their own Supplier Portal.
+                        Required because the <strong class="text-ink">Supplier</strong> role is selected. Pick the company you already registered — its details fill the account above, and this login is linked to that profile. No duplicate supplier is created.
                     </p>
                 </div>
             </div>
 
-            <div class="max-w-xl">
-                <label for="supplier_name" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                    Supplier / Company Name <span class="text-danger">*</span>
-                </label>
-                <input type="text"
-                       id="supplier_name"
-                       name="supplier_name"
-                       value="{{ old('supplier_name', $isEdit ? $user->supplier?->name : null) }}"
-                       :disabled="!hasSupplier"
-                       :required="hasSupplier"
-                       placeholder="e.g. Matin Traders Ltd"
-                       class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('supplier_name') border-danger @enderror">
-                @error('supplier_name')
-                    <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
-                @enderror
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                <div class="space-y-3">
+                    <div>
+                        <label for="supplier_id" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                            Supplier Company <span class="text-danger">*</span>
+                        </label>
+                        <select id="supplier_id"
+                                name="supplier_id"
+                                x-ref="supplierSelect"
+                                x-model="supplierId"
+                                @change="onSupplierChange()"
+                                :disabled="!hasSupplier"
+                                :required="hasSupplier"
+                                class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all cursor-pointer @error('supplier_id') border-danger @enderror">
+                            <option value="">— Select a supplier company —</option>
+                            @foreach($supplierOptions as $option)
+                                <option value="{{ $option['id'] }}"
+                                        @selected($initialSupplierId === (string) $option['id'])
+                                        @disabled($option['disabled'])>
+                                    {{ $option['label'] }}
+                                </option>
+                            @endforeach
+                        </select>
+                        @error('supplier_id')
+                            <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
+                        @enderror
+                    </div>
+
+                    <p class="text-[11px] leading-relaxed text-muted">
+                        Selecting a company auto-fills <strong class="text-ink">Full Name, Email (Login ID) and Phone</strong> above. Set a password and save — the supplier's stored details stay untouched.
+                    </p>
+
+                    <div class="space-y-2">
+                        @can('create', \App\Models\Supplier::class)
+                            <a href="{{ $createSupplierUrl }}"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-500 hover:text-brand-600 hover:underline transition-colors">
+                                <x-svg.plus class="size-3.5" />
+                                <span>Company not in the list? Register a New Supplier</span>
+                            </a>
+                        @endcan
+
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <button type="button"
+                                    @click="refreshSuppliers()"
+                                    :disabled="refreshingSuppliers"
+                                    class="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait">
+                                <span x-text="refreshingSuppliers ? 'Refreshing…' : 'Refresh list'">Refresh list</span>
+                            </button>
+                            <span class="text-[11px] text-muted">
+                                Register the company in the Suppliers form (opens in a new tab), then return here — the dropdown refreshes automatically.
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- Read-only preview of the details already on file --}}
+                <div class="rounded-2xl border border-line bg-surface p-4">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-muted mb-3">Supplier details on file</div>
+                    <dl x-show="selectedSupplier" x-cloak class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+                        <div class="col-span-2">
+                            <dt class="text-muted">Company</dt>
+                            <dd class="font-semibold text-ink break-words" x-text="detail.name || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Supplier Code</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.code || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Status</dt>
+                            <dd class="font-semibold text-ink capitalize" x-text="detail.status || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Mobile</dt>
+                            <dd class="font-semibold text-ink tabular-nums" x-text="detail.mobile || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Telephone</dt>
+                            <dd class="font-semibold text-ink tabular-nums" x-text="detail.tel_no || '—'"></dd>
+                        </div>
+                        <div class="col-span-2">
+                            <dt class="text-muted">Email</dt>
+                            <dd class="font-semibold text-ink break-all" x-text="detail.email || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Tax / TIN</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.tax_number || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">Postcode</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.postcode || '—'"></dd>
+                        </div>
+                        <div class="col-span-2">
+                            <dt class="text-muted">Address</dt>
+                            <dd class="font-semibold text-ink break-words" x-text="detail.address || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">City</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.city || '—'"></dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted">State</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.state || '—'"></dd>
+                        </div>
+                        <div class="col-span-2">
+                            <dt class="text-muted">Country</dt>
+                            <dd class="font-semibold text-ink" x-text="detail.country || '—'"></dd>
+                        </div>
+                    </dl>
+                    <p x-show="!selectedSupplier" class="text-xs text-muted">
+                        Select a company above to preview the full details already registered for it.
+                    </p>
+                </div>
             </div>
         </div>
     </div>
