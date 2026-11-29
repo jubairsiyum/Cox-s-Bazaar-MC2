@@ -1,103 +1,51 @@
 @extends('layouts.app')
 
-@section('title', 'Edit User')
+@section('title', 'Edit User — ' . config('app.name', "Cox's Bazaar Mobile Center"))
 @section('page_title', 'Edit User')
 
 @section('content')
-<div class="page-header">
-    <div>
-        <div class="page-header-title">Edit User</div>
-        <div class="page-header-sub">{{ $user->name }} — {{ $user->email }}</div>
+<div class="space-y-6">
+
+    {{-- Top Breadcrumb & Header --}}
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+            <nav class="flex items-center gap-1.5 text-xs text-muted mb-2" aria-label="Breadcrumb">
+                <a href="{{ route('dashboard') }}" class="inline-flex items-center gap-1 hover:text-brand-500 transition-colors">
+                    <x-icon name="dashboard" class="size-3.5" />
+                    <span>Home</span>
+                </a>
+                <span class="text-muted/60">/</span>
+                <span class="text-muted">Administration</span>
+                <span class="text-muted/60">/</span>
+                <a href="{{ route('users.index') }}" class="hover:text-brand-500 transition-colors">Users</a>
+                <span class="text-muted/60">/</span>
+                <span class="font-medium text-ink">Edit User</span>
+            </nav>
+
+            <div class="flex items-center gap-3 flex-wrap">
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Edit User</h1>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20">
+                    {{ $user->name }}
+                </span>
+            </div>
+            <p class="text-xs sm:text-sm text-muted mt-1">{{ $user->email }} — Update account profile, branch assignment, and roles.</p>
+        </div>
+
+        <a href="{{ route('users.index') }}"
+           class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors shrink-0">
+            <x-svg.arrow-left class="size-4 text-muted" />
+            <span>Back to Users</span>
+        </a>
     </div>
-    <a href="{{ route('users.index') }}" class="btn btn-secondary">Back</a>
-</div>
 
-<div class="card">
-    <div class="card-body">
-        <form method="POST" action="{{ route('users.update', $user) }}">
-            @csrf
-            @method('PATCH')
-
-            <div class="grid-2">
-                <div class="form-group">
-                    <label for="name" class="form-label">Name <span class="required">*</span></label>
-                    <input type="text" id="name" name="name" value="{{ old('name', $user->name) }}"
-                           required class="form-control @error('name') is-invalid @enderror">
-                    @error('name')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="email" class="form-label">Email <span class="required">*</span></label>
-                    <input type="email" id="email" name="email" value="{{ old('email', $user->email) }}"
-                           required class="form-control @error('email') is-invalid @enderror">
-                    @error('email')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="phone" class="form-label">Phone</label>
-                    <input type="text" id="phone" name="phone" value="{{ old('phone', $user->phone) }}"
-                           class="form-control @error('phone') is-invalid @enderror">
-                    @error('phone')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="status" class="form-label">Status <span class="required">*</span></label>
-                    <select id="status" name="status" class="form-select @error('status') is-invalid @enderror">
-                        <option value="active" @selected(old('status', $user->status->value) === 'active')>Active</option>
-                        <option value="inactive" @selected(old('status', $user->status->value) === 'inactive')>Inactive</option>
-                    </select>
-                    @error('status')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="password" class="form-label">New Password <span style="color:var(--color-text-muted);font-weight:400;">(leave blank to keep current)</span></label>
-                    <input type="password" id="password" name="password"
-                           class="form-control @error('password') is-invalid @enderror">
-                    @error('password')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="password_confirmation" class="form-label">Confirm New Password</label>
-                    <input type="password" id="password_confirmation" name="password_confirmation"
-                           class="form-control">
-                </div>
-
-                <div class="form-group">
-                    <label for="branch_id" class="form-label">Branch</label>
-                    <select id="branch_id" name="branch_id" class="form-select @error('branch_id') is-invalid @enderror">
-                        <option value="">— Select —</option>
-                        @foreach($locations as $location)
-                            <option value="{{ $location->id }}" @selected(old('branch_id', $user->branch_id) == $location->id)>{{ $location->name }}</option>
-                        @endforeach
-                    </select>
-                    @error('branch_id')<div class="form-error">{{ $message }}</div>@enderror
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label">Roles</label>
-                <div style="display:flex;flex-wrap:wrap;gap:12px;">
-                    @foreach($roles as $role)
-                        <label style="display:flex;align-items:center;gap:6px;font-size:.85rem;">
-                            <input type="checkbox" name="roles[]" value="{{ $role->name }}" class="form-checkbox"
-                                   @checked(in_array($role->name, old('roles', $user->roles->pluck('name')->all())))>
-                            {{ $role->name }}
-                        </label>
-                    @endforeach
-                </div>
-                @error('roles')<div class="form-error">{{ $message }}</div>@enderror
-                @error('roles.*')<div class="form-error">{{ $message }}</div>@enderror
-            </div>
-
-            <div class="form-group">
-                <label for="supplier_name" class="form-label">Supplier Name <span style="color:var(--color-text-muted);font-weight:400;">(required when the Supplier role is selected — creates the supplier profile)</span></label>
-                <input type="text" id="supplier_name" name="supplier_name" value="{{ old('supplier_name', $user->supplier?->name) }}"
-                       class="form-control @error('supplier_name') is-invalid @enderror">
-                @error('supplier_name')<div class="form-error">{{ $message }}</div>@enderror
-            </div>
-
-            <button type="submit" class="btn btn-primary">Update User</button>
-        </form>
-    </div>
+    <form method="POST" action="{{ route('users.update', $user) }}">
+        @csrf
+        @method('PATCH')
+        @include('admin.users._form', [
+            'user' => $user,
+            'roles' => $roles,
+            'locations' => $locations,
+        ])
+    </form>
 </div>
 @endsection

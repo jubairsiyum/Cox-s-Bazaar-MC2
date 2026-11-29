@@ -84,9 +84,26 @@ it('requires a supplier name when the Supplier role is selected', function () {
         'password' => 'password@123',
         'password_confirmation' => 'password@123',
         'roles' => ['Supplier'],
+        'supplier_name' => '',
     ])->assertSessionHasErrors('supplier_name');
 
     $this->assertDatabaseMissing('users', ['email' => 'matin@example.test']);
+});
+
+it('requires a supplier name when updating a user with the Supplier role', function () {
+    actingAsSuperAdmin();
+
+    $user = User::factory()->create(['status' => 'active']);
+
+    $this->patch(route('users.update', $user), [
+        'name' => $user->name,
+        'email' => $user->email,
+        'status' => 'active',
+        'roles' => ['Supplier'],
+        'supplier_name' => '',
+    ])->assertSessionHasErrors('supplier_name');
+
+    expect($user->fresh()->hasRole('Supplier'))->toBeFalse();
 });
 
 it('logs a supplier in with email and password and opens their own profile', function () {

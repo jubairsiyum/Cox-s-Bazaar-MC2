@@ -360,6 +360,45 @@ it('lets the super admin select and sell a product whose opening stock sits in t
         ->and($unit->fresh()->quantity)->toBe(7);
 });
 
+it('does not leak central-pool stock to a secondary warehouse branch on POS or allow selling it', function () {
+    Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $secondaryWarehouse = Location::factory()->warehouse()->create(['name' => 'vivo-ctg']);
+
+    $manager = User::factory()->create([
+        'email_verified_at' => now(),
+        'status' => 'active',
+        'branch_id' => $secondaryWarehouse->id,
+    ]);
+    $manager->assignRole('Outlet Manager');
+
+    $centralUnit = Unit::factory()->for(Product::factory()->create(['name' => 'Central Pool Phone', 'sale_price' => 1000]))->create(['quantity' => 50]);
+
+    // Central pool product must not appear in secondary warehouse POS catalog or search
+    $this->actingAs($manager)
+        ->get(route('pos.index'))
+        ->assertOk()
+        ->assertDontSee('Central Pool Phone');
+
+    $this->actingAs($manager)
+        ->getJson(route('pos.search-units', ['search' => 'Central Pool Phone']))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    // Direct POST attempt from secondary warehouse must fail with insufficient stock
+    $this->actingAs($manager)
+        ->post(route('pos.store'), [
+            'location_id' => $secondaryWarehouse->id,
+            'paid_amount' => 1000,
+            'items' => [
+                ['unit_id' => $centralUnit->id, 'quantity' => 1, 'unit_price' => 1000, 'discount' => 0],
+            ],
+        ])
+        ->assertSessionHas('error');
+
+    expect(SalesInvoice::count())->toBe(0)
+        ->and($centralUnit->fresh()->quantity)->toBe(50);
+});
+
 it('judges super admin availability against the selected branch location', function () {
     actingAsSuperAdmin();
 

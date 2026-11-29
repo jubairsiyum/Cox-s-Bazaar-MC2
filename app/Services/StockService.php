@@ -237,8 +237,9 @@ class StockService
     }
 
     /**
-     * Quantities usable for selling at a location. A warehouse also holds the
-     * unassigned central pool, where products created by a Super Admin start.
+     * Quantities usable for selling at a location. Only the primary Main
+     * Warehouse holds the unassigned central pool, where products created by a
+     * Super Admin start.
      *
      * @return array<int, int> unit_id => saleable quantity
      */
@@ -257,26 +258,37 @@ class StockService
 
     /**
      * Limit a movement query to a location, including the unassigned central
-     * pool when that location is a warehouse.
+     * pool only when that location is the Main Warehouse.
      */
     private static function scopeToLocationWithCentral(Builder $query, int $locationId): void
     {
         $query->where(function (Builder $inner) use ($locationId): void {
             $inner->where('location_id', $locationId);
 
-            if (self::isWarehouse($locationId)) {
+            if (self::holdsCentralPool($locationId)) {
                 $inner->orWhereNull('location_id');
             }
         });
     }
 
-    private static function isWarehouse(?int $locationId): bool
+    /**
+     * Whether a location holds the unassigned central pool (movements with
+     * location_id = NULL): only the primary Main Warehouse does, never
+     * secondary branches or additional warehouses.
+     */
+    public static function holdsCentralPool(?int $locationId): bool
     {
         if ($locationId === null) {
             return false;
         }
 
-        return Location::query()->toBase()->where('id', $locationId)->value('type') === LocationType::Warehouse->value;
+        $type = Location::query()->toBase()->where('id', $locationId)->value('type');
+
+        if ($type !== LocationType::Warehouse->value) {
+            return false;
+        }
+
+        return Location::mainWarehouse()?->id === $locationId;
     }
 
     /**
@@ -392,10 +404,10 @@ class StockService
         $location = $locationId ?? self::actorLocationId();
         $availableHere = self::availableAt($unit, $location);
 
-        // A warehouse also holds the unassigned central pool, where products
-        // added by a Super Admin start their life. Sales from the main
-        // warehouse must be able to consume that stock.
-        if (self::isWarehouse($location)) {
+        // The Main Warehouse also holds the unassigned central pool, where
+        // products added by a Super Admin start their life. Sales from the
+        // Main Warehouse must be able to consume that stock.
+        if (self::holdsCentralPool($location)) {
             $availableHere += self::availableAt($unit, null);
         }
 
