@@ -6,13 +6,11 @@ namespace App\Http\Requests\User;
 
 use App\Enums\UserStatus;
 use App\Models\Supplier;
-use App\Services\DuplicateCheckService;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Enum;
 use Illuminate\Validation\Rules\Password;
-use Illuminate\Validation\Validator;
 
 class StoreUserRequest extends FormRequest
 {
@@ -49,35 +47,33 @@ class StoreUserRequest extends FormRequest
                     }
                 },
             ],
-            'supplier_name' => [
-                'string',
-                'max:255',
-                Rule::when(
-                    $this->hasSupplierRole(),
-                    ['required'],
-                    ['nullable'],
-                ),
+            'supplier_id' => [
+                Rule::when($this->hasSupplierRole(), ['required'], ['nullable']),
+                'integer',
+                Rule::exists('suppliers', 'id')->whereNull('deleted_at'),
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! $this->hasSupplierRole() || blank($value)) {
+                        return;
+                    }
+
+                    $supplier = Supplier::query()->find($value);
+
+                    if ($supplier?->user_id !== null) {
+                        $fail('This supplier company already has a login account assigned.');
+                    }
+                },
             ],
         ];
     }
 
-    public function withValidator(Validator $validator): void
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
     {
-        $validator->after(function (Validator $validator): void {
-            if (! $this->hasSupplierRole() || blank($this->input('supplier_name'))) {
-                return;
-            }
-
-            $conflicts = DuplicateCheckService::liveConflicts(Supplier::class, [
-                'name' => $this->input('supplier_name'),
-                'mobile' => $this->input('phone'),
-                'email' => $this->input('email'),
-            ]);
-
-            foreach (array_keys($conflicts) as $column) {
-                $validator->errors()->add('supplier_name', __('validation.unique', ['attribute' => $column]));
-            }
-        });
+        return [
+            'supplier_id.required' => 'Select the supplier company this login belongs to.',
+        ];
     }
 
     private function hasSupplierRole(): bool

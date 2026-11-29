@@ -7,7 +7,6 @@ namespace App\Http\Requests\User;
 use App\Enums\UserStatus;
 use App\Models\Supplier;
 use App\Models\User;
-use App\Services\DuplicateCheckService;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -56,15 +55,34 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
-            'supplier_name' => [
-                'string',
-                'max:255',
-                Rule::when(
-                    $this->hasSupplierRole(),
-                    ['required'],
-                    ['nullable'],
-                ),
+            'supplier_id' => [
+                Rule::when($this->hasSupplierRole(), ['required'], ['nullable']),
+                'integer',
+                Rule::exists('suppliers', 'id')->whereNull('deleted_at'),
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! $this->hasSupplierRole() || blank($value)) {
+                        return;
+                    }
+
+                    /** @var User $user */
+                    $user = $this->route('user');
+                    $supplier = Supplier::query()->find($value);
+
+                    if ($supplier?->user_id !== null && (int) $supplier->user_id !== (int) $user->id) {
+                        $fail('This supplier company already has a login account assigned.');
+                    }
+                },
             ],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'supplier_id.required' => 'Select the supplier company this login belongs to.',
         ];
     }
 
@@ -75,31 +93,19 @@ class UpdateUserRequest extends FormRequest
             $user = $this->route('user');
             $actor = $this->user();
 
-            if ($actor !== null && ! $actor->isSuperAdmin() && $actor->is($user) && $this->has('roles')) {
-                $currentRoles = $user->roles->pluck('name')->sort()->values()->all();
-                $requestedRoles = collect((array) $this->input('roles', []))
-                    ->map(fn ($role): string => (string) $role)
-                    ->sort()
-                    ->values()
-                    ->all();
-
-                if ($currentRoles !== $requestedRoles) {
-                    $validator->errors()->add('roles', 'You cannot modify your own roles.');
-                }
-            }
-
-            if (! $this->hasSupplierRole() || blank($this->input('supplier_name'))) {
+            if ($actor === null || $actor->isSuperAdmin() || ! $actor->is($user) || ! $this->has('roles')) {
                 return;
             }
 
-            $conflicts = DuplicateCheckService::liveConflicts(Supplier::class, [
-                'name' => $this->input('supplier_name'),
-                'mobile' => $this->input('phone'),
-                'email' => $this->input('email'),
-            ], $user->supplier?->id);
+            $currentRoles = $user->roles->pluck('name')->sort()->values()->all();
+            $requestedRoles = collect((array) $this->input('roles', []))
+                ->map(fn ($role): string => (string) $role)
+                ->sort()
+                ->values()
+                ->all();
 
-            foreach (array_keys($conflicts) as $column) {
-                $validator->errors()->add('supplier_name', __('validation.unique', ['attribute' => $column]));
+            if ($currentRoles !== $requestedRoles) {
+                $validator->errors()->add('roles', 'You cannot modify your own roles.');
             }
         });
     }
