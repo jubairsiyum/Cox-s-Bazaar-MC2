@@ -98,13 +98,15 @@ class StockTransferPolicy
 
     /**
      * Withdraw a pending stock request: only the branch that raised it, while
-     * the source has not decided yet.
+     * nothing has been dispatched yet.
      */
     public function withdraw(User $user, StockTransfer $stockTransfer): bool
     {
         return $stockTransfer->is_request
             && $stockTransfer->status === StockTransferStatus::Requested
-            && $stockTransfer->created_by === $user->id;
+            && $stockTransfer->created_by === $user->id
+            && ! $stockTransfer->dispatches()->exists()
+            && ! $stockTransfer->items()->where('dispatched_quantity', '>', 0)->exists();
     }
 
     /**

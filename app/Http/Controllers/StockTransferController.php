@@ -13,6 +13,7 @@ use App\Http\Requests\StockTransfer\StoreStockTransferRequest;
 use App\Http\Requests\StockTransfer\UpdateStockTransferRequest;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Models\StockTransfer;
 use App\Models\Unit;
 use App\Services\AuditService;
@@ -60,7 +61,8 @@ class StockTransferController extends Controller
         $direction = $request->string('direction')->toString() === 'asc' ? 'asc' : 'desc';
 
         $query = StockTransfer::query()
-            ->with(['fromLocation', 'toLocation'])
+            ->with(['fromLocation', 'toLocation', 'parentRequest'])
+            ->withCount(['items', 'dispatches'])
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()));
 
         // Outlet Managers see the transfers leaving or arriving at their location.
@@ -336,6 +338,12 @@ class StockTransferController extends Controller
                     'status' => StockTransferStatus::InTransit,
                 ]);
 
+                if ($locked->is_request) {
+                    foreach ($locked->items as $item) {
+                        $item->update(['dispatched_quantity' => $item->requestedQty()]);
+                    }
+                }
+
                 StockTransferService::applyStatusChange($locked, $fromStatus, StockTransferStatus::InTransit);
 
                 return true;
@@ -354,6 +362,13 @@ class StockTransferController extends Controller
 
         AuditService::updated($stockTransfer, $original, "Stock transfer '{$stockTransfer->reference_no}' dispatched (In Transit).");
 
+        if ($stockTransfer->is_request) {
+            StockRequestNotifier::dispatched($stockTransfer, Auth::user());
+
+            return redirect()->route('stock-transfers.show', $stockTransfer)
+                ->with('success', "Stock request '{$stockTransfer->reference_no}' dispatched (In Transit). Stock will be added once {$stockTransfer->toLocation?->name} confirms receipt.");
+        }
+
         $this->notifyCreator(
             $stockTransfer,
             "Stock transfer '{$stockTransfer->reference_no}' dispatched.",
@@ -370,10 +385,14 @@ class StockTransferController extends Controller
     }
 
     /**
-     * Approve (accept / receive) an incoming transfer: the receiving manager
-     * reviews and signs off. Works both on a submitted request (draft) and on
-     * a dispatched transfer. Afterwards the transfer reads "Received" for the
-     * receiving side and "Delivered" for the sending side.
+     * Approve / advance a transfer or request:
+     * - For a pending Stock Request (Requested): the source / SA dispatches all
+     *   remaining requested stock -> moves to InTransit (deducts from source,
+     *   awaiting branch manager receipt).
+     * - For an InTransit transfer or request: the receiving branch manager
+     *   confirms receipt -> moves to Received (adds stock to destination and
+     *   syncs parent request received quantities if it is a partial shipment).
+     * - For a Draft transfer: receives directly as before.
      */
     public function approve(StockTransfer $stockTransfer): RedirectResponse
     {
@@ -382,17 +401,47 @@ class StockTransferController extends Controller
         $original = $stockTransfer->getOriginal();
 
         try {
-            $fromStatus = DB::transaction(function () use ($stockTransfer): ?StockTransferStatus {
+            $result = DB::transaction(function () use ($stockTransfer): array {
                 $locked = StockTransfer::query()->whereKey($stockTransfer->id)->lockForUpdate()->firstOrFail();
 
                 if (! in_array($locked->status, [StockTransferStatus::Draft, StockTransferStatus::InTransit, StockTransferStatus::Requested], true)) {
-                    return null;
+                    return ['from' => null, 'shipment' => null];
                 }
 
                 $lockedFromStatus = StockTransferStatus::from((string) $locked->getRawOriginal('status'));
 
-                // A draft or a stock request has not dispatched yet, so its stock is still to be taken from the source.
-                if (in_array($lockedFromStatus, [StockTransferStatus::Draft, StockTransferStatus::Requested], true)) {
+                // Stock request approved by source/SA: dispatch (In Transit), never skip to Received!
+                if ($lockedFromStatus === StockTransferStatus::Requested) {
+                    if ($locked->dispatches()->exists()) {
+                        return $this->dispatchRemainingAsChild($locked);
+                    }
+
+                    $items = $locked->items()->orderBy('id')->get();
+                    StockTransferService::assertAvailableAtSource(
+                        (int) $locked->from_location_id,
+                        $items->map(fn ($item) => ['unit_id' => $item->unit_id, 'quantity' => $item->remainingToSendQty()])
+                            ->filter(fn (array $row): bool => $row['quantity'] > 0)
+                            ->values()
+                            ->all()
+                    );
+
+                    $locked->update([
+                        'status' => StockTransferStatus::InTransit,
+                        'approved_by' => Auth::id(),
+                        'approved_at' => now(),
+                    ]);
+
+                    foreach ($items as $item) {
+                        $item->update(['dispatched_quantity' => $item->requestedQty()]);
+                    }
+
+                    StockTransferService::applyStatusChange($locked, StockTransferStatus::Requested, StockTransferStatus::InTransit);
+
+                    return ['from' => $lockedFromStatus, 'to' => StockTransferStatus::InTransit, 'shipment' => $locked];
+                }
+
+                // Draft transfer (non-request) still validates source stock before receiving.
+                if ($lockedFromStatus === StockTransferStatus::Draft) {
                     StockTransferService::assertAvailableAtSource(
                         (int) $locked->from_location_id,
                         $locked->items()->orderBy('id')->get()
@@ -402,15 +451,59 @@ class StockTransferController extends Controller
                     );
                 }
 
+                // Receive all child InTransit shipments if this parent request was fulfilled via child dispatches.
+                if ($locked->dispatches()->exists()) {
+                    $pendingDispatches = $locked->dispatches()
+                        ->where('status', StockTransferStatus::InTransit)
+                        ->with('items')
+                        ->lockForUpdate()
+                        ->get();
+
+                    if ($pendingDispatches->isEmpty()) {
+                        return ['from' => null, 'shipment' => null];
+                    }
+
+                    foreach ($pendingDispatches as $child) {
+                        $child->update([
+                            'status' => StockTransferStatus::Received,
+                            'approved_by' => Auth::id(),
+                            'approved_at' => now(),
+                        ]);
+
+                        foreach ($child->items as $childItem) {
+                            $childItem->update([
+                                'dispatched_quantity' => max($childItem->dispatchedQty(), (int) $childItem->quantity),
+                                'received_quantity' => (int) $childItem->quantity,
+                            ]);
+                        }
+
+                        StockTransferService::applyStatusChange($child, StockTransferStatus::InTransit, StockTransferStatus::Received);
+                        $this->syncParentRequestOnReceipt($child);
+                    }
+
+                    return ['from' => $lockedFromStatus, 'to' => StockTransferStatus::Received, 'shipment' => $locked];
+                }
+
                 $locked->update([
                     'status' => StockTransferStatus::Received,
                     'approved_by' => Auth::id(),
                     'approved_at' => now(),
                 ]);
 
+                foreach ($locked->items as $item) {
+                    $item->update([
+                        'dispatched_quantity' => max($item->dispatchedQty(), (int) $item->quantity),
+                        'received_quantity' => (int) $item->quantity,
+                    ]);
+                }
+
                 StockTransferService::applyStatusChange($locked, $lockedFromStatus, StockTransferStatus::Received);
 
-                return $lockedFromStatus;
+                if ($locked->parent_transfer_id !== null) {
+                    $this->syncParentRequestOnReceipt($locked);
+                }
+
+                return ['from' => $lockedFromStatus, 'to' => StockTransferStatus::Received, 'shipment' => $locked];
             });
         } catch (InsufficientStockException|ValidationException $e) {
             return back()->with('error', $e instanceof ValidationException
@@ -418,19 +511,37 @@ class StockTransferController extends Controller
                 : $e->getMessage());
         }
 
+        $fromStatus = $result['from'];
+
         if ($fromStatus === null) {
             return back()->with('error', "Stock transfer '{$stockTransfer->reference_no}' can no longer be approved.");
         }
 
         $stockTransfer->refresh();
 
+        if (($result['to'] ?? null) === StockTransferStatus::InTransit) {
+            /** @var StockTransfer $shipment */
+            $shipment = $result['shipment'];
+
+            AuditService::updated($stockTransfer, $original, "Stock request '{$stockTransfer->reference_no}' dispatched (In Transit).");
+            StockRequestNotifier::dispatched($shipment, Auth::user(), $stockTransfer);
+
+            return redirect()->route('stock-transfers.show', $stockTransfer)
+                ->with('success', "Stock request '{$stockTransfer->reference_no}' dispatched (In Transit). Stock will be added once {$stockTransfer->toLocation?->name} confirms receipt.");
+        }
+
         AuditService::updated($stockTransfer, $original, "Stock transfer '{$stockTransfer->reference_no}' approved and received.");
 
-        if ($fromStatus === StockTransferStatus::Requested) {
+        if ($stockTransfer->is_request) {
             StockRequestNotifier::approved($stockTransfer, Auth::user());
 
+            if ($stockTransfer->parent_transfer_id !== null) {
+                return redirect()->route('stock-transfers.show', $stockTransfer->parent_transfer_id)
+                    ->with('success', "Incoming shipment '{$stockTransfer->reference_no}' received at {$stockTransfer->toLocation?->name}.");
+            }
+
             return redirect()->route('stock-transfers.index')
-                ->with('success', "Stock request '{$stockTransfer->reference_no}' approved. The stock has been sent to {$stockTransfer->toLocation?->name}.");
+                ->with('success', "Stock request '{$stockTransfer->reference_no}' received at {$stockTransfer->toLocation?->name}.");
         }
 
         $this->notifyCreator(
@@ -447,6 +558,175 @@ class StockTransferController extends Controller
 
         return redirect()->route('stock-transfers.index')
             ->with('success', "Stock transfer '{$stockTransfer->reference_no}' approved. It now shows as Received for you and Delivered for the sender.");
+    }
+
+    /**
+     * Adjust and dispatch whichever requested products (and quantities) are
+     * available at the source location as an In-Transit shipment. The original
+     * request keeps the permanent record of Requested vs Sent vs Received vs
+     * Remaining, and stock is only added to the branch when the branch manager
+     * confirms receipt.
+     */
+    public function approveAvailable(Request $request, StockTransfer $stockTransfer): RedirectResponse
+    {
+        $this->authorize('approve', $stockTransfer);
+
+        if (! $stockTransfer->is_request || $stockTransfer->status !== StockTransferStatus::Requested) {
+            return back()->with('error', 'Adjust & send is only supported for pending stock requests.');
+        }
+
+        $requestedQuantities = $request->validate([
+            'quantities' => ['nullable', 'array'],
+            'quantities.*' => ['nullable', 'integer', 'min:0'],
+        ])['quantities'] ?? null;
+
+        $original = $stockTransfer->getOriginal();
+
+        try {
+            $outcome = DB::transaction(function () use ($stockTransfer, $requestedQuantities): array {
+                $locked = StockTransfer::query()->whereKey($stockTransfer->id)->lockForUpdate()->firstOrFail();
+
+                if (! $locked->is_request || $locked->status !== StockTransferStatus::Requested) {
+                    return ['status' => 'not_pending'];
+                }
+
+                $items = $locked->items()->orderBy('id')->get();
+                $unitIds = $items->pluck('unit_id')->unique()->sort()->values()->all();
+                Unit::query()->whereIn('id', $unitIds)->orderBy('id')->lockForUpdate()->get();
+
+                $fromLocationId = (int) $locked->from_location_id;
+                $dispatchedLines = [];
+                $remainingAfterTotal = 0;
+
+                foreach ($items as $item) {
+                    $remainingBefore = $item->remainingToSendQty();
+                    if ($remainingBefore <= 0) {
+                        continue;
+                    }
+
+                    $available = max(0, StockService::availableAt((int) $item->unit_id, $fromLocationId));
+                    $desired = is_array($requestedQuantities) && array_key_exists((string) $item->unit_id, $requestedQuantities)
+                        ? min($remainingBefore, max(0, (int) $requestedQuantities[(string) $item->unit_id]))
+                        : $remainingBefore;
+
+                    $take = min($desired, $available);
+                    $remainingAfter = $remainingBefore - $take;
+                    $remainingAfterTotal += $remainingAfter;
+
+                    if ($take > 0) {
+                        $dispatchedLines[] = [
+                            'item' => $item,
+                            'unit_id' => (int) $item->unit_id,
+                            'quantity' => $take,
+                            'requested_quantity' => $item->requestedQty(),
+                            'unit_price' => (float) $item->unit_price,
+                        ];
+                    }
+                }
+
+                if ($dispatchedLines === []) {
+                    return ['status' => 'none_available'];
+                }
+
+                $hasPriorDispatches = $locked->dispatches()->exists();
+
+                // Single full dispatch with no prior child shipments: advance the request itself to InTransit.
+                if ($remainingAfterTotal === 0 && ! $hasPriorDispatches) {
+                    foreach ($dispatchedLines as $line) {
+                        $line['item']->update(['dispatched_quantity' => $line['requested_quantity']]);
+                    }
+
+                    $locked->update([
+                        'status' => StockTransferStatus::InTransit,
+                        'approved_by' => Auth::id(),
+                        'approved_at' => now(),
+                    ]);
+
+                    StockTransferService::applyStatusChange($locked, StockTransferStatus::Requested, StockTransferStatus::InTransit);
+
+                    return ['status' => 'fully_dispatched', 'shipment' => $locked];
+                }
+
+                // Partial / adjusted dispatch (or subsequent dispatch): create an InTransit child shipment
+                // while keeping all original requested lines intact on the parent request.
+                $shipment = StockTransfer::create([
+                    'transfer_date' => now(),
+                    'status' => StockTransferStatus::InTransit,
+                    'is_request' => true,
+                    'parent_transfer_id' => $locked->id,
+                    'from_location_id' => $locked->from_location_id,
+                    'to_location_id' => $locked->to_location_id,
+                    'shipping_charges' => 0,
+                    'total_amount' => $this->itemsTotal($dispatchedLines),
+                    'additional_notes' => "Dispatched from {$locked->reference_no}",
+                    'created_by' => $locked->created_by,
+                    'approved_by' => Auth::id(),
+                    'approved_at' => now(),
+                ]);
+
+                foreach ($dispatchedLines as $line) {
+                    $qty = (int) $line['quantity'];
+                    $price = round((float) $line['unit_price'], 2);
+
+                    $shipment->items()->create([
+                        'unit_id' => $line['unit_id'],
+                        'quantity' => $qty,
+                        'requested_quantity' => $line['requested_quantity'],
+                        'dispatched_quantity' => $qty,
+                        'received_quantity' => 0,
+                        'unit_price' => $price,
+                        'subtotal' => round($qty * $price, 2),
+                    ]);
+
+                    $line['item']->update([
+                        'dispatched_quantity' => $line['item']->dispatchedQty() + $qty,
+                    ]);
+                }
+
+                StockTransferService::applyStatusChange($shipment, null, StockTransferStatus::InTransit);
+
+                if ($remainingAfterTotal === 0) {
+                    $locked->update(['status' => StockTransferStatus::InTransit]);
+                }
+
+                return ['status' => 'partially_dispatched', 'shipment' => $shipment];
+            });
+        } catch (InsufficientStockException|ValidationException $e) {
+            return back()->with('error', $e instanceof ValidationException
+                ? collect($e->errors())->flatten()->first()
+                : $e->getMessage());
+        }
+
+        if ($outcome['status'] === 'not_pending') {
+            return back()->with('error', "Stock request '{$stockTransfer->reference_no}' is no longer pending.");
+        }
+
+        if ($outcome['status'] === 'none_available') {
+            $fromName = $stockTransfer->fromLocation?->name ?? 'the source location';
+
+            return back()->with('error', "No stock is currently available at {$fromName} for any remaining item.");
+        }
+
+        /** @var StockTransfer $shipment */
+        $shipment = $outcome['shipment'];
+        $dispatchedUnits = (int) $shipment->items()->sum('quantity');
+
+        $stockTransfer->refresh();
+
+        if ($outcome['status'] === 'fully_dispatched') {
+            AuditService::updated($stockTransfer, $original, "Stock request '{$stockTransfer->reference_no}' dispatched (In Transit).");
+            StockRequestNotifier::dispatched($shipment, Auth::user(), $stockTransfer);
+
+            return redirect()->route('stock-transfers.show', $stockTransfer)
+                ->with('success', "Dispatched {$dispatchedUnits} unit(s) for '{$stockTransfer->reference_no}' (In Transit). Stock will be added once {$stockTransfer->toLocation?->name} confirms receipt.");
+        }
+
+        AuditService::created($shipment, "Dispatched {$dispatchedUnits} unit(s) for '{$stockTransfer->reference_no}' via '{$shipment->reference_no}' (In Transit).");
+        AuditService::updated($stockTransfer, $original, "Stock request '{$stockTransfer->reference_no}' partially dispatched via '{$shipment->reference_no}'.");
+        StockRequestNotifier::dispatched($shipment, Auth::user(), $stockTransfer);
+
+        return redirect()->route('stock-transfers.show', $stockTransfer)
+            ->with('success', "Dispatched {$dispatchedUnits} unit(s) via '{$shipment->reference_no}' (In Transit). {$stockTransfer->toLocation?->name} can now view and receive the incoming items on this request.");
     }
 
     /**
@@ -559,6 +839,10 @@ class StockTransferController extends Controller
 
             StockTransferService::applyStatusChange($locked, $fromStatus, StockTransferStatus::Cancelled);
 
+            if ($locked->parent_transfer_id !== null && $fromStatus === StockTransferStatus::InTransit) {
+                $this->rollbackParentDispatchOnCancel($locked);
+            }
+
             return true;
         });
 
@@ -587,16 +871,230 @@ class StockTransferController extends Controller
     }
 
     /**
-     * Display the transfer as an individual printable invoice.
+     * Dispatch the remaining unfulfilled lines of a partially-fulfilled request
+     * as a child In-Transit shipment.
+     *
+     * @return array{from: StockTransferStatus, to: StockTransferStatus, shipment: StockTransfer}
      */
-    public function show(StockTransfer $stockTransfer): View
+    private function dispatchRemainingAsChild(StockTransfer $parent): array
+    {
+        $items = $parent->items()->orderBy('id')->get();
+        $remaining = $items
+            ->map(fn ($item) => ['item' => $item, 'unit_id' => $item->unit_id, 'quantity' => $item->remainingToSendQty()])
+            ->filter(fn (array $row): bool => $row['quantity'] > 0)
+            ->values();
+
+        StockTransferService::assertAvailableAtSource(
+            (int) $parent->from_location_id,
+            $remaining->map(fn (array $row): array => ['unit_id' => $row['unit_id'], 'quantity' => $row['quantity']])->all()
+        );
+
+        $shipment = StockTransfer::create([
+            'transfer_date' => now(),
+            'status' => StockTransferStatus::InTransit,
+            'is_request' => true,
+            'parent_transfer_id' => $parent->id,
+            'from_location_id' => $parent->from_location_id,
+            'to_location_id' => $parent->to_location_id,
+            'shipping_charges' => 0,
+            'total_amount' => 0,
+            'additional_notes' => "Remaining items dispatched from {$parent->reference_no}",
+            'created_by' => $parent->created_by,
+            'approved_by' => Auth::id(),
+            'approved_at' => now(),
+        ]);
+
+        $total = 0.0;
+
+        foreach ($remaining as $row) {
+            $parentItem = $row['item'];
+            $qty = (int) $row['quantity'];
+            $price = round((float) $parentItem->unit_price, 2);
+            $subtotal = round($qty * $price, 2);
+
+            $shipment->items()->create([
+                'unit_id' => $parentItem->unit_id,
+                'quantity' => $qty,
+                'requested_quantity' => $parentItem->requestedQty(),
+                'dispatched_quantity' => $qty,
+                'received_quantity' => 0,
+                'unit_price' => $price,
+                'subtotal' => $subtotal,
+            ]);
+
+            $parentItem->update(['dispatched_quantity' => $parentItem->requestedQty()]);
+            $total += $subtotal;
+        }
+
+        $shipment->update(['total_amount' => round($total, 2)]);
+        $parent->update(['status' => StockTransferStatus::InTransit]);
+
+        StockTransferService::applyStatusChange($shipment, null, StockTransferStatus::InTransit);
+
+        return ['from' => StockTransferStatus::Requested, 'to' => StockTransferStatus::InTransit, 'shipment' => $shipment];
+    }
+
+    /**
+     * When a child shipment is received by the branch manager, add its received
+     * quantities to the parent request and mark the parent Received once every
+     * requested unit has been received.
+     */
+    private function syncParentRequestOnReceipt(StockTransfer $shipment): void
+    {
+        $parent = StockTransfer::query()
+            ->whereKey($shipment->parent_transfer_id)
+            ->with('items')
+            ->lockForUpdate()
+            ->first();
+
+        if ($parent === null) {
+            return;
+        }
+
+        $parentItems = $parent->items->keyBy('unit_id');
+
+        foreach ($shipment->items as $childItem) {
+            $parentLine = $parentItems->get($childItem->unit_id);
+
+            if ($parentLine !== null) {
+                $parentLine->update([
+                    'received_quantity' => min(
+                        $parentLine->requestedQty(),
+                        $parentLine->receivedQty() + (int) $childItem->quantity
+                    ),
+                ]);
+            }
+        }
+
+        $parent->load('items');
+        $allReceived = $parent->items->every(fn ($item): bool => $item->receivedQty() >= $item->requestedQty());
+        $openTransitExists = $parent->dispatches()->where('status', StockTransferStatus::InTransit)->exists();
+
+        if ($allReceived && ! $openTransitExists) {
+            $parent->update([
+                'status' => StockTransferStatus::Received,
+                'approved_by' => Auth::id(),
+                'approved_at' => now(),
+            ]);
+        }
+    }
+
+    /**
+     * When an In-Transit child shipment is cancelled before receipt, roll back
+     * the parent request's dispatched quantity so those units can be sent again.
+     */
+    private function rollbackParentDispatchOnCancel(StockTransfer $shipment): void
+    {
+        $parent = StockTransfer::query()
+            ->whereKey($shipment->parent_transfer_id)
+            ->with('items')
+            ->lockForUpdate()
+            ->first();
+
+        if ($parent === null) {
+            return;
+        }
+
+        $parentItems = $parent->items->keyBy('unit_id');
+
+        foreach ($shipment->items as $childItem) {
+            $parentLine = $parentItems->get($childItem->unit_id);
+
+            if ($parentLine !== null) {
+                $parentLine->update([
+                    'dispatched_quantity' => max(0, $parentLine->dispatchedQty() - (int) $childItem->quantity),
+                ]);
+            }
+        }
+
+        if ($parent->status === StockTransferStatus::InTransit) {
+            $parent->update(['status' => StockTransferStatus::Requested]);
+        }
+    }
+
+    /**
+     * Display the transfer as an individual printable invoice, with live
+     * branch and source stock verification for the Super Admin.
+     */
+    public function show(Request $request, StockTransfer $stockTransfer): View
     {
         $this->authorize('view', $stockTransfer);
 
-        $stockTransfer->load(['items.unit.product', 'fromLocation', 'toLocation', 'creator', 'approver']);
+        $stockTransfer->load([
+            'items.unit.product.brand',
+            'fromLocation',
+            'toLocation',
+            'creator',
+            'approver',
+            'parentRequest',
+            'dispatches.items.unit.product',
+            'dispatches.approver',
+        ]);
+
+        $stockVerification = null;
+
+        if ($request->user()?->isSuperAdmin()) {
+            $threshold = (int) Setting::get('low_stock_threshold', 5);
+            $fromStocks = $stockTransfer->from_location_id !== null
+                ? StockService::quantitiesByUnitAt((int) $stockTransfer->from_location_id)
+                : [];
+            $toStocks = $stockTransfer->to_location_id !== null
+                ? StockService::quantitiesByUnitAt((int) $stockTransfer->to_location_id)
+                : [];
+
+            $itemStocks = [];
+            $shortfallLines = 0;
+            $hasAnyAvailable = false;
+            $totalAvailableToTransfer = 0;
+            $restockItems = [];
+
+            foreach ($stockTransfer->items as $item) {
+                $sourceStock = (int) ($fromStocks[$item->unit_id] ?? 0);
+                $destinationStock = (int) ($toStocks[$item->unit_id] ?? 0);
+                $remainingQty = $stockTransfer->is_request ? $item->remainingToSendQty() : (int) $item->quantity;
+                $shortfall = max(0, $remainingQty - $sourceStock);
+                $transferable = min($remainingQty, max(0, $sourceStock));
+
+                if ($shortfall > 0) {
+                    $shortfallLines++;
+                }
+
+                if ($transferable > 0) {
+                    $hasAnyAvailable = true;
+                    $totalAvailableToTransfer += $transferable;
+                }
+
+                if ($shortfall > 0 || ($remainingQty > 0 && $sourceStock <= $threshold)) {
+                    $restockItems[] = [
+                        'unit_id' => (int) $item->unit_id,
+                        'quantity' => max(1, $shortfall > 0 ? $shortfall : ($threshold - $sourceStock + 5)),
+                    ];
+                }
+
+                $itemStocks[$item->unit_id] = [
+                    'source_stock' => $sourceStock,
+                    'destination_stock' => $destinationStock,
+                    'global_stock' => (int) ($item->unit?->quantity ?? 0),
+                    'shortfall' => $shortfall,
+                    'transferable' => $transferable,
+                    'needs_restock' => $shortfall > 0 || ($remainingQty > 0 && $sourceStock <= $threshold),
+                ];
+            }
+
+            $stockVerification = [
+                'threshold' => $threshold,
+                'items' => $itemStocks,
+                'shortfall_lines' => $shortfallLines,
+                'all_covered' => $shortfallLines === 0,
+                'has_any_available' => $hasAnyAvailable,
+                'total_available_to_transfer' => $totalAvailableToTransfer,
+                'restock_items' => $restockItems,
+            ];
+        }
 
         return view('stock-transfers.show', [
             'transfer' => $stockTransfer,
+            'stockVerification' => $stockVerification,
         ]);
     }
 

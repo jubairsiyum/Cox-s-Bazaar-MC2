@@ -190,8 +190,10 @@
     </div>
 
     @if ($isRestricted && !$assignedLocation)
-      <div class="rounded-2xl border border-warning/30 bg-warning/10 p-4 text-xs sm:text-sm text-warning flex items-start gap-3">
-        <x-icon name="warning" class="size-5 shrink-0 mt-0.5 text-warning" />
+      <div class="rounded-2xl border border-warning/30 bg-warning/10 p-4 text-xs sm:text-sm text-ink flex items-start gap-3 shadow-2xs">
+        <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning ring-1 ring-warning/25">
+          <x-icon name="alert-triangle" class="size-4.5" />
+        </span>
         <div>
           <h4 class="font-bold text-ink">No Outlet Assigned to Your Account</h4>
           <p class="mt-0.5 text-muted">You are logged in with role <strong>{{ $primaryRole }}</strong>, but no specific outlet/branch is currently assigned to your account. For security, cross-outlet metrics are withheld. An administrator can assign your outlet under User Management.</p>
@@ -207,19 +209,21 @@
         x-transition:leave-start="opacity-100 scale-100"
         x-transition:leave-end="opacity-0 scale-95"
         class="rounded-2xl border border-warning/30 bg-warning/10 p-3.5 sm:p-4 text-xs sm:text-sm text-ink flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-2xs">
-        <div class="flex items-center gap-2.5">
-          <x-icon name="alert-triangle" class="size-4 sm:size-5 shrink-0 text-warning" />
+        <div class="flex items-center gap-3">
+          <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning ring-1 ring-warning/25">
+            <x-icon name="alert-triangle" class="size-4" />
+          </span>
           <span><strong>Daily Closing Notice:</strong> {{ $networkPayable['unclosed_branches_count'] }} of {{ $networkPayable['branches_count'] }} {{ \Illuminate\Support\Str::plural('branch', $networkPayable['branches_count']) }} {{ $networkPayable['unclosed_branches_count'] === 1 ? 'has' : 'have' }} not completed daily cash close today.</span>
         </div>
         <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
-          <a href="{{ route('day-closings.index') }}" class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-warning/20 border border-warning/40 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-warning/30 transition-colors">
+          <a href="{{ route('day-closings.index') }}" class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-surface border border-warning/30 px-3 py-1.5 text-xs font-semibold text-ink hover:border-warning hover:text-warning shadow-2xs transition-colors">
             <span>View Branch Status</span>
             <x-svg.arrow-right class="size-3" />
           </a>
           <button 
             type="button" 
             @click="dismissed = true" 
-            class="p-1 rounded-xl text-ink/60 hover:text-ink hover:bg-warning/25 transition-colors cursor-pointer"
+            class="p-1.5 rounded-xl text-muted hover:text-ink hover:bg-warning/15 transition-colors cursor-pointer"
             title="Dismiss notice"
             aria-label="Dismiss notice">
             <x-svg.x class="size-4" />

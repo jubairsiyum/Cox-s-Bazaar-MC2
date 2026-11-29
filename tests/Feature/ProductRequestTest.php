@@ -4,7 +4,9 @@ use App\Enums\ProductRequestStatus;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductRequest;
+use App\Models\Unit;
 use App\Models\User;
+use App\Services\StockService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Illuminate\Http\UploadedFile;
@@ -76,15 +78,94 @@ it('shows the new product request button on the products page', function () {
         ->assertSee(route('products.requests.index'));
 });
 
-it('shows the request form with the same product fields as the add product form', function () {
+it('shows the streamlined product request form without unnecessary add-product fields', function () {
     $location = Location::factory()->create();
 
     $this->actingAs(productRequestBranchManager($location))
         ->get(route('products.requests.create'))
         ->assertOk()
         ->assertSee('Product Name')
-        ->assertSee('Barcode / IMEI')
-        ->assertSee('Submit Request');
+        ->assertSee('Requested Quantity')
+        ->assertSee('Low Stock Suggestions')
+        ->assertSee('Submit Request')
+        ->assertDontSee('Barcode / IMEI')
+        ->assertDontSee('Purchase Price')
+        ->assertDontSee('Sale Price')
+        ->assertDontSee('Est. Unit Profit');
+});
+
+it('shows low stock product suggestions on the new product request page with a request stock link', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet North']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $otherBranch = Location::factory()->create(['name' => 'Outlet South']);
+
+    $lowProduct = Product::factory()->create(['name' => 'Galaxy Low Stock']);
+    $lowUnit = Unit::factory()->for($lowProduct)->create(['quantity' => 0]);
+    StockService::restock($lowUnit, 2, null, 'Opening stock', $branch->id);
+    StockService::restock($lowUnit, 14, null, 'Opening stock', $warehouse->id);
+
+    $healthyProduct = Product::factory()->create(['name' => 'Healthy Phone']);
+    $healthyUnit = Unit::factory()->for($healthyProduct)->create(['quantity' => 0]);
+    StockService::restock($healthyUnit, 25, null, 'Opening stock', $branch->id);
+
+    $otherLowProduct = Product::factory()->create(['name' => 'Other Branch Low Phone']);
+    $otherLowUnit = Unit::factory()->for($otherLowProduct)->create(['quantity' => 0]);
+    StockService::restock($otherLowUnit, 1, null, 'Opening stock', $otherBranch->id);
+
+    $this->actingAs(productRequestBranchManager($branch))
+        ->get(route('products.requests.create'))
+        ->assertOk()
+        ->assertSee('Galaxy Low Stock')
+        ->assertSee('Main Warehouse')
+        ->assertSee(route('stock-transfers.requests.create', [
+            'product' => $lowProduct->id,
+            'from' => $warehouse->id,
+        ]))
+        ->assertDontSee('Healthy Phone')
+        ->assertDontSee('Other Branch Low Phone');
+});
+
+it('lets a branch manager submit a streamlined product request without pricing, barcode, or status fields', function () {
+    $location = Location::factory()->create(['name' => 'Outlet South']);
+    $manager = productRequestBranchManager($location);
+
+    $this->actingAs($manager)
+        ->post(route('products.requests.store'), [
+            'name' => 'Pixel 9 Pro',
+            'model' => 'GEC77',
+            'storage' => '256GB',
+            'color' => 'Obsidian',
+            'quantity' => 5,
+            'unit' => 'Pcs',
+            'note' => 'Customer demand',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    $productRequest = ProductRequest::query()->where('name', 'Pixel 9 Pro')->first();
+
+    expect($productRequest)->not->toBeNull()
+        ->and($productRequest->status)->toBe(ProductRequestStatus::Pending)
+        ->and($productRequest->product_status)->toBe('active')
+        ->and($productRequest->barcode)->toBeNull()
+        ->and($productRequest->purchase_price)->toBeNull()
+        ->and($productRequest->sale_price)->toBeNull()
+        ->and($productRequest->quantity)->toBe(5);
+});
+
+it('returns live catalog match suggestions when typing a product name', function () {
+    $branch = Location::factory()->create();
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $product = Product::factory()->create(['name' => 'iPhone 16 Pro']);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 0]);
+    StockService::restock($unit, 9, null, 'Opening stock', $warehouse->id);
+
+    $this->actingAs(productRequestBranchManager($branch))
+        ->getJson(route('products.requests.suggestions', ['q' => 'iPhone 16']))
+        ->assertOk()
+        ->assertJsonPath('items.0.product_id', $product->id)
+        ->assertJsonPath('items.0.best_source.location_id', $warehouse->id)
+        ->assertJsonPath('items.0.best_source.quantity', 9);
 });
 
 it('lets a branch manager submit a request that creates no product', function () {
@@ -433,4 +514,41 @@ it('lets a requester see the status of their own request', function () {
         ->assertOk()
         ->assertSee('Pixel Tablet')
         ->assertSee('Rejected');
+});
+
+it('shows the requesting branch stock and matching catalog stock to the Super Admin when viewing a product request', function () {
+    $branch = Location::factory()->create(['name' => 'Cox Outlet']);
+    $manager = productRequestBranchManager($branch);
+    $admin = productRequestSuperAdmin();
+
+    $existingSimilar = Product::factory()->create(['name' => 'Galaxy S25', 'storage' => '128GB']);
+    $similarUnit = Unit::factory()->for($existingSimilar)->create(['quantity' => 0, 'unit' => 'Pcs']);
+    StockService::restock($similarUnit, 3, null, 'Branch stock', $branch->id);
+
+    $otherProduct = Product::factory()->create(['name' => 'USB-C Fast Cable']);
+    $otherUnit = Unit::factory()->for($otherProduct)->create(['quantity' => 0, 'unit' => 'Pcs']);
+    StockService::restock($otherUnit, 9, null, 'Branch stock', $branch->id);
+
+    $productRequest = ProductRequest::factory()->create([
+        'location_id' => $branch->id,
+        'requested_by' => $manager->id,
+        'name' => 'Galaxy S25',
+        'storage' => '256GB',
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('products.requests.show', $productRequest))
+        ->assertOk()
+        ->assertSee('Branch Stock Verification')
+        ->assertSee('Cox Outlet')
+        ->assertSee('Similar Products Already in Catalog')
+        ->assertSee('USB-C Fast Cable')
+        ->assertSee('Restock')
+        ->assertSee('3 Pcs')
+        ->assertSee('9 Pcs');
+
+    $this->actingAs($manager)
+        ->get(route('products.requests.show', $productRequest))
+        ->assertOk()
+        ->assertDontSee('Branch Stock Verification');
 });

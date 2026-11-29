@@ -20,6 +20,7 @@ use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DayClosingController;
+use App\Http\Controllers\InventoryRequestController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PaymentMethodController;
 use App\Http\Controllers\PlaceholderController;
@@ -194,6 +195,15 @@ Route::middleware('auth')->group(function () {
 
     /*
     |--------------------------------------------------------------------------
+    | Inventory Requests Hub (Inventory)
+    |--------------------------------------------------------------------------
+    */
+    Route::middleware(['verified', 'permission:products.view|products.manage|stock-transfers.manage|stock-transfers.approve|purchase-orders.manage|purchase-invoices.view|purchase-invoices.manage|purchase-invoices.post'])
+        ->get('requests', [InventoryRequestController::class, 'index'])
+        ->name('requests.index');
+
+    /*
+    |--------------------------------------------------------------------------
     | Product Management (Master Data)
     |--------------------------------------------------------------------------
     */
@@ -204,6 +214,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:products.view|products.manage'])->group(function () {
         Route::get('products/requests', [ProductRequestController::class, 'index'])->name('products.requests.index');
         Route::get('products/requests/create', [ProductRequestController::class, 'create'])->name('products.requests.create');
+        Route::get('products/requests/suggestions', [ProductRequestController::class, 'suggestions'])->name('products.requests.suggestions');
         Route::post('products/requests', [ProductRequestController::class, 'store'])->name('products.requests.store');
         Route::get('products/requests/{productRequest}', [ProductRequestController::class, 'show'])->name('products.requests.show');
         Route::patch('products/requests/{productRequest}/approve', [ProductRequestController::class, 'approve'])->name('products.requests.approve');
@@ -321,6 +332,7 @@ Route::middleware('auth')->group(function () {
         Route::get('stock-transfers/create', [StockTransferController::class, 'create'])->name('stock-transfers.create');
         Route::post('stock-transfers', [StockTransferController::class, 'store'])->name('stock-transfers.store');
         Route::get('stock-transfers/requests/create', [BranchStockRequestController::class, 'create'])->name('stock-transfers.requests.create');
+        Route::get('stock-transfers/requests/search-units', [BranchStockRequestController::class, 'searchUnits'])->name('stock-transfers.requests.search-units');
         Route::post('stock-transfers/requests', [BranchStockRequestController::class, 'store'])->name('stock-transfers.requests.store');
         Route::get('stock-transfers/pdf-view', [StockTransferController::class, 'pdfView'])->name('stock-transfers.pdf-view');
         Route::get('stock-transfers/print-view', [StockTransferController::class, 'printView'])->name('stock-transfers.print-view');
@@ -336,6 +348,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:stock-transfers.manage|stock-transfers.approve'])->group(function () {
         Route::patch('stock-transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch'])->name('stock-transfers.dispatch');
         Route::patch('stock-transfers/{stockTransfer}/approve', [StockTransferController::class, 'approve'])->name('stock-transfers.approve');
+        Route::patch('stock-transfers/{stockTransfer}/approve-available', [StockTransferController::class, 'approveAvailable'])->name('stock-transfers.approve-available');
         Route::patch('stock-transfers/{stockTransfer}/reject', [StockTransferController::class, 'reject'])->name('stock-transfers.reject');
     });
 

@@ -335,8 +335,17 @@
                        class="btn-scale inline-flex items-center justify-center rounded-xl border border-line bg-surface px-5 py-2.5 text-sm font-semibold text-ink hover:bg-soft transition-colors">
                         Cancel
                     </a>
+                    @if(($allowSupplierOrder ?? false) && auth()->user()?->isSuperAdmin() && auth()->user()?->can('create', App\Models\PurchaseOrder::class))
+                        <button type="submit"
+                                name="after_action"
+                                value="supplier_order"
+                                class="btn-scale inline-flex items-center justify-center gap-2 rounded-xl {{ ($highlightSupplierOrder ?? false) ? 'bg-brand-500 text-on-brand shadow-sm hover:bg-brand-600' : 'border border-brand-500/40 bg-brand-500/10 text-brand-500 hover:bg-brand-500 hover:text-on-brand' }} px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer">
+                            <x-icon name="warehouse" class="size-4" />
+                            <span>Save &amp; Order from Supplier</span>
+                        </button>
+                    @endif
                     <button type="submit"
-                            class="btn-scale inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-6 py-2.5 text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                            class="btn-scale inline-flex items-center justify-center gap-2 rounded-xl {{ ($highlightSupplierOrder ?? false) ? 'border border-line bg-surface text-ink hover:bg-soft' : 'bg-brand-500 text-on-brand shadow-sm hover:bg-brand-600' }} px-6 py-2.5 text-sm font-semibold transition-colors cursor-pointer">
                         <x-icon name="check" class="size-4" />
                         <span>{{ $submitLabel }}</span>
                     </button>

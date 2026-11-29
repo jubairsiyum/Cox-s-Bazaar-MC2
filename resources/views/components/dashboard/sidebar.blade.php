@@ -22,10 +22,17 @@ foreach ($menuGroups as &$groupRef) {
   // Inventory sub-items
   $invSubMap = collect($itemMap->get('Inventory')['subItems'] ?? [])->keyBy('name');
 
+  $openRequestsCount = \App\Services\InventoryRequestService::openBadgeCountFor(auth()->user());
+  $requestsSubItem = $invSubMap->get('Requests');
+  if ($requestsSubItem && $openRequestsCount > 0) {
+    $requestsSubItem['badge'] = $openRequestsCount > 99 ? '99+' : (string) $openRequestsCount;
+  }
+
   // 1. Inventory: Product catalog + physical stock operations & branches
   $inventorySubItems = array_values(array_filter([
     $masterSubMap->get('Products'),
     $invSubMap->get('Stocks'),
+    $requestsSubItem,
     $invSubMap->get('Transfers'),
     $invSubMap->get('Adjustments'),
     $invSubMap->get('Branches'),
@@ -34,7 +41,7 @@ foreach ($menuGroups as &$groupRef) {
   $inventoryCanAny = [
     'products.view', 'products.manage',
     'inventory.view',
-    'stock-transfers.manage',
+    'stock-transfers.manage', 'stock-transfers.approve',
     'stock-adjustments.manage',
     'branches.manage',
   ];
@@ -328,6 +335,21 @@ foreach ($menuGroups as $gIdx => $g) {
         if (!path) return false;
         const current = window.location.pathname.replace(/\/+$/, '') || '/';
         const target = path.replace(/\/+$/, '') || '/';
+
+        const isRequestRoute = current === '/requests'
+          || current.startsWith('/requests/')
+          || current === '/products/requests'
+          || current.startsWith('/products/requests/')
+          || current === '/stock-transfers/requests'
+          || current.startsWith('/stock-transfers/requests/');
+
+        if (target === '/requests') {
+          return isRequestRoute;
+        }
+        if ((target === '/products' || target === '/stock-transfers') && isRequestRoute) {
+          return false;
+        }
+
         if (current === target) return true;
 
         if (current.startsWith(target + '/')) {

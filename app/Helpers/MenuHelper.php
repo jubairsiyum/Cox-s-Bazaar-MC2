@@ -65,10 +65,11 @@ class MenuHelper
             [
                 'icon' => 'tables',
                 'name' => 'Inventory',
-                'canany' => ['branches.manage', 'inventory.view', 'stock-adjustments.manage', 'stock-transfers.manage'],
+                'canany' => ['branches.manage', 'inventory.view', 'stock-adjustments.manage', 'stock-transfers.manage', 'stock-transfers.approve', 'products.view', 'products.manage'],
                 'subItems' => [
                     ['name' => 'Branches', 'path' => '/branches', 'can' => 'branches.manage'],
                     ['name' => 'Stocks', 'path' => '/stocks', 'can' => 'inventory.view'],
+                    ['name' => 'Requests', 'path' => '/requests', 'canany' => ['products.view', 'products.manage', 'stock-transfers.manage', 'stock-transfers.approve']],
                     ['name' => 'Adjustments', 'path' => '/stock-adjustments', 'can' => 'stock-adjustments.manage'],
                     ['name' => 'Transfers', 'path' => '/stock-transfers', 'can' => 'stock-transfers.manage'],
                 ],
@@ -207,6 +208,24 @@ class MenuHelper
         }
 
         if ($trimmed === 'customers' && request()->routeIs('customers.edit')) {
+            return false;
+        }
+
+        // Route all product/stock request pages to the "Requests" Inventory nav item
+        if ($trimmed === 'requests') {
+            return request()->is('requests')
+                || request()->is('requests/*')
+                || request()->is('products/requests')
+                || request()->is('products/requests/*')
+                || request()->is('stock-transfers/requests')
+                || request()->is('stock-transfers/requests/*');
+        }
+
+        if ($trimmed === 'products' && (request()->is('products/requests') || request()->is('products/requests/*'))) {
+            return false;
+        }
+
+        if ($trimmed === 'stock-transfers' && (request()->is('stock-transfers/requests') || request()->is('stock-transfers/requests/*'))) {
             return false;
         }
 

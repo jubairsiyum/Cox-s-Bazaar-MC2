@@ -49,16 +49,37 @@ class StockRequestNotifier
     }
 
     /**
-     * Approved and received: the requesting branch's managers and the
-     * requester learn that the stock has arrived.
+     * Dispatched (In Transit): the requesting branch learns how much stock is
+     * on the way and is prompted to confirm receipt once it arrives.
+     */
+    public static function dispatched(StockTransfer $shipment, ?User $dispatcher, ?StockTransfer $parentRequest = null): void
+    {
+        $target = $parentRequest ?? $shipment;
+
+        self::notifyRequestingBranch(
+            $shipment,
+            "Stock request '{$target->reference_no}' dispatched (In Transit).",
+            self::fromName($shipment).' dispatched '.self::summary($shipment).' to '.self::toName($shipment).' ('.($dispatcher?->name ?? 'the source manager').'). Confirm receipt once items arrive.',
+            'info',
+            route('stock-transfers.show', $target)
+        );
+    }
+
+    /**
+     * Approved and received: the requesting branch and the source learn that
+     * the stock has arrived.
      */
     public static function approved(StockTransfer $transfer, ?User $approver): void
     {
+        $target = $transfer->parentRequest ?? $transfer;
+        $url = route('stock-transfers.show', $target);
+
         self::notifyRequestingBranch(
             $transfer,
             "Stock request '{$transfer->reference_no}' approved and received.",
-            self::fromName($transfer).' approved your request and sent '.self::summary($transfer).' to '.self::toName($transfer).' ('.($approver?->name ?? 'the source manager').').',
-            'success'
+            self::fromName($transfer).' stock '.self::summary($transfer).' received at '.self::toName($transfer).' ('.($approver?->name ?? 'the branch manager').').',
+            'success',
+            $url
         );
     }
 
@@ -120,13 +141,13 @@ class StockRequestNotifier
             ->values();
     }
 
-    private static function notifyRequestingBranch(StockTransfer $transfer, string $title, string $body, string $type): void
+    private static function notifyRequestingBranch(StockTransfer $transfer, string $title, string $body, string $type, ?string $url = null): void
     {
         NotificationService::notifyMany(
             ManagerLookup::managersFor($transfer->to_location_id)->push($transfer->creator),
             $title,
             $body,
-            route('stock-transfers.show', $transfer),
+            $url ?? route('stock-transfers.show', $transfer),
             $type,
             $transfer->to_location_id
         );

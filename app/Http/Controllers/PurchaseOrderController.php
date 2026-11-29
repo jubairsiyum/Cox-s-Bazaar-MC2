@@ -96,21 +96,40 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * Show the "New Purchase Order" form (Purchase Orders section).
+     * Show the "New Purchase Order" form (Purchase Orders section). Supports
+     * optional restock prefill (?unit_id=..&qty=..&location_id=.. or ?items=..).
      */
-    public function create(): View
+    public function create(Request $request): View
     {
         $this->authorize('create', PurchaseOrder::class);
 
+        $locations = $this->scopedLocations();
+        $prefillRows = old('items') !== null
+            ? collect(old('items', []))->all()
+            : $this->prefillRestockRows($request);
+
+        $order = new PurchaseOrder;
+
+        if ($request->filled('location_id') && $locations->contains('id', $request->integer('location_id'))) {
+            $order->location_id = $request->integer('location_id');
+        } elseif ($prefillRows !== []) {
+            $order->location_id = Location::mainWarehouse()?->id;
+        }
+
+        if ($prefillRows !== [] && old('purchase_status') === null) {
+            $order->purchase_status = PurchaseStatus::Ordered;
+        }
+
         return view('purchase-orders.create', [
+            'order' => $order,
             'suppliers' => Supplier::query()->orderBy('name')->get(),
-            'locations' => $this->scopedLocations(),
+            'locations' => $locations,
             'statuses' => array_filter(
                 PurchaseStatus::options(),
                 fn (string $value) => in_array($value, StorePurchaseOrderRequest::entryStatuses(), true),
                 ARRAY_FILTER_USE_KEY
             ),
-            'items' => $this->hydrateItems(collect(old('items', []))->all()),
+            'items' => $this->hydrateItems($prefillRows),
         ]);
     }
 
@@ -674,6 +693,38 @@ class PurchaseOrderController extends Controller
     }
 
     /**
+     * Build prefill line rows when launched from a restock button.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function prefillRestockRows(Request $request): array
+    {
+        $itemsInput = $request->input('items');
+
+        if (is_array($itemsInput) && $itemsInput !== []) {
+            return collect($itemsInput)
+                ->filter(fn ($row): bool => is_array($row) && (int) ($row['unit_id'] ?? 0) > 0)
+                ->map(fn (array $row): array => [
+                    'unit_id' => (int) $row['unit_id'],
+                    'quantity' => max(1, (int) ($row['quantity'] ?? 1)),
+                ])
+                ->values()
+                ->all();
+        }
+
+        $unitId = $request->integer('unit_id');
+
+        if ($unitId > 0) {
+            return [[
+                'unit_id' => $unitId,
+                'quantity' => max(1, $request->integer('qty', 1)),
+            ]];
+        }
+
+        return [];
+    }
+
+    /**
      * Resolve product names for line item rows.
      *
      * @param  array<int, array<string, mixed>>  $rows
@@ -682,19 +733,23 @@ class PurchaseOrderController extends Controller
     private function hydrateItems(array $rows): array
     {
         $units = Unit::query()
+            ->with('product')
             ->whereIn('id', collect($rows)->pluck('unit_id')->filter()->unique()->all())
             ->get()
             ->keyBy('id');
 
         return collect($rows)->map(function (array $row) use ($units) {
             $unit = $units->get((int) ($row['unit_id'] ?? 0));
+            $unitPrice = array_key_exists('unit_price', $row)
+                ? (float) $row['unit_price']
+                : (float) ($unit?->product?->purchase_price ?? 0);
 
             return [
                 'unit_id' => (int) ($row['unit_id'] ?? 0),
                 'product_name' => $unit?->displayName() ?? 'Unknown product',
                 'unit' => $unit?->unit ?? '',
-                'quantity' => (int) ($row['quantity'] ?? 1),
-                'unit_price' => (float) ($row['unit_price'] ?? 0),
+                'quantity' => max(1, (int) ($row['quantity'] ?? 1)),
+                'unit_price' => $unitPrice,
             ];
         })->values()->all();
     }

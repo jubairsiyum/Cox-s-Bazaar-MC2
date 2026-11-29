@@ -10,6 +10,7 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\PurchaseOrder;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\BranchScope;
@@ -165,11 +166,29 @@ class ProductController extends Controller
         $validated = $request->validated();
         $quantity = isset($validated['quantity']) ? (int) $validated['quantity'] : 0;
         $unitOfMeasure = $validated['unit'] ?? 'Pcs';
+        $orderFromSupplier = $request->input('after_action') === 'supplier_order'
+            && $request->user()?->isSuperAdmin()
+            && $request->user()?->can('create', PurchaseOrder::class);
+        $orderQty = max(1, $quantity);
+        if ($orderFromSupplier) {
+            $quantity = 0;
+        }
         unset($validated['quantity'], $validated['unit']);
         $validated['created_by'] = $request->user()->id;
         $validated['photo'] = $this->storePhoto($request);
 
         $product = ProductService::create($validated, $quantity, $unitOfMeasure);
+
+        if ($orderFromSupplier) {
+            $unitId = $product->stockRow?->id ?? $product->units()->value('id');
+            $destinationId = Location::mainWarehouse()?->id ?? BranchScope::locationId($request->user());
+
+            return redirect()->route('purchase-orders.create', array_filter([
+                'unit_id' => $unitId,
+                'qty' => $orderQty,
+                'location_id' => $destinationId,
+            ]))->with('success', "Product '{$product->name}' added to catalog. Complete this order to request stock from the supplier.");
+        }
 
         return redirect()->route('products.index')
             ->with('success', "Product '{$product->name}' created successfully.");

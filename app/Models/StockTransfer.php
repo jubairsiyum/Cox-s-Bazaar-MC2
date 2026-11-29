@@ -31,6 +31,7 @@ class StockTransfer extends Model
         'approved_by',
         'approved_at',
         'is_request',
+        'parent_transfer_id',
         'rejection_reason',
     ];
 
@@ -39,6 +40,7 @@ class StockTransfer extends Model
         return [
             'from_location_id' => 'integer',
             'to_location_id' => 'integer',
+            'parent_transfer_id' => 'integer',
             'transfer_date' => 'datetime',
             'status' => StockTransferStatus::class,
             'shipping_charges' => 'decimal:2',
@@ -82,6 +84,16 @@ class StockTransfer extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function parentRequest(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_transfer_id');
+    }
+
+    public function dispatches(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_transfer_id');
     }
 
     // ── Helpers ──────────────────────────────────────────────────────

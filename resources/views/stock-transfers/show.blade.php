@@ -8,10 +8,25 @@
     $transferStatus = $transfer->displayStatusFor(auth()->user());
     $itemsSubtotal = $transfer->items->sum('subtotal');
     $totalUnits = $transfer->items->sum('quantity');
+    $isParentRequest = $transfer->is_request && $transfer->parent_transfer_id === null;
+    $hasDispatches = $transfer->dispatches->isNotEmpty();
+    $inTransitDispatches = $transfer->dispatches->where('status', \App\Enums\StockTransferStatus::InTransit);
+    $totalRequestedUnits = $transfer->items->sum(fn ($item) => $item->requestedQty());
+    $totalDispatchedUnits = $hasDispatches
+        ? $transfer->items->sum(fn ($item) => $item->dispatchedQty())
+        : ($transfer->status->hasLeftSource() ? $totalUnits : $transfer->items->sum(fn ($item) => $item->dispatchedQty()));
+    $totalReceivedUnits = $transfer->status === \App\Enums\StockTransferStatus::Received
+        ? $totalUnits
+        : $transfer->items->sum(fn ($item) => $item->receivedQty());
+    $totalInTransitUnits = max(0, $totalDispatchedUnits - $totalReceivedUnits);
+    $totalRemainingUnits = max(0, $totalRequestedUnits - $totalDispatchedUnits);
+
     $canDecide = in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit, \App\Enums\StockTransferStatus::Requested], true);
     $canApprove = auth()->user()?->can('approve', $transfer) && $canDecide;
-    $canReject = auth()->user()?->can('reject', $transfer) && $canDecide;
-    $canCancel = auth()->user()?->can('cancel', $transfer) && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true);
+    $canReject = auth()->user()?->can('reject', $transfer) && $canDecide && ! $hasDispatches;
+    $canCancel = auth()->user()?->can('cancel', $transfer) && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true) && ! $hasDispatches;
+    $isRequestDispatchStep = $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested;
+    $isReceiveStep = $transfer->status === \App\Enums\StockTransferStatus::InTransit;
     $companyName = \App\Models\Setting::get('company_name', config('app.name', "Cox's Bazaar Mobile Center"));
     $companyAddress = \App\Models\Setting::get('company_address', "Cox's Bazaar, Chittagong, Bangladesh");
     $companyPhone = \App\Models\Setting::get('company_phone', '+880 1800-000000');
@@ -58,7 +73,7 @@
     }
 </style>
 
-<div x-data="{ confirmModal: { open: false, kind: 'approve' } }" class="space-y-6">
+<div x-data="{ confirmModal: { open: false, kind: 'approve' }, availableModalOpen: false }" class="space-y-6">
 
     {{-- Unified Light-Paper Letterhead (Print Mode Only) --}}
     <div class="print-only" style="padding-bottom: 16px; border-bottom: 2px solid #1e3a8a; margin-bottom: 16px;">
@@ -113,12 +128,22 @@
         {{-- Action Bar --}}
         <div class="flex items-center gap-2 flex-wrap shrink-0">
             @if($canApprove)
-                <button type="button"
-                        @click="confirmModal = { open: true, kind: 'approve' }"
-                        class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-success px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
-                    <x-icon name="check" class="size-4" />
-                    <span>Accept / Receive</span>
-                </button>
+                @if($isRequestDispatchStep && $stockVerification !== null && $stockVerification['has_any_available'])
+                    <button type="button"
+                            @click="availableModalOpen = true"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                        <x-icon name="truck" class="size-4" />
+                        <span>Adjust &amp; Send ({{ number_format($stockVerification['total_available_to_transfer']) }})</span>
+                    </button>
+                @endif
+                @if(! $isRequestDispatchStep || $stockVerification === null || $stockVerification['all_covered'])
+                    <button type="button"
+                            @click="confirmModal = { open: true, kind: 'approve' }"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-success px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
+                        <x-icon name="check" class="size-4" />
+                        <span>{{ $isRequestDispatchStep ? 'Dispatch All (In Transit)' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive') }}</span>
+                    </button>
+                @endif
             @endif
 
             @if($canReject)
@@ -177,14 +202,50 @@
     </div>
 
     @if($transfer->is_request)
-        <div class="rounded-2xl border border-brand-500/25 bg-brand-500/5 p-4 text-sm text-ink no-print">
-            <p>
-                <span class="font-bold">Stock request.</span>
-                {{ $transfer->toLocation?->name ?? 'This branch' }} asked {{ $transfer->fromLocation?->name ?? 'the source location' }} for these products.
-                @if($transfer->status === \App\Enums\StockTransferStatus::Requested)
-                    Stock moves only once {{ $transfer->fromLocation?->name ?? 'the source' }} approves it.
+        <div class="rounded-2xl border border-brand-500/25 bg-brand-500/5 p-4 text-sm text-ink no-print space-y-2">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <p>
+                    <span class="font-bold">{{ $transfer->parentRequest ? 'Dispatch Shipment.' : 'Stock request.' }}</span>
+                    {{ $transfer->toLocation?->name ?? 'This branch' }} asked {{ $transfer->fromLocation?->name ?? 'the source location' }} for these products.
+                    @if($transfer->status === \App\Enums\StockTransferStatus::Requested)
+                        @if($totalInTransitUnits > 0)
+                            <strong class="text-brand-500">{{ number_format($totalInTransitUnits) }} {{ Str::plural('unit', $totalInTransitUnits) }} currently In Transit</strong> awaiting receipt at {{ $transfer->toLocation?->name ?? 'the branch' }}.
+                        @else
+                            Items move to <strong>In Transit</strong> when {{ $transfer->fromLocation?->name ?? 'the source' }} dispatches them, and stock is added once {{ $transfer->toLocation?->name ?? 'the branch' }} confirms receipt.
+                        @endif
+                    @elseif($transfer->status === \App\Enums\StockTransferStatus::InTransit)
+                        Stock has been dispatched and is <strong class="text-brand-500">In Transit</strong>. Confirm receipt below once the goods arrive to add them to {{ $transfer->toLocation?->name ?? 'branch' }} stock.
+                    @endif
+                </p>
+
+                @if($transfer->parentRequest)
+                    <a href="{{ route('stock-transfers.show', $transfer->parentRequest) }}"
+                       class="btn-scale shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">
+                        <x-svg.arrow-left class="size-3.5" />
+                        <span>View Parent Request {{ $transfer->parentRequest->reference_no }}</span>
+                    </a>
                 @endif
-            </p>
+            </div>
+
+            @if($isParentRequest && ($totalDispatchedUnits > 0 || $hasDispatches))
+                <div class="flex items-center gap-2 flex-wrap pt-1 text-xs">
+                    <span class="inline-flex items-center rounded-full bg-surface px-2.5 py-0.5 font-semibold text-ink border border-line tabular-nums">
+                        Requested: {{ number_format($totalRequestedUnits) }}
+                    </span>
+                    <span class="inline-flex items-center rounded-full bg-brand-500/10 px-2.5 py-0.5 font-semibold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
+                        In Transit: {{ number_format($totalInTransitUnits) }}
+                    </span>
+                    <span class="inline-flex items-center rounded-full bg-success/10 px-2.5 py-0.5 font-semibold text-success ring-1 ring-success/20 tabular-nums">
+                        Received: {{ number_format($totalReceivedUnits) }}
+                    </span>
+                    @if($totalRemainingUnits > 0)
+                        <span class="inline-flex items-center rounded-full bg-warning/10 px-2.5 py-0.5 font-semibold text-warning ring-1 ring-warning/20 tabular-nums">
+                            Remaining: {{ number_format($totalRemainingUnits) }}
+                        </span>
+                    @endif
+                </div>
+            @endif
+
             @if($transfer->status === \App\Enums\StockTransferStatus::Rejected && filled($transfer->rejection_reason))
                 <p class="mt-2 text-xs font-semibold text-danger">Rejection reason: {{ $transfer->rejection_reason }}</p>
             @endif
@@ -296,6 +357,57 @@
         </div>
     </div>
 
+    {{-- Super Admin: Branch & Source Stock Verification --}}
+    @if($stockVerification !== null)
+        <div class="rounded-2xl border {{ $stockVerification['all_covered'] ? 'border-emerald-200/90 dark:border-emerald-500/25 bg-gradient-to-r from-emerald-50/90 via-surface to-surface dark:from-emerald-500/10 dark:via-surface dark:to-surface' : 'border-amber-200/90 dark:border-amber-500/25 bg-gradient-to-r from-amber-50/90 via-surface to-surface dark:from-amber-500/10 dark:via-surface dark:to-surface' }} p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 no-print">
+            <div class="flex items-start sm:items-center gap-3">
+                <div class="flex size-9 shrink-0 items-center justify-center rounded-xl {{ $stockVerification['all_covered'] ? 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200/90 dark:bg-emerald-500/15 dark:text-emerald-400 dark:ring-emerald-500/25' : 'bg-amber-100 text-amber-600 ring-1 ring-amber-200/90 dark:bg-amber-500/15 dark:text-amber-400 dark:ring-amber-500/25' }}">
+                    <x-icon name="warehouse" class="size-4" />
+                </div>
+                <div class="text-xs sm:text-sm">
+                    <p class="font-bold text-ink">
+                        Stock Verification (Super Admin)
+                        <span class="ml-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $stockVerification['all_covered'] ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' }}">
+                            {{ $stockVerification['all_covered'] ? 'Source stock covers all lines' : $stockVerification['shortfall_lines'] . ' ' . Str::plural('line', $stockVerification['shortfall_lines']) . ' short at source' }}
+                        </span>
+                    </p>
+                    <p class="text-xs text-muted mt-0.5">
+                        Compare <strong class="text-ink">{{ $transfer->toLocation?->name ?? 'requesting branch' }}</strong>'s current stock against <strong class="text-ink">{{ $transfer->fromLocation?->name ?? 'source' }}</strong>'s available stock below.
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap shrink-0">
+                @if($canApprove && $isRequestDispatchStep && $stockVerification['has_any_available'])
+                    <button type="button"
+                            @click="availableModalOpen = true"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-on-brand shadow-2xs hover:bg-brand-600 transition-colors cursor-pointer">
+                        <x-icon name="truck" class="size-3.5" />
+                        <span>Adjust &amp; Send</span>
+                    </button>
+                @endif
+
+                @if($stockVerification['restock_items'] !== [])
+                    @can('create', \App\Models\PurchaseOrder::class)
+                        <a href="{{ route('purchase-orders.create', ['items' => $stockVerification['restock_items'], 'location_id' => $transfer->from_location_id]) }}"
+                           class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-amber-300/90 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-600 hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500 dark:hover:text-slate-950 transition-colors">
+                            <x-icon name="cart" class="size-3.5" />
+                            <span>Restock from Supplier</span>
+                        </a>
+                    @endcan
+                @endif
+
+                @if($transfer->to_location_id)
+                    <a href="{{ route('branches.show', $transfer->to_location_id) }}"
+                       class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">
+                        <span>Open {{ $transfer->toLocation?->name ?? 'Branch' }} Profile</span>
+                        <x-icon name="arrow-up-right" class="size-3.5" />
+                    </a>
+                @endif
+            </div>
+        </div>
+    @endif
+
     {{-- Line Items & Cost Breakdown --}}
     <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4 bg-surface">
@@ -312,18 +424,39 @@
             <table class="data-table w-full text-left border-collapse">
                 <thead>
                     <tr class="border-b border-line bg-canvas/40 text-xs font-bold text-muted uppercase tracking-wider">
-                        <th class="py-3.5 px-5 w-12 text-center">#</th>
-                        <th class="py-3.5 px-5">Product</th>
-                        <th class="py-3.5 px-5 text-end">Quantity</th>
-                        <th class="py-3.5 px-5 text-end">Unit Price</th>
-                        <th class="py-3.5 px-5 text-end">Subtotal</th>
+                        <th class="py-3.5 px-4 w-12 text-center">#</th>
+                        <th class="py-3.5 px-4">Product</th>
+                        <th class="py-3.5 px-4 text-end">{{ $isParentRequest ? 'Requested' : 'Quantity' }}</th>
+                        @if($isParentRequest)
+                            <th class="py-3.5 px-4 text-end no-print">Sent</th>
+                            <th class="py-3.5 px-4 text-end no-print">Received</th>
+                            <th class="py-3.5 px-4 text-end no-print">Remaining</th>
+                        @endif
+                        @if($stockVerification !== null)
+                            <th class="py-3.5 px-4 text-end no-print">At {{ $transfer->toLocation?->name ?? 'Branch' }}</th>
+                            <th class="py-3.5 px-4 text-end no-print">At {{ $transfer->fromLocation?->name ?? 'Source' }}</th>
+                        @endif
+                        <th class="py-3.5 px-4 text-end">Unit Price</th>
+                        <th class="py-3.5 px-4 text-end">Subtotal</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-line bg-surface">
                     @forelse($transfer->items as $index => $item)
+                        @php
+                            $verified = $stockVerification['items'][$item->unit_id] ?? null;
+                            $reqQty = $item->requestedQty();
+                            $sentQty = $hasDispatches
+                                ? $item->dispatchedQty()
+                                : ($transfer->status->hasLeftSource() ? (int) $item->quantity : $item->dispatchedQty());
+                            $recQty = $transfer->status === \App\Enums\StockTransferStatus::Received
+                                ? (int) $item->quantity
+                                : $item->receivedQty();
+                            $inTransitItemQty = max(0, $sentQty - $recQty);
+                            $remQty = max(0, $reqQty - $sentQty);
+                        @endphp
                         <tr class="hover:bg-soft/40 transition-colors">
-                            <td class="py-4 px-5 text-xs font-semibold text-muted text-center tabular-nums">{{ $index + 1 }}</td>
-                            <td class="py-4 px-5">
+                            <td class="py-4 px-4 text-xs font-semibold text-muted text-center tabular-nums">{{ $index + 1 }}</td>
+                            <td class="py-4 px-4">
                                 <div class="text-sm font-semibold text-ink">{{ $item->unit?->displayName() ?? 'Unknown product' }}</div>
                                 @if($item->unit?->unit)
                                     <span class="mt-0.5 inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium text-muted border border-line">
@@ -331,13 +464,66 @@
                                     </span>
                                 @endif
                             </td>
-                            <td class="py-4 px-5 text-end text-sm font-bold text-ink tabular-nums">{{ number_format($item->quantity) }}</td>
-                            <td class="py-4 px-5 text-end text-sm text-muted tabular-nums money whitespace-nowrap">{{ \App\Helpers\Money::format($item->unit_price) }}</td>
-                            <td class="py-4 px-5 text-end text-sm font-bold text-ink tabular-nums money whitespace-nowrap">{{ \App\Helpers\Money::format($item->subtotal) }}</td>
+                            <td class="py-4 px-4 text-end text-sm font-bold text-ink tabular-nums">{{ number_format($isParentRequest ? $reqQty : $item->quantity) }}</td>
+                            @if($isParentRequest)
+                                <td class="py-4 px-4 text-end whitespace-nowrap no-print">
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums {{ $sentQty > 0 ? 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20' : 'bg-soft text-muted border border-line' }}">
+                                        {{ number_format($sentQty) }}
+                                    </span>
+                                    @if($inTransitItemQty > 0)
+                                        <span class="mt-1 block text-[10px] font-semibold text-warning tabular-nums">{{ number_format($inTransitItemQty) }} in transit</span>
+                                    @endif
+                                </td>
+                                <td class="py-4 px-4 text-end whitespace-nowrap no-print">
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums {{ $recQty > 0 ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-soft text-muted border border-line' }}">
+                                        {{ number_format($recQty) }}
+                                    </span>
+                                </td>
+                                <td class="py-4 px-4 text-end whitespace-nowrap no-print">
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums {{ $remQty > 0 ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-success/10 text-success ring-1 ring-success/20' }}">
+                                        {{ number_format($remQty) }}
+                                    </span>
+                                </td>
+                            @endif
+                            @if($stockVerification !== null && $verified !== null)
+                                @php
+                                    $destStock = $verified['destination_stock'];
+                                    $srcStock = $verified['source_stock'];
+                                    $isDestLow = $destStock <= $stockVerification['threshold'];
+                                    $isCovered = $verified['shortfall'] === 0;
+                                @endphp
+                                <td class="py-4 px-4 text-end whitespace-nowrap no-print">
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums {{ $destStock <= 0 ? 'bg-danger/10 text-danger ring-1 ring-danger/20' : ($isDestLow ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-soft text-ink border border-line') }}">
+                                        {{ number_format($destStock) }} {{ $item->unit?->unit ?? 'Pcs' }}
+                                    </span>
+                                </td>
+                                <td class="py-4 px-4 text-end whitespace-nowrap no-print">
+                                    <div class="inline-flex items-center justify-end gap-2">
+                                        <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums {{ $isCovered ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20' }}">
+                                            {{ number_format($srcStock) }} {{ $item->unit?->unit ?? 'Pcs' }}
+                                            @if(!$isCovered)
+                                                · Short {{ number_format($verified['shortfall']) }}
+                                            @endif
+                                        </span>
+                                        @if($verified['needs_restock'])
+                                            @can('create', \App\Models\PurchaseOrder::class)
+                                                <a href="{{ route('purchase-orders.create', ['unit_id' => $item->unit_id, 'qty' => max(1, $verified['shortfall'] ?: ($stockVerification['threshold'] - $srcStock + 5)), 'location_id' => $transfer->from_location_id]) }}"
+                                                   class="btn-scale inline-flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-2 py-1 text-[11px] font-semibold text-warning hover:bg-warning hover:text-on-brand transition-colors"
+                                                   title="Restock from supplier">
+                                                    <x-icon name="cart" class="size-3" />
+                                                    <span>Restock</span>
+                                                </a>
+                                            @endcan
+                                        @endif
+                                    </div>
+                                </td>
+                            @endif
+                            <td class="py-4 px-4 text-end text-sm text-muted tabular-nums money whitespace-nowrap">{{ \App\Helpers\Money::format($item->unit_price) }}</td>
+                            <td class="py-4 px-4 text-end text-sm font-bold text-ink tabular-nums money whitespace-nowrap">{{ \App\Helpers\Money::format($item->subtotal) }}</td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" class="py-10 px-6 text-center text-sm font-medium text-muted">
+                            <td colspan="{{ 5 + ($isParentRequest ? 3 : 0) + ($stockVerification !== null ? 2 : 0) }}" class="py-10 px-6 text-center text-sm font-medium text-muted">
                                 No products on this stock transfer.
                             </td>
                         </tr>
@@ -376,6 +562,151 @@
         </div>
     </div>
 
+    {{-- Dispatched Shipments for This Request --}}
+    @if($hasDispatches)
+        <section class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden no-print">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4 bg-canvas/30">
+                <div class="flex items-center gap-3">
+                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                        <x-icon name="truck" class="size-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-ink">Shipments for This Request</h2>
+                        <p class="text-xs text-muted mt-0.5">Track what is currently In Transit and confirm receipt when goods arrive at {{ $transfer->toLocation?->name ?? 'your branch' }}.</p>
+                    </div>
+                </div>
+                <span class="inline-flex items-center rounded-full bg-soft px-3 py-1 text-xs font-semibold text-ink border border-line tabular-nums">
+                    {{ $transfer->dispatches->count() }} {{ Str::plural('shipment', $transfer->dispatches->count()) }}
+                </span>
+            </div>
+
+            <div class="divide-y divide-line">
+                @foreach($transfer->dispatches as $dispatch)
+                    @php
+                        $dispatchStatus = $dispatch->displayStatusFor(auth()->user());
+                        $canReceiveDispatch = $dispatch->status === \App\Enums\StockTransferStatus::InTransit && auth()->user()?->can('approve', $dispatch);
+                    @endphp
+                    <div class="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 hover:bg-soft/30 transition-colors">
+                        <div class="space-y-1.5 min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <a href="{{ route('stock-transfers.show', $dispatch) }}" class="text-sm font-bold text-ink hover:text-brand-500 font-mono">
+                                    {{ $dispatch->reference_no }}
+                                </a>
+                                <x-status-badge :status="$dispatchStatus['value']" :label="$dispatchStatus['label']" />
+                                <span class="text-xs text-muted tabular-nums">{{ $dispatch->transfer_date->format('d M Y, h:i A') }}</span>
+                            </div>
+                            <div class="flex items-center gap-2 flex-wrap text-xs text-muted">
+                                @foreach($dispatch->items as $dItem)
+                                    <span class="inline-flex items-center gap-1 rounded-lg bg-canvas px-2.5 py-1 border border-line text-ink font-medium">
+                                        <span>{{ $dItem->unit?->displayName() ?? 'Product' }}</span>
+                                        <strong class="text-brand-500 tabular-nums">× {{ number_format($dItem->quantity) }}</strong>
+                                    </span>
+                                @endforeach
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 shrink-0">
+                            @if($canReceiveDispatch)
+                                <form method="POST" action="{{ route('stock-transfers.approve', $dispatch) }}"
+                                      onsubmit="return confirm('Confirm receipt of {{ $dispatch->reference_no }}? Stock will be added to {{ $transfer->toLocation?->name }}.');">
+                                    @csrf
+                                    @method('PATCH')
+                                    <button type="submit"
+                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-success px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
+                                        <x-icon name="check" class="size-3.5" />
+                                        <span>Receive Stock</span>
+                                    </button>
+                                </form>
+                            @endif
+                            <a href="{{ route('stock-transfers.show', $dispatch) }}"
+                               class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">
+                                <span>Details</span>
+                            </a>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
+    {{-- Transfer Available Stock Modal --}}
+    @if($canApprove && $stockVerification !== null && $stockVerification['has_any_available'] && $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested)
+        <div x-show="availableModalOpen" x-cloak
+             class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-overlay backdrop-blur-xs no-print"
+             @keydown.escape.window="availableModalOpen = false">
+            <div class="w-full max-w-2xl rounded-3xl border border-line bg-surface shadow-card overflow-hidden" @click.stop>
+                <div class="flex items-center justify-between gap-3 border-b border-line px-6 py-4 bg-canvas/30">
+                    <div class="flex items-center gap-3">
+                        <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                            <x-icon name="truck" class="size-5" />
+                        </div>
+                        <div>
+                            <h3 class="text-base font-bold text-ink">Adjust &amp; Send Stock (In Transit)</h3>
+                            <p class="text-xs text-muted mt-0.5">Choose how many units {{ $transfer->fromLocation?->name ?? 'the source' }} will send now. Stock becomes In Transit until the branch manager receives it.</p>
+                        </div>
+                    </div>
+                    <button type="button" @click="availableModalOpen = false" class="rounded-xl p-1.5 text-muted hover:text-ink hover:bg-soft cursor-pointer">
+                        <x-svg.x class="size-4" />
+                    </button>
+                </div>
+
+                <form method="POST" action="{{ route('stock-transfers.approve-available', $transfer) }}">
+                    @csrf
+                    @method('PATCH')
+                    <div class="p-6 max-h-[60vh] overflow-y-auto space-y-3">
+                        @foreach($transfer->items as $item)
+                            @php
+                                $remainingToSend = $item->remainingToSendQty();
+                                if ($remainingToSend <= 0) {
+                                    continue;
+                                }
+                                $verified = $stockVerification['items'][$item->unit_id] ?? ['source_stock' => 0, 'transferable' => 0, 'shortfall' => $remainingToSend];
+                                $maxTransferable = (int) $verified['transferable'];
+                            @endphp
+                            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-line bg-canvas/40 p-3.5">
+                                <div class="min-w-0">
+                                    <p class="text-sm font-bold text-ink truncate">{{ $item->unit?->displayName() ?? 'Unknown product' }}</p>
+                                    <p class="text-[11px] text-muted mt-0.5 tabular-nums">
+                                        Requested: <strong class="text-ink">{{ number_format($item->requestedQty()) }}</strong>
+                                        @if($item->dispatchedQty() > 0)
+                                            · Already sent: <strong class="text-brand-500">{{ number_format($item->dispatchedQty()) }}</strong>
+                                        @endif
+                                        · Remaining: <strong class="text-ink">{{ number_format($remainingToSend) }}</strong>
+                                        · Available: <strong class="{{ $maxTransferable > 0 ? 'text-success' : 'text-danger' }}">{{ number_format($verified['source_stock']) }}</strong>
+                                    </p>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <label class="text-xs font-semibold text-muted" for="avail-qty-{{ $item->unit_id }}">Send</label>
+                                    <input type="number"
+                                           id="avail-qty-{{ $item->unit_id }}"
+                                           name="quantities[{{ $item->unit_id }}]"
+                                           value="{{ $maxTransferable }}"
+                                           min="0"
+                                           max="{{ $maxTransferable }}"
+                                           @if($maxTransferable === 0) readonly @endif
+                                           class="w-24 rounded-xl border border-line bg-surface px-3 py-1.5 text-center text-sm font-bold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 {{ $maxTransferable === 0 ? 'opacity-60' : '' }}">
+                                    <span class="text-xs text-muted">{{ $item->unit?->unit ?? 'Pcs' }}</span>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+
+                    <div class="border-t border-line bg-canvas/30 px-6 py-4 flex items-center justify-end gap-2.5">
+                        <button type="button" @click="availableModalOpen = false"
+                                class="btn-scale rounded-xl border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
+                            Cancel
+                        </button>
+                        <button type="submit"
+                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-5 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                            <x-icon name="truck" class="size-3.5" />
+                            <span>Send Stock (In Transit)</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
     {{-- Accept / Reject / Cancel Confirmation Modal --}}
     <div x-show="confirmModal.open" x-cloak
          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-overlay backdrop-blur-xs no-print"
@@ -393,11 +724,13 @@
                 </div>
                 <div class="min-w-0 flex-1">
                     <h3 class="text-base font-bold text-ink"
-                        x-text="confirmModal.kind === 'approve' ? 'Accept and receive transfer?' : (confirmModal.kind === 'cancel' ? 'Cancel this transfer?' : 'Reject this transfer?')"></h3>
+                        x-text="confirmModal.kind === 'approve' ? @js($isRequestDispatchStep ? 'Dispatch stock request (In Transit)?' : ($isReceiveStep ? 'Confirm receipt of incoming stock?' : 'Accept and receive transfer?')) : (confirmModal.kind === 'cancel' ? 'Cancel this transfer?' : 'Reject this transfer?')"></h3>
                     <p class="mt-1.5 text-xs text-muted leading-relaxed">
                         <template x-if="confirmModal.kind === 'approve'">
-                            @if($transfer->is_request)
-                                <span>Approving <strong class="text-ink">{{ $transfer->reference_no }}</strong> sends {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} from <strong class="text-ink">{{ $transfer->fromLocation?->name }}</strong> to <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong>. The source's stock must cover the request.</span>
+                            @if($isRequestDispatchStep)
+                                <span>Dispatching <strong class="text-ink">{{ $transfer->reference_no }}</strong> sends {{ number_format($totalRemainingUnits) }} {{ Str::plural('unit', $totalRemainingUnits) }} from <strong class="text-ink">{{ $transfer->fromLocation?->name }}</strong> as <strong class="text-ink">In Transit</strong>. Stock is added to <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong> once they receive it.</span>
+                            @elseif($isReceiveStep)
+                                <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} into <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong>'s stock.</span>
                             @else
                                 <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} to <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong> and marks it Delivered for the sender.</span>
                             @endif
@@ -428,7 +761,7 @@
                         <button type="submit"
                                 class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-success px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
                             <x-icon name="check" class="size-3.5" />
-                            <span>Accept / Receive</span>
+                            <span>{{ $isRequestDispatchStep ? 'Dispatch (In Transit)' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive') }}</span>
                         </button>
                     </form>
                 @endif

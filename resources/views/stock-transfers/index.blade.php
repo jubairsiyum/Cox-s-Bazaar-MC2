@@ -429,192 +429,226 @@
         <div class="table-wrap max-w-full overflow-x-auto border-0 rounded-none">
             <table class="data-table w-full text-left border-collapse" id="stock-transfers-table">
                 <thead>
-                    <tr class="border-b border-line bg-canvas/40 text-xs font-semibold text-muted tracking-wider uppercase">
-                        <th x-show="columns.transfer_date" scope="col" class="py-3.5 px-5 text-start">
-                            <a href="{{ $sortLink('transfer_date') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
+                    <tr class="border-b border-line bg-canvas/40 text-[11px] font-semibold text-muted tracking-wider uppercase">
+                        <th x-show="columns.transfer_date" scope="col" class="!py-3 !px-3 text-start whitespace-nowrap">
+                            <a href="{{ $sortLink('transfer_date') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
                                 <span>Date</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'transfer_date' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.reference_no" scope="col" class="py-3.5 px-5 text-start">
-                            <a href="{{ $sortLink('reference_no') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
+                        <th x-show="columns.reference_no" scope="col" class="!py-3 !px-3 text-start">
+                            <a href="{{ $sortLink('reference_no') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
                                 <span>Reference No</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'reference_no' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.from_location" scope="col" class="py-3.5 px-5 text-start text-xs font-bold text-ink">Location (From)</th>
-                        <th x-show="columns.to_location" scope="col" class="py-3.5 px-5 text-start text-xs font-bold text-ink">Location (To)</th>
-                        <th x-show="columns.status" scope="col" class="py-3.5 px-5 text-start">
-                            <a href="{{ $sortLink('status') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
+                        <th x-show="columns.from_location" scope="col" class="!py-3 !px-3 text-start text-[11px] font-bold text-ink">Location (From)</th>
+                        <th x-show="columns.to_location" scope="col" class="!py-3 !px-3 text-start text-[11px] font-bold text-ink">Location (To)</th>
+                        <th x-show="columns.status" scope="col" class="!py-3 !px-3 text-start">
+                            <a href="{{ $sortLink('status') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
                                 <span>Status</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'status' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.shipping_charges" scope="col" class="py-3.5 px-5 text-end">
-                            <a href="{{ $sortLink('shipping_charges') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
-                                <span>Shipping Charges</span>
+                        <th x-show="columns.shipping_charges" scope="col" class="!py-3 !px-3 text-end">
+                            <a href="{{ $sortLink('shipping_charges') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
+                                <span>Shipping</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'shipping_charges' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.total_amount" scope="col" class="py-3.5 px-5 text-end">
-                            <a href="{{ $sortLink('total_amount') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
-                                <span>Total Amount</span>
+                        <th x-show="columns.total_amount" scope="col" class="!py-3 !px-3 text-end">
+                            <a href="{{ $sortLink('total_amount') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
+                                <span>Total</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'total_amount' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.additional_notes" scope="col" class="py-3.5 px-5 text-start">
-                            <a href="{{ $sortLink('additional_notes') }}" class="inline-flex items-center gap-1.5 font-bold text-ink hover:text-brand-500 transition-colors">
-                                <span>Additional Notes</span>
+                        <th x-show="columns.additional_notes" scope="col" class="!py-3 !px-3 text-start">
+                            <a href="{{ $sortLink('additional_notes') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
+                                <span>Notes</span>
                                 <span class="text-[10px] text-brand-500 font-black">{{ $sort === 'additional_notes' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
                         @canany(['stock-transfers.manage', 'stock-transfers.approve'])
-                            <th scope="col" class="py-3.5 px-5 text-end text-xs font-bold text-ink">Action</th>
+                            <th scope="col" class="!py-3 !px-3 text-end text-[11px] font-bold text-ink">Action</th>
                         @endcanany
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-line bg-surface">
                     @forelse($transfers as $transfer)
-                        @php($transferStatus = $transfer->displayStatusFor(auth()->user()))
+                        @php
+                            $transferStatus = $transfer->displayStatusFor(auth()->user());
+                        @endphp
                         <tr x-show="statusFilter === 'all' || statusFilter === @js($transfer->status->value)" class="hover:bg-soft/40 transition-colors duration-150 group">
-                            <td x-show="columns.transfer_date" data-col="transfer_date" class="py-4 px-5 text-xs text-muted whitespace-nowrap tabular-nums">
-                                <span class="block text-sm font-semibold text-ink">{{ $transfer->transfer_date->format('d M Y') }}</span>
-                                <span>{{ $transfer->transfer_date->format('H:i') }}</span>
+                            <td x-show="columns.transfer_date" data-col="transfer_date" class="!py-3 !px-3 text-xs text-muted whitespace-nowrap tabular-nums">
+                                <span class="block text-xs font-semibold text-ink">{{ $transfer->transfer_date->format('d M Y') }}</span>
+                                <span class="text-[11px]">{{ $transfer->transfer_date->format('H:i') }}</span>
                             </td>
-                            <td x-show="columns.reference_no" data-col="reference_no" class="py-4 px-5 text-start whitespace-nowrap">
-                                <a href="{{ route('stock-transfers.show', $transfer) }}"
-                                   class="inline-flex items-center gap-1.5 rounded-lg bg-soft px-2.5 py-1 text-xs font-bold text-ink border border-line hover:border-brand-500 hover:text-brand-500 transition-colors tabular-nums">
-                                    <span>{{ $transfer->reference_no }}</span>
-                                    <x-icon name="arrow-up-right" class="size-3 opacity-60" />
-                                </a>
-                                @if($transfer->is_request)
-                                    <span class="mt-1 block text-[11px] font-semibold text-brand-500">Requested from {{ $transfer->fromLocation?->name ?? '—' }}</span>
+                            <td x-show="columns.reference_no" data-col="reference_no" class="!py-3 !px-3 text-start min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <a href="{{ route('stock-transfers.show', $transfer) }}"
+                                       class="inline-flex items-center gap-1 rounded-lg bg-soft px-2 py-1 text-xs font-bold text-ink border border-line hover:border-brand-500 hover:text-brand-500 transition-colors tabular-nums">
+                                        <span>{{ $transfer->reference_no }}</span>
+                                        <x-icon name="arrow-up-right" class="size-3 opacity-60" />
+                                    </a>
+                                    @if(isset($transfer->items_count))
+                                        <span class="rounded-md bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-muted border border-line tabular-nums">
+                                            {{ $transfer->items_count }} {{ Str::plural('item', $transfer->items_count) }}
+                                        </span>
+                                    @endif
+                                    @if(($transfer->dispatches_count ?? 0) > 0)
+                                        <span class="rounded-md bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-500 tabular-nums">
+                                            {{ $transfer->dispatches_count }} {{ Str::plural('shipment', $transfer->dispatches_count) }}
+                                        </span>
+                                    @endif
+                                </div>
+                                @if($transfer->parentRequest)
+                                    <a href="{{ route('stock-transfers.show', $transfer->parentRequest) }}"
+                                       class="mt-1 block text-[11px] font-semibold text-brand-500 hover:underline leading-snug">
+                                        Shipment for {{ $transfer->parentRequest->reference_no }}
+                                    </a>
+                                @elseif($transfer->is_request)
+                                    <span class="mt-1 block text-[11px] font-semibold text-brand-500 leading-snug">Requested from {{ $transfer->fromLocation?->name ?? '—' }}</span>
+                                @endif
+                                @if($transfer->additional_notes)
+                                    <span x-show="!columns.additional_notes" class="mt-0.5 block text-[11px] text-muted max-w-[200px] truncate" title="{{ $transfer->additional_notes }}">{{ $transfer->additional_notes }}</span>
                                 @endif
                             </td>
-                            <td x-show="columns.from_location" data-col="from_location" class="py-4 px-5 text-start whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5 rounded-xl bg-soft/70 px-2.5 py-1 text-xs font-semibold text-ink border border-line/80">
-                                    <x-icon name="warehouse" class="size-3.5 text-muted" />
-                                    <span>{{ $transfer->fromLocation?->name ?? '—' }}</span>
+                            <td x-show="columns.from_location" data-col="from_location" class="!py-3 !px-3 text-start">
+                                <span class="inline-flex items-center gap-1 rounded-lg bg-soft/70 px-2 py-1 text-xs font-semibold text-ink border border-line/80 max-w-[150px]" title="{{ $transfer->fromLocation?->name ?? '—' }}">
+                                    <x-icon name="warehouse" class="size-3 shrink-0 text-muted" />
+                                    <span class="truncate">{{ $transfer->fromLocation?->name ?? '—' }}</span>
                                 </span>
                             </td>
-                            <td x-show="columns.to_location" data-col="to_location" class="py-4 px-5 text-start whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5 rounded-xl bg-brand-500/10 px-2.5 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20">
+                            <td x-show="columns.to_location" data-col="to_location" class="!py-3 !px-3 text-start">
+                                <span class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 max-w-[150px]" title="{{ $transfer->toLocation?->name ?? '—' }}">
                                     <x-svg.arrow-right class="size-3 shrink-0" />
-                                    <span>{{ $transfer->toLocation?->name ?? '—' }}</span>
+                                    <span class="truncate">{{ $transfer->toLocation?->name ?? '—' }}</span>
                                 </span>
                             </td>
-                            <td x-show="columns.status" data-col="status" class="py-4 px-5 text-start whitespace-nowrap">
+                            <td x-show="columns.status" data-col="status" class="!py-3 !px-3 text-start whitespace-nowrap">
                                 <x-status-badge :status="$transferStatus['value']" :label="$transferStatus['label']" />
                             </td>
-                            <td x-show="columns.shipping_charges" data-col="shipping_charges" class="py-4 px-5 text-end text-sm text-muted tabular-nums money whitespace-nowrap">
+                            <td x-show="columns.shipping_charges" data-col="shipping_charges" class="!py-3 !px-3 text-end text-xs text-muted tabular-nums money whitespace-nowrap">
                                 {{ \App\Helpers\Money::format($transfer->shipping_charges) }}
                             </td>
-                            <td x-show="columns.total_amount" data-col="total_amount" class="py-4 px-5 text-end text-sm font-bold text-ink tabular-nums money whitespace-nowrap">
-                                {{ \App\Helpers\Money::format($transfer->total_amount) }}
+                            <td x-show="columns.total_amount" data-col="total_amount" class="!py-3 !px-3 text-end whitespace-nowrap">
+                                <span class="block text-xs font-bold text-ink tabular-nums money">{{ \App\Helpers\Money::format($transfer->total_amount) }}</span>
+                                @if((float) $transfer->shipping_charges > 0)
+                                    <span x-show="!columns.shipping_charges" class="block text-[10px] text-muted tabular-nums">+{{ \App\Helpers\Money::format($transfer->shipping_charges) }} ship</span>
+                                @endif
                             </td>
-                            <td x-show="columns.additional_notes" data-col="additional_notes" class="py-4 px-5 text-start text-xs text-muted max-w-44 truncate" title="{{ $transfer->additional_notes }}">
+                            <td x-show="columns.additional_notes" data-col="additional_notes" class="!py-3 !px-3 text-start text-xs text-muted max-w-36 truncate" title="{{ $transfer->additional_notes }}">
                                 {{ $transfer->additional_notes ?: '—' }}
                             </td>
                             @canany(['stock-transfers.manage', 'stock-transfers.approve'])
-                                <td class="py-4 px-5 text-end whitespace-nowrap">
+                                <td class="!py-3 !px-3 text-end whitespace-nowrap">
                                     <div class="inline-flex items-center justify-end gap-1.5">
-                                        {{-- Prominent Accept button when eligible --}}
+                                        {{-- Prominent Dispatch / Receive / Accept button when eligible --}}
                                         @can('approve', $transfer)
                                             @if(in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit, \App\Enums\StockTransferStatus::Requested], true))
+                                                @php
+                                                    $actionLabel = match ($transfer->status) {
+                                                        \App\Enums\StockTransferStatus::Requested => 'Dispatch',
+                                                        \App\Enums\StockTransferStatus::InTransit => 'Receive',
+                                                        default => 'Accept',
+                                                    };
+                                                @endphp
                                                 <button type="button"
                                                         @click="openActionModal('approve', @js(route('stock-transfers.approve', $transfer)), @js($transfer->reference_no))"
                                                         class="btn-scale inline-flex items-center gap-1 rounded-xl bg-success px-2.5 py-1.5 text-xs font-semibold text-on-brand shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
-                                                        title="Accept and receive this transfer">
+                                                        title="{{ $actionLabel }} transfer">
                                                     <x-icon name="check" class="size-3.5" />
-                                                    <span>Accept</span>
+                                                    <span>{{ $actionLabel }}</span>
                                                 </button>
                                             @endif
                                         @endcan
 
-                                        {{-- Reject button when eligible --}}
-                                        @can('reject', $transfer)
-                                            @if($transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested)
-                                                {{-- A stock request is rejected with a reason on its invoice page. --}}
-                                                <a href="{{ route('stock-transfers.show', $transfer) }}"
-                                                   class="btn-scale inline-flex items-center gap-1 rounded-xl border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger hover:text-on-brand transition-colors"
-                                                   title="Review this stock request">
-                                                    <x-svg.x class="size-3.5" />
-                                                    <span>Review</span>
-                                                </a>
-                                            @elseif(! $transfer->is_request && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true))
-                                                <button type="button"
-                                                        @click="openActionModal('reject', @js(route('stock-transfers.reject', $transfer)), @js($transfer->reference_no))"
-                                                        class="btn-scale inline-flex items-center gap-1 rounded-xl border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger hover:text-on-brand transition-colors cursor-pointer"
-                                                        title="Reject this transfer">
-                                                    <x-svg.x class="size-3.5" />
-                                                    <span>Reject</span>
-                                                </button>
-                                            @endif
-                                        @endcan
-
-                                        {{-- Withdraw a pending request (requesting branch only) --}}
-                                        @if($transfer->created_by === auth()->id() && auth()->user()?->can('withdraw', $transfer))
-                                            <form method="POST" action="{{ route('stock-transfers.withdraw', $transfer) }}" class="inline-block"
-                                                  onsubmit="return confirm('Withdraw this stock request? The source will not need to decide on it.')">
-                                                @csrf
-                                                @method('PATCH')
-                                                <button type="submit"
-                                                        class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer"
-                                                        title="Withdraw this stock request">
-                                                    <x-svg.x class="size-3.5" />
-                                                    <span>Withdraw</span>
-                                                </button>
-                                            </form>
-                                        @endif
-
-                                        {{-- Cancel button for the sending side --}}
-                                        @can('cancel', $transfer)
-                                            @if(in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true))
-                                                <button type="button"
-                                                        @click="openActionModal('cancel', @js(route('stock-transfers.cancel', $transfer)), @js($transfer->reference_no))"
-                                                        class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer"
-                                                        title="Cancel this transfer">
-                                                    <x-svg.x class="size-3.5" />
-                                                    <span>Cancel</span>
-                                                </button>
-                                            @endif
-                                        @endcan
-
-                                        {{-- View Invoice --}}
+                                        {{-- View / Review Invoice --}}
                                         <a href="{{ route('stock-transfers.show', $transfer) }}"
                                            class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors"
-                                           title="View Invoice">
+                                           title="{{ $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested ? 'Review stock request & verify stock' : 'View Invoice' }}">
                                             <x-svg.eye class="size-3.5 text-muted" />
-                                            <span>View</span>
+                                            <span>{{ $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested ? 'Review' : 'View' }}</span>
                                         </a>
 
-                                        {{-- Print Invoice --}}
-                                        <a href="{{ route('stock-transfers.show', $transfer) }}?print=1" target="_blank"
-                                           class="btn-scale inline-flex size-8 items-center justify-center rounded-xl border border-line bg-surface text-muted shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors"
-                                           title="Print Invoice">
-                                            <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
-                                            </svg>
-                                        </a>
-
-                                        {{-- Edit --}}
-                                        @can('update', $transfer)
-                                            <a href="{{ route('stock-transfers.edit', $transfer) }}"
-                                               class="btn-scale inline-flex size-8 items-center justify-center rounded-xl border border-line bg-surface text-muted shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors"
-                                               title="Edit Transfer">
-                                                <x-svg.pencil class="size-3.5" />
-                                            </a>
-                                        @endcan
-
-                                        {{-- Delete --}}
-                                        @can('delete', $transfer)
+                                        {{-- Compact Secondary Actions Menu --}}
+                                        <div class="relative inline-block text-left" x-data="{ menuOpen: false }" @click.outside="menuOpen = false">
                                             <button type="button"
-                                                    @click="openActionModal('delete', @js(route('stock-transfers.destroy', $transfer)), @js($transfer->reference_no))"
-                                                    class="btn-scale inline-flex size-8 items-center justify-center rounded-xl border border-danger/30 bg-danger/10 text-danger hover:bg-danger hover:text-on-brand transition-colors cursor-pointer"
-                                                    title="Delete Transfer">
-                                                <x-svg.trash-bin class="size-3.5" />
+                                                    @click.stop="menuOpen = !menuOpen"
+                                                    class="btn-scale inline-flex size-8 items-center justify-center rounded-xl border border-line bg-surface text-muted shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors cursor-pointer"
+                                                    title="More actions">
+                                                <x-icon name="dots" class="size-4" />
                                             </button>
-                                        @endcan
+
+                                            <div x-show="menuOpen" x-cloak
+                                                 x-transition:enter="transition ease-out duration-150"
+                                                 x-transition:enter-start="opacity-0 scale-95 -translate-y-1"
+                                                 x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+                                                 x-transition:leave="transition ease-in duration-100"
+                                                 x-transition:leave-start="opacity-100 scale-100"
+                                                 x-transition:leave-end="opacity-0 scale-95"
+                                                 class="absolute right-0 mt-1.5 w-44 rounded-2xl border border-line bg-surface p-1.5 shadow-card z-50 text-left">
+                                                <a href="{{ route('stock-transfers.show', $transfer) }}?print=1" target="_blank"
+                                                   class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft transition-colors">
+                                                    <svg class="size-3.5 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+                                                    </svg>
+                                                    <span>Print Invoice</span>
+                                                </a>
+
+                                                @can('update', $transfer)
+                                                    <a href="{{ route('stock-transfers.edit', $transfer) }}"
+                                                       class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft transition-colors">
+                                                        <x-svg.pencil class="size-3.5 text-muted" />
+                                                        <span>Edit Transfer</span>
+                                                    </a>
+                                                @endcan
+
+                                                @can('reject', $transfer)
+                                                    @if(! $transfer->is_request && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true))
+                                                        <button type="button"
+                                                                @click="menuOpen = false; openActionModal('reject', @js(route('stock-transfers.reject', $transfer)), @js($transfer->reference_no))"
+                                                                class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer">
+                                                            <x-svg.x class="size-3.5" />
+                                                            <span>Reject Transfer</span>
+                                                        </button>
+                                                    @endif
+                                                @endcan
+
+                                                @if($transfer->created_by === auth()->id() && auth()->user()?->can('withdraw', $transfer))
+                                                    <form method="POST" action="{{ route('stock-transfers.withdraw', $transfer) }}"
+                                                          onsubmit="return confirm('Withdraw this stock request? The source will not need to decide on it.')">
+                                                        @csrf
+                                                        @method('PATCH')
+                                                        <button type="submit"
+                                                                class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer">
+                                                            <x-svg.x class="size-3.5" />
+                                                            <span>Withdraw Request</span>
+                                                        </button>
+                                                    </form>
+                                                @endif
+
+                                                @can('cancel', $transfer)
+                                                    @if(in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true))
+                                                        <button type="button"
+                                                                @click="menuOpen = false; openActionModal('cancel', @js(route('stock-transfers.cancel', $transfer)), @js($transfer->reference_no))"
+                                                                class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer">
+                                                            <x-svg.x class="size-3.5" />
+                                                            <span>Cancel Transfer</span>
+                                                        </button>
+                                                    @endif
+                                                @endcan
+
+                                                @can('delete', $transfer)
+                                                    <button type="button"
+                                                            @click="menuOpen = false; openActionModal('delete', @js(route('stock-transfers.destroy', $transfer)), @js($transfer->reference_no))"
+                                                            class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer">
+                                                        <x-svg.trash-bin class="size-3.5" />
+                                                        <span>Delete Transfer</span>
+                                                    </button>
+                                                @endcan
+                                            </div>
+                                        </div>
                                     </div>
                                 </td>
                             @endcanany
@@ -734,9 +768,9 @@ function transfersPage() {
             from_location: true,
             to_location: true,
             status: true,
-            shipping_charges: true,
+            shipping_charges: false,
             total_amount: true,
-            additional_notes: true
+            additional_notes: false
         },
         columnList: [
             { key: 'transfer_date', label: 'Date' },

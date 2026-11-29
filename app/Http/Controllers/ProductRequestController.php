@@ -13,11 +13,15 @@ use App\Models\Category;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductRequest;
+use App\Models\Setting;
+use App\Models\StockTransfer;
 use App\Services\AuditService;
 use App\Services\BranchScope;
+use App\Services\LowStockSuggestionService;
 use App\Services\ProductRequestNotifier;
 use App\Services\ProductService;
 use App\Services\StockService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -40,26 +44,63 @@ class ProductRequestController extends Controller
         $this->authorize('viewAny', ProductRequest::class);
 
         $status = $request->string('status')->toString();
-        $status = ProductRequestStatus::tryFrom($status) !== null ? $status : '';
+        $isValidStatus = ProductRequestStatus::tryFrom($status) !== null || $status === 'in_transit';
+        $status = $isValidStatus ? $status : '';
+        $search = trim($request->string('search')->toString());
+        $branchId = BranchScope::isUnrestricted($request->user()) && $request->filled('branch')
+            ? $request->integer('branch')
+            : null;
+        if ($branchId !== null && $branchId <= 0) {
+            $branchId = null;
+        }
 
-        $visible = ProductRequest::query()->visibleTo($request->user());
+        $visible = ProductRequest::query()
+            ->visibleTo($request->user())
+            ->when($branchId !== null, fn ($query) => $query->where('location_id', $branchId))
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($inner) use ($search): void {
+                    $inner->where('name', 'like', "%{$search}%")
+                        ->orWhere('model', 'like', "%{$search}%")
+                        ->orWhere('note', 'like', "%{$search}%")
+                        ->orWhereHas('brand', fn ($b) => $b->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('category', fn ($c) => $c->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('location', fn ($l) => $l->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('requester', fn ($u) => $u->where('name', 'like', "%{$search}%"));
+                });
+            });
 
         $statusCounts = (clone $visible)->toBase()
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
 
+        $inTransitCount = (clone $visible)
+            ->where('status', ProductRequestStatus::Approved->value)
+            ->where('delivery_status', ProductRequestDeliveryStatus::InTransit->value)
+            ->count();
+
         return view('products.requests.index', [
             'requests' => (clone $visible)
-                ->with(['location', 'requester', 'reviewer', 'createdProduct'])
-                ->when($status !== '', fn ($query) => $query->where('status', $status))
+                ->with(['location', 'brand', 'category', 'requester', 'reviewer', 'createdProduct'])
+                ->when($status === 'in_transit', function ($query): void {
+                    $query->where('status', ProductRequestStatus::Approved->value)
+                        ->where('delivery_status', ProductRequestDeliveryStatus::InTransit->value);
+                }, function ($query) use ($status): void {
+                    $query->when($status !== '', fn ($inner) => $inner->where('status', $status));
+                })
                 ->latest('id')
                 ->paginate(15)
                 ->withQueryString(),
             'currentStatus' => $status,
+            'search' => $search,
+            'branchId' => $branchId,
+            'branches' => BranchScope::isUnrestricted($request->user())
+                ? Location::query()->active()->orderBy('name')->get()
+                : collect(),
             'statusCounts' => [
                 'all' => (int) $statusCounts->sum(),
                 'pending' => (int) ($statusCounts[ProductRequestStatus::Pending->value] ?? 0),
+                'in_transit' => $inTransitCount,
                 'approved' => (int) ($statusCounts[ProductRequestStatus::Approved->value] ?? 0),
                 'rejected' => (int) ($statusCounts[ProductRequestStatus::Rejected->value] ?? 0),
             ],
@@ -67,16 +108,80 @@ class ProductRequestController extends Controller
     }
 
     /**
-     * Show the new product request form (the Add Product form, submitted for approval).
+     * Show the streamlined new product request form alongside low-stock
+     * product suggestions so managers can quickly restock existing items.
      */
-    public function create(): View
+    public function create(Request $request): View
     {
         $this->authorize('create', ProductRequest::class);
+
+        $user = $request->user();
+        $branchId = BranchScope::locationId($user);
 
         return view('products.requests.create', [
             'brands' => Brand::orderBy('name')->get(),
             'categories' => Category::orderBy('name')->get(),
+            'branchName' => $user->branch?->name ?? 'All Branches',
+            'lowStockThreshold' => (int) Setting::get('low_stock_threshold', 5),
+            'lowStockSuggestions' => LowStockSuggestionService::forUser($user, 6),
+            'canRequestStock' => $branchId !== null && $user->can('createRequest', StockTransfer::class),
         ]);
+    }
+
+    /**
+     * Live catalog matches for the product name input so managers can see if
+     * the item already exists and request stock instead.
+     */
+    public function suggestions(Request $request): JsonResponse
+    {
+        $this->authorize('create', ProductRequest::class);
+
+        $term = trim($request->string('q')->toString());
+
+        if (mb_strlen($term) < 2) {
+            return response()->json(['items' => []]);
+        }
+
+        $user = $request->user();
+        $branchId = BranchScope::locationId($user);
+        $canRequestStock = $branchId !== null && $user->can('createRequest', StockTransfer::class);
+
+        $products = Product::query()
+            ->with(['brand', 'category', 'stockRow'])
+            ->active()
+            ->search($term)
+            ->orderBy('name')
+            ->limit(5)
+            ->get();
+
+        $presented = LowStockSuggestionService::presentUnitsForRequest(
+            $products->map(fn (Product $product) => $product->stockRow)->filter(),
+            $branchId
+        )->keyBy('product_id');
+
+        $items = $products->map(function (Product $product) use ($presented, $canRequestStock): array {
+            $meta = $presented->get($product->id);
+            $bestSource = $meta['best_source'] ?? null;
+
+            return [
+                'product_id' => $product->id,
+                'product_code' => $product->product_id,
+                'display_name' => $product->displayName(),
+                'brand_name' => $product->brand?->name,
+                'category_name' => $product->category?->name,
+                'unit' => $meta['unit'] ?? 'Pcs',
+                'branch_stock' => $meta['branch_stock'] ?? 0,
+                'best_source' => $bestSource,
+                'request_stock_url' => $canRequestStock && $product->stockRow !== null
+                    ? route('stock-transfers.requests.create', array_filter([
+                        'product' => $product->id,
+                        'from' => $bestSource['location_id'] ?? null,
+                    ]))
+                    : null,
+            ];
+        })->values();
+
+        return response()->json(['items' => $items]);
     }
 
     /**
@@ -116,16 +221,22 @@ class ProductRequestController extends Controller
     }
 
     /**
-     * Show the details of a request and, for the Super Admin, its decision.
+     * Show the details of a request and, for the Super Admin, its decision
+     * alongside the requesting branch's stock for verification.
      */
-    public function show(ProductRequest $productRequest): View
+    public function show(Request $request, ProductRequest $productRequest): View
     {
         $this->authorize('view', $productRequest);
 
-        $productRequest->load(['location', 'brand', 'category', 'requester', 'reviewer', 'createdProduct']);
+        $productRequest->load(['location', 'brand', 'category', 'requester', 'reviewer', 'createdProduct.stockRow', 'receivedBy']);
+
+        $branchStockVerification = $request->user()?->isSuperAdmin()
+            ? LowStockSuggestionService::branchVerificationFor($productRequest)
+            : null;
 
         return view('products.requests.show', [
             'productRequest' => $productRequest,
+            'branchStockVerification' => $branchStockVerification,
         ]);
     }
 

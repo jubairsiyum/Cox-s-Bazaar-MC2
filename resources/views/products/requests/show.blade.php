@@ -86,7 +86,7 @@
 
     <div class="grid gap-6 xl:grid-cols-3 items-start">
 
-        {{-- Requested product details (mirrors the Add Product form) --}}
+        {{-- Requested product details --}}
         <div class="xl:col-span-2 space-y-6">
             <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
                 <div class="flex items-center gap-3.5 border-b border-line px-6 py-5 bg-canvas/30">
@@ -95,7 +95,7 @@
                     </div>
                     <div>
                         <h2 class="text-base font-bold text-ink">Requested Product Details</h2>
-                        <p class="text-xs text-muted mt-0.5">Exactly what was submitted. Approval adds the product with these details.</p>
+                        <p class="text-xs text-muted mt-0.5">Submitted product specifications. Approval adds the product to the catalog.</p>
                     </div>
                 </div>
 
@@ -138,14 +138,14 @@
                     </div>
                     <div>
                         <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Purchase Price</dt>
-                        <dd class="mt-1 font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($productRequest->purchase_price) }}</dd>
+                        <dd class="mt-1 font-semibold text-ink tabular-nums">{{ $productRequest->purchase_price !== null ? \App\Helpers\Money::format($productRequest->purchase_price) : '—' }}</dd>
                     </div>
                     <div>
                         <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Sale Price</dt>
-                        <dd class="mt-1 font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($productRequest->sale_price) }}</dd>
+                        <dd class="mt-1 font-semibold text-ink tabular-nums">{{ $productRequest->sale_price !== null ? \App\Helpers\Money::format($productRequest->sale_price) : '—' }}</dd>
                     </div>
                     <div>
-                        <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Opening Quantity</dt>
+                        <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Requested Quantity</dt>
                         <dd class="mt-1 font-semibold text-ink tabular-nums">{{ number_format($productRequest->quantity) }} {{ $productRequest->unit }}</dd>
                     </div>
                     <div>
@@ -158,6 +158,208 @@
                     </div>
                 </dl>
             </div>
+
+            {{-- Super Admin: Branch Stock Verification --}}
+            @if($branchStockVerification !== null)
+                <section x-data="{ stockQuery: '' }" class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line px-6 py-5 bg-canvas/30">
+                        <div class="flex items-center gap-3.5">
+                            <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                                <x-icon name="warehouse" class="size-5" />
+                            </div>
+                            <div>
+                                <h2 class="text-base font-bold text-ink">
+                                    Branch Stock Verification
+                                    @if($productRequest->location)
+                                        <span class="text-brand-500">· {{ $productRequest->location->name }}</span>
+                                    @endif
+                                </h2>
+                                <p class="text-xs text-muted mt-0.5">Verify this branch's current stock and any similar catalog items before approving or rejecting.</p>
+                            </div>
+                        </div>
+
+                        @if($productRequest->location)
+                            <a href="{{ route('branches.show', $productRequest->location) }}"
+                               class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors shrink-0 self-start sm:self-auto">
+                                <span>Open Branch Profile</span>
+                                <x-icon name="arrow-up-right" class="size-3.5" />
+                            </a>
+                        @endif
+                    </div>
+
+                    <div class="p-6 space-y-5">
+                        {{-- Branch Stock Summary Strip --}}
+                        <div class="grid grid-cols-3 gap-3">
+                            <div class="rounded-2xl border border-line bg-canvas/40 p-3.5">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted">SKUs in Stock</span>
+                                <span class="mt-1 block text-lg font-extrabold text-ink tabular-nums">{{ number_format($branchStockVerification['skus_in_stock']) }}</span>
+                            </div>
+                            <div class="rounded-2xl border border-line bg-canvas/40 p-3.5">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted">Total Branch Units</span>
+                                <span class="mt-1 block text-lg font-extrabold text-brand-500 tabular-nums">{{ number_format($branchStockVerification['total_units']) }}</span>
+                            </div>
+                            <div class="rounded-2xl border border-line bg-canvas/40 p-3.5">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted">Low Stock Items</span>
+                                <span class="mt-1 block text-lg font-extrabold tabular-nums {{ $branchStockVerification['low_stock_count'] > 0 ? 'text-warning' : 'text-success' }}">
+                                    {{ number_format($branchStockVerification['low_stock_count']) }}
+                                </span>
+                            </div>
+                        </div>
+
+                        {{-- Approved Product Live Stock --}}
+                        @if($branchStockVerification['created_product_stock'] !== null)
+                            @php $createdStock = $branchStockVerification['created_product_stock']; @endphp
+                            <div class="rounded-2xl border border-success/30 bg-success/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                <div>
+                                    <p class="text-xs font-bold uppercase tracking-wider text-success">Created Product Live Stock</p>
+                                    <p class="text-xs text-muted mt-0.5">{{ $createdProduct?->displayName() }}</p>
+                                </div>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="inline-flex items-center rounded-full bg-surface px-3 py-1 text-xs font-bold text-ink border border-line tabular-nums">
+                                        {{ $productRequest->location?->name ?? 'Branch' }}: {{ number_format($createdStock['branch_stock']) }} {{ $createdStock['unit'] }}
+                                    </span>
+                                    <span class="inline-flex items-center rounded-full bg-surface px-3 py-1 text-xs font-bold tabular-nums border border-line {{ $createdStock['warehouse_stock'] <= $branchStockVerification['threshold'] ? 'text-warning' : 'text-brand-500' }}">
+                                        Warehouse: {{ number_format($createdStock['warehouse_stock']) }} {{ $createdStock['unit'] }}
+                                    </span>
+                                    @if($createdStock['warehouse_stock'] <= $branchStockVerification['threshold'])
+                                        @can('create', \App\Models\PurchaseOrder::class)
+                                            <a href="{{ route('purchase-orders.create', ['unit_id' => $createdStock['unit_id'], 'qty' => max(1, (int) $productRequest->quantity ?: 5), 'location_id' => $branchStockVerification['warehouse_id']]) }}"
+                                               class="btn-scale inline-flex items-center gap-1 rounded-xl border border-amber-300/90 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-600 hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500 dark:hover:text-slate-950 transition-colors">
+                                                <x-icon name="cart" class="size-3.5" />
+                                                <span>Restock from Supplier</span>
+                                            </a>
+                                        @endcan
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
+
+                        {{-- Matching / Similar Products Already in Catalog --}}
+                        @if($branchStockVerification['matching_catalog']->isNotEmpty())
+                            <div class="rounded-2xl border border-warning/30 bg-warning/5 p-4 space-y-2.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <h3 class="text-xs font-bold uppercase tracking-wider text-warning">Similar Products Already in Catalog</h3>
+                                    <span class="text-[11px] text-muted">Compare existing branch &amp; warehouse stock</span>
+                                </div>
+                                <div class="divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+                                    @foreach($branchStockVerification['matching_catalog'] as $match)
+                                        <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                            <div class="min-w-0">
+                                                <p class="text-xs font-bold text-ink truncate">{{ $match['display_name'] }}</p>
+                                                <p class="text-[11px] text-muted">
+                                                    <span class="font-mono">{{ $match['product_code'] }}</span>
+                                                    @if($match['brand_name']) · {{ $match['brand_name'] }} @endif
+                                                </p>
+                                            </div>
+                                            <div class="flex items-center gap-2 flex-wrap shrink-0">
+                                                <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums {{ $match['branch_stock'] <= $branchStockVerification['threshold'] ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-soft text-ink border border-line' }}">
+                                                    At {{ $productRequest->location?->name ?? 'Branch' }}: {{ number_format($match['branch_stock']) }} {{ $match['unit'] }}
+                                                </span>
+                                                <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums {{ $match['warehouse_stock'] <= $branchStockVerification['threshold'] ? 'bg-danger/10 text-danger ring-1 ring-danger/20' : 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20' }}">
+                                                    Warehouse: {{ number_format($match['warehouse_stock']) }} {{ $match['unit'] }}
+                                                </span>
+                                                @if($match['unit_id'] && $match['warehouse_stock'] <= $branchStockVerification['threshold'])
+                                                    @can('create', \App\Models\PurchaseOrder::class)
+                                                        <a href="{{ route('purchase-orders.create', ['unit_id' => $match['unit_id'], 'qty' => max(1, (int) $productRequest->quantity ?: 5), 'location_id' => $branchStockVerification['warehouse_id']]) }}"
+                                                           class="btn-scale inline-flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-[11px] font-semibold text-warning hover:bg-warning hover:text-on-brand transition-colors">
+                                                            <x-icon name="cart" class="size-3" />
+                                                            <span>Restock</span>
+                                                        </a>
+                                                    @endcan
+                                                @endif
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
+
+                        {{-- Requesting Branch Current Stock Snapshot --}}
+                        <div class="space-y-3">
+                            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                <h3 class="text-xs font-bold uppercase tracking-wider text-ink">
+                                    Current Stock at {{ $productRequest->location?->name ?? 'Requesting Branch' }}
+                                </h3>
+                                @if($branchStockVerification['branch_items']->isNotEmpty())
+                                    <input type="text"
+                                           x-model="stockQuery"
+                                           placeholder="Filter branch stock..."
+                                           class="w-full sm:w-56 rounded-xl border border-line bg-canvas/50 px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                @endif
+                            </div>
+
+                            @if($branchStockVerification['branch_items']->isNotEmpty())
+                                <div class="rounded-2xl border border-line overflow-hidden">
+                                    <div class="overflow-x-auto">
+                                        <table class="data-table w-full text-left border-collapse">
+                                            <thead>
+                                                <tr class="border-b border-line bg-canvas/40 text-[11px] font-bold uppercase tracking-wider text-muted">
+                                                    <th class="py-2.5 px-4">Product</th>
+                                                    <th class="py-2.5 px-4 text-end">Branch Stock</th>
+                                                    <th class="py-2.5 px-4 text-end">Warehouse</th>
+                                                    <th class="py-2.5 px-4 text-end">Action</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-line bg-surface text-xs">
+                                                @foreach($branchStockVerification['branch_items'] as $branchItem)
+                                                    @php
+                                                        $searchKey = strtolower($branchItem['product_name'] . ' ' . $branchItem['product_code'] . ' ' . ($branchItem['brand_name'] ?? '') . ' ' . ($branchItem['category_name'] ?? ''));
+                                                        $isLow = $branchItem['branch_stock'] <= $branchStockVerification['threshold'];
+                                                        $isWarehouseLow = $branchItem['warehouse_stock'] <= $branchStockVerification['threshold'];
+                                                    @endphp
+                                                    <tr x-show="stockQuery.trim() === '' || @js($searchKey).includes(stockQuery.trim().toLowerCase())"
+                                                        class="hover:bg-soft/40 transition-colors">
+                                                        <td class="py-2.5 px-4">
+                                                            <div class="flex items-center gap-2 flex-wrap">
+                                                                <span class="font-semibold text-ink">{{ $branchItem['product_name'] }}</span>
+                                                                @if($branchItem['is_same_brand'] || $branchItem['is_same_category'])
+                                                                    <span class="rounded-md bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-500">Related</span>
+                                                                @endif
+                                                            </div>
+                                                            <div class="text-[11px] text-muted mt-0.5">
+                                                                <span class="font-mono">{{ $branchItem['product_code'] }}</span>
+                                                                @if($branchItem['brand_name']) · {{ $branchItem['brand_name'] }} @endif
+                                                                @if($branchItem['category_name']) · {{ $branchItem['category_name'] }} @endif
+                                                            </div>
+                                                        </td>
+                                                        <td class="py-2.5 px-4 text-end whitespace-nowrap">
+                                                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums {{ $branchItem['branch_stock'] <= 0 ? 'bg-danger/10 text-danger ring-1 ring-danger/20' : ($isLow ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-success/10 text-success ring-1 ring-success/20') }}">
+                                                                {{ number_format($branchItem['branch_stock']) }} {{ $branchItem['unit'] }}
+                                                            </span>
+                                                        </td>
+                                                        <td class="py-2.5 px-4 text-end whitespace-nowrap tabular-nums">
+                                                            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $isWarehouseLow ? 'bg-danger/10 text-danger' : 'text-muted' }}">
+                                                                {{ number_format($branchItem['warehouse_stock']) }} {{ $branchItem['unit'] }}
+                                                            </span>
+                                                        </td>
+                                                        <td class="py-2.5 px-4 text-end whitespace-nowrap">
+                                                            @if($isWarehouseLow || $isLow)
+                                                                @can('create', \App\Models\PurchaseOrder::class)
+                                                                    <a href="{{ route('purchase-orders.create', ['unit_id' => $branchItem['unit_id'], 'qty' => max(5, $branchStockVerification['threshold'] - $branchItem['warehouse_stock'] + 5), 'location_id' => $branchStockVerification['warehouse_id']]) }}"
+                                                                       class="btn-scale inline-flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1 text-[11px] font-semibold text-warning hover:bg-warning hover:text-on-brand transition-colors">
+                                                                        <x-icon name="cart" class="size-3" />
+                                                                        <span>Restock</span>
+                                                                    </a>
+                                                                @endcan
+                                                            @else
+                                                                <span class="text-[11px] text-muted">—</span>
+                                                            @endif
+                                                        </td>
+                                                    </tr>
+                                                @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            @else
+                                <div class="rounded-2xl border border-dashed border-line bg-canvas/30 p-5 text-center text-xs text-muted">
+                                    This branch currently has no recorded stock items in its ledger.
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                </section>
+            @endif
 
             {{-- Super Admin decision: approve, or reject with a reason --}}
             @if($canReject)

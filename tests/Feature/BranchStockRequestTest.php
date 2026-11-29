@@ -179,7 +179,7 @@ it('also alerts the Super Admin of a new request', function () {
     expect(collect(notificationTitles($superAdmin))->contains(fn (string $title): bool => str_contains($title, 'awaits your approval')))->toBeTrue();
 });
 
-it('moves stock and notifies the requesting branch when the warehouse approves', function () {
+it('moves stock to In Transit on source dispatch and adds stock to branch only after manager receives it', function () {
     $branch = Location::factory()->create();
     $warehouse = Location::factory()->warehouse()->create();
     $unit = Unit::factory()->create(['quantity' => 0]);
@@ -194,14 +194,32 @@ it('moves stock and notifies the requesting branch when the warehouse approves',
 
     $transfer = StockTransfer::query()->sole();
 
+    // 1. Warehouse / SA approves & dispatches -> status becomes In Transit; branch stock is STILL 0.
     $this->actingAs($warehouseManager)
+        ->patch(route('stock-transfers.approve', $transfer))
+        ->assertRedirect(route('stock-transfers.show', $transfer));
+
+    $transfer->refresh();
+
+    expect($transfer->status)->toBe(StockTransferStatus::InTransit)
+        ->and(StockService::quantityAt($unit, $warehouse->id))->toBe(30)
+        ->and(StockService::quantityAt($unit, $branch->id))->toBe(0)
+        ->and($unit->fresh()->quantity)->toBe(30);
+
+    // Warehouse manager cannot confirm receipt on behalf of the destination branch.
+    $this->actingAs($warehouseManager)
+        ->patch(route('stock-transfers.approve', $transfer))
+        ->assertForbidden();
+
+    // 2. Requesting branch manager receives the In-Transit stock -> status becomes Received; stock is added to branch!
+    $this->actingAs($requester)
         ->patch(route('stock-transfers.approve', $transfer))
         ->assertRedirect(route('stock-transfers.index'));
 
     $transfer->refresh();
 
     expect($transfer->status)->toBe(StockTransferStatus::Received)
-        ->and($transfer->approved_by)->toBe($warehouseManager->id)
+        ->and($transfer->approved_by)->toBe($requester->id)
         ->and(StockService::quantityAt($unit, $warehouse->id))->toBe(30)
         ->and(StockService::quantityAt($unit, $branch->id))->toBe(20)
         ->and($unit->fresh()->quantity)->toBe(50);
@@ -211,7 +229,7 @@ it('moves stock and notifies the requesting branch when the warehouse approves',
     expect($received)->not->toBeNull()
         ->and($received->data['title'])->toContain('approved and received')
         ->and($received->data['location_id'])->toBe($branch->id)
-        ->and($requester->fresh()->notifications->firstWhere('data.type', 'success')->data['title'])->toContain($transfer->reference_no);
+        ->and($received->data['title'])->toContain($transfer->reference_no);
 
     $this->actingAs($requester)
         ->get(route('stock-transfers.show', $transfer))
@@ -438,4 +456,241 @@ it('keeps a request notification in the requesting branch notification centre on
         ->get(route('notifications.index'))
         ->assertOk()
         ->assertDontSee($transfer->reference_no);
+});
+
+it('shows branch stock, source availability, and preselects the best source when requesting an individual product', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet Cox']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $otherShop = Location::factory()->brandShop()->create(['name' => 'Brand Shop A']);
+
+    $product = Product::factory()->create(['name' => 'Redmi Note 14 Pro']);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 0]);
+    restockAtLocation($unit, $branch, 2);
+    restockAtLocation($unit, $warehouse, 18);
+    restockAtLocation($unit, $otherShop, 4);
+
+    $this->actingAs(requestManager($branch))
+        ->get(route('stock-transfers.requests.create', ['product' => $product->id]))
+        ->assertOk()
+        ->assertSee('Redmi Note 14 Pro')
+        ->assertSee('At Outlet Cox:')
+        ->assertSee('Main Warehouse')
+        ->assertSee('<option value="'.$warehouse->id.'" selected>', false);
+});
+
+it('includes low stock quick-add suggestions and searches units with availability for stock requests', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet Cox']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+
+    $lowProduct = Product::factory()->create(['name' => 'Vivo Low Phone']);
+    $lowUnit = Unit::factory()->for($lowProduct)->create(['quantity' => 0]);
+    restockAtLocation($lowUnit, $branch, 1);
+    restockAtLocation($lowUnit, $warehouse, 12);
+
+    $manager = requestManager($branch);
+
+    $this->actingAs($manager)
+        ->get(route('stock-transfers.requests.create'))
+        ->assertOk()
+        ->assertSee('Vivo Low Phone')
+        ->assertSee('Also Low at Outlet Cox');
+
+    $this->actingAs($manager)
+        ->getJson(route('stock-transfers.requests.search-units', ['q' => 'Vivo Low']))
+        ->assertOk()
+        ->assertJsonPath('items.0.unit_id', $lowUnit->id)
+        ->assertJsonPath('items.0.branch_stock', 1)
+        ->assertJsonPath('items.0.best_source.location_id', $warehouse->id)
+        ->assertJsonPath('items.0.best_source.quantity', 12);
+});
+
+it('shows requesting branch and source stock verification to the Super Admin when viewing a stock request', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet Verification']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $product = Product::factory()->create(['name' => 'OnePlus 13R']);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 0, 'unit' => 'Pcs']);
+    restockAtLocation($unit, $branch, 2);
+    restockAtLocation($unit, $warehouse, 14);
+
+    $requester = requestManager($branch);
+    $warehouseManager = requestManager($warehouse);
+
+    $this->actingAs($requester)
+        ->post(route('stock-transfers.requests.store'), requestPayload($warehouse, $unit, 10))
+        ->assertRedirect();
+
+    $transfer = StockTransfer::query()->sole();
+
+    $this->actingAs(actingAsSuperAdmin())
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertSee('Stock Verification (Super Admin)')
+        ->assertSee('Source stock covers all lines')
+        ->assertSee('At Outlet Verification')
+        ->assertSee('2 Pcs')
+        ->assertSee('14 Pcs');
+
+    $this->actingAs($warehouseManager)
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertDontSee('Stock Verification (Super Admin)');
+});
+
+it('normalizes multiple requests from the same branch to the same source into a single pending request', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet Norm']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $otherShop = Location::factory()->brandShop()->create(['name' => 'Other Shop']);
+
+    $unitA = Unit::factory()->for(Product::factory()->create(['name' => 'Phone Alpha', 'purchase_price' => 10000]))->create(['quantity' => 0, 'unit' => 'Pcs']);
+    $unitB = Unit::factory()->for(Product::factory()->create(['name' => 'Phone Beta', 'purchase_price' => 5000]))->create(['quantity' => 0, 'unit' => 'Pcs']);
+    $requester = requestManager($branch);
+
+    $this->actingAs($requester)
+        ->post(route('stock-transfers.requests.store'), requestPayload($warehouse, $unitA, 3))
+        ->assertRedirect();
+
+    // Second request from same branch to same source for another product merges into the first request.
+    $this->actingAs($requester)
+        ->post(route('stock-transfers.requests.store'), [
+            'from_location_id' => $warehouse->id,
+            'additional_notes' => 'Add beta too',
+            'items' => [
+                ['unit_id' => $unitA->id, 'quantity' => 2],
+                ['unit_id' => $unitB->id, 'quantity' => 4],
+            ],
+        ])
+        ->assertRedirect();
+
+    expect(StockTransfer::query()->where('from_location_id', $warehouse->id)->count())->toBe(1);
+
+    $consolidated = StockTransfer::query()->where('from_location_id', $warehouse->id)->firstOrFail();
+
+    expect($consolidated->items()->where('unit_id', $unitA->id)->value('quantity'))->toBe(5)
+        ->and($consolidated->items()->where('unit_id', $unitB->id)->value('quantity'))->toBe(4)
+        ->and((float) $consolidated->total_amount)->toBe(70000.0)
+        ->and($consolidated->additional_notes)->toContain('Needed for weekend sale')
+        ->and($consolidated->additional_notes)->toContain('Add beta too');
+
+    // Request to a different source still creates a separate request for that source.
+    $this->actingAs($requester)
+        ->post(route('stock-transfers.requests.store'), requestPayload($otherShop, $unitA, 1))
+        ->assertRedirect();
+
+    expect(StockTransfer::query()->count())->toBe(2);
+});
+
+it('lets Super Admin adjust and dispatch available products as In Transit, keeps full requested vs sent vs received history, and adds stock only when manager receives', function () {
+    $branch = Location::factory()->create(['name' => 'Outlet Partial']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+
+    $unitAvailable = Unit::factory()->for(Product::factory()->create(['name' => 'Available Phone', 'purchase_price' => 10000]))->create(['quantity' => 0, 'unit' => 'Pcs']);
+    $unitPartial = Unit::factory()->for(Product::factory()->create(['name' => 'Partial Phone', 'purchase_price' => 20000]))->create(['quantity' => 0, 'unit' => 'Pcs']);
+    $unitMissing = Unit::factory()->for(Product::factory()->create(['name' => 'Out Phone', 'purchase_price' => 15000]))->create(['quantity' => 0, 'unit' => 'Pcs']);
+
+    restockAtLocation($unitAvailable, $warehouse, 10);
+    restockAtLocation($unitPartial, $warehouse, 2);
+
+    $requester = requestManager($branch);
+
+    $this->actingAs($requester)
+        ->post(route('stock-transfers.requests.store'), [
+            'from_location_id' => $warehouse->id,
+            'additional_notes' => 'Mixed stock request',
+            'items' => [
+                ['unit_id' => $unitAvailable->id, 'quantity' => 4],
+                ['unit_id' => $unitPartial->id, 'quantity' => 5],
+                ['unit_id' => $unitMissing->id, 'quantity' => 3],
+            ],
+        ])
+        ->assertRedirect();
+
+    $requestTransfer = StockTransfer::query()->sole();
+    $admin = actingAsSuperAdmin();
+
+    $this->actingAs($admin)
+        ->get(route('stock-transfers.show', $requestTransfer))
+        ->assertOk()
+        ->assertSee('Adjust &amp; Send (6)', false)
+        ->assertSee('Restock from Supplier')
+        ->assertSee(route('purchase-orders.create', ['unit_id' => $unitMissing->id, 'qty' => 3, 'location_id' => $warehouse->id]));
+
+    // Requester cannot dispatch items on their own request.
+    $this->actingAs($requester)
+        ->patch(route('stock-transfers.approve-available', $requestTransfer))
+        ->assertForbidden();
+
+    // Super Admin adjusts & sends available stock (e.g. 3 of Available Phone + 2 of Partial Phone) -> In Transit!
+    $this->actingAs($admin)
+        ->patch(route('stock-transfers.approve-available', $requestTransfer), [
+            'quantities' => [
+                $unitAvailable->id => 3,
+                $unitPartial->id => 2,
+                $unitMissing->id => 0,
+            ],
+        ])
+        ->assertRedirect(route('stock-transfers.show', $requestTransfer))
+        ->assertSessionHas('success');
+
+    // Goods left warehouse, but branch stock is STILL 0 because manager hasn't received yet!
+    expect(StockService::quantityAt($unitAvailable, $warehouse->id))->toBe(7)
+        ->and(StockService::quantityAt($unitAvailable, $branch->id))->toBe(0)
+        ->and(StockService::quantityAt($unitPartial, $warehouse->id))->toBe(0)
+        ->and(StockService::quantityAt($unitPartial, $branch->id))->toBe(0);
+
+    $requestTransfer->refresh();
+
+    // Original request keeps ALL requested lines permanently with Requested vs Dispatched vs Received counts.
+    $availLine = $requestTransfer->items()->where('unit_id', $unitAvailable->id)->firstOrFail();
+    $partialLine = $requestTransfer->items()->where('unit_id', $unitPartial->id)->firstOrFail();
+    $missingLine = $requestTransfer->items()->where('unit_id', $unitMissing->id)->firstOrFail();
+
+    expect($requestTransfer->status)->toBe(StockTransferStatus::Requested)
+        ->and($availLine->requestedQty())->toBe(4)
+        ->and($availLine->dispatchedQty())->toBe(3)
+        ->and($availLine->receivedQty())->toBe(0)
+        ->and($availLine->remainingToSendQty())->toBe(1)
+        ->and($partialLine->requestedQty())->toBe(5)
+        ->and($partialLine->dispatchedQty())->toBe(2)
+        ->and($partialLine->remainingToSendQty())->toBe(3)
+        ->and($missingLine->requestedQty())->toBe(3)
+        ->and($missingLine->dispatchedQty())->toBe(0);
+
+    $shipment = $requestTransfer->dispatches()->sole();
+    expect($shipment->status)->toBe(StockTransferStatus::InTransit)
+        ->and((int) $shipment->items()->sum('quantity'))->toBe(5);
+
+    // Requesting manager opens the request and sees incoming In-Transit shipment + Receive Stock button.
+    $this->actingAs($requester)
+        ->get(route('stock-transfers.show', $requestTransfer))
+        ->assertOk()
+        ->assertSee('5 units currently In Transit')
+        ->assertSee($shipment->reference_no)
+        ->assertSee('Receive Stock');
+
+    // Manager receives the incoming shipment -> NOW stock is added to the branch!
+    $this->actingAs($requester)
+        ->patch(route('stock-transfers.approve', $shipment))
+        ->assertRedirect(route('stock-transfers.show', $requestTransfer));
+
+    expect($shipment->fresh()->status)->toBe(StockTransferStatus::Received)
+        ->and(StockService::quantityAt($unitAvailable, $branch->id))->toBe(3)
+        ->and(StockService::quantityAt($unitPartial, $branch->id))->toBe(2)
+        ->and($availLine->fresh()->receivedQty())->toBe(3)
+        ->and($partialLine->fresh()->receivedQty())->toBe(2);
+});
+
+it('prefills purchase order form when Super Admin clicks restock from supplier', function () {
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $product = Product::factory()->create(['name' => 'Restock Target Phone', 'purchase_price' => 45000]);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 0, 'unit' => 'Pcs']);
+
+    $this->actingAs(actingAsSuperAdmin())
+        ->get(route('purchase-orders.create', [
+            'unit_id' => $unit->id,
+            'qty' => 8,
+            'location_id' => $warehouse->id,
+        ]))
+        ->assertOk()
+        ->assertSee('Restock Target Phone')
+        ->assertSee('<option value="'.$warehouse->id.'" selected>', false);
 });

@@ -1,7 +1,7 @@
 @php
     $isEdit = $order->exists;
     $dateValue = old('order_date', $isEdit ? $order->order_date->format('Y-m-d\TH:i') : now()->format('Y-m-d\TH:i'));
-    $statusValue = old('purchase_status', $isEdit ? $order->purchase_status->value : \App\Enums\PurchaseStatus::Received->value);
+    $statusValue = old('purchase_status', $order->purchase_status?->value ?? \App\Enums\PurchaseStatus::Received->value);
     $taxRateValue = (float) old('tax_rate', $isEdit ? $order->tax_rate : 0);
     $paidValue = (float) old('paid_amount', $isEdit ? $order->paid_amount : 0);
 @endphp
@@ -86,7 +86,7 @@
                             class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('location_id') border-danger @enderror">
                         <option value="">Please Select</option>
                         @foreach($locations as $location)
-                            <option value="{{ $location->id }}" @selected(old('location_id', $isEdit ? $order->location_id : null) == $location->id)>
+                            <option value="{{ $location->id }}" @selected(old('location_id', $order->location_id) == $location->id)>
                                 {{ $location->name }}
                             </option>
                         @endforeach

@@ -64,6 +64,16 @@
         </div>
     @endif
 
+    @if(request()->boolean('supplier_request'))
+        <div class="flex items-start gap-3 rounded-2xl border border-brand-500/30 bg-brand-500/10 px-5 py-4 text-ink">
+            <x-icon name="warehouse" class="size-5 text-brand-500 shrink-0 mt-0.5" />
+            <div class="text-xs sm:text-sm">
+                <p class="font-bold text-ink">New Product Request to Supplier</p>
+                <p class="mt-0.5 text-muted">Enter product details and desired quantity, then click <strong>Save &amp; Order from Supplier</strong> to place a purchase order right away.</p>
+            </div>
+        </div>
+    @endif
+
     {{-- Main 3-Column Form + Live Preview Layout --}}
     <form method="POST" action="{{ route('products.store') }}" enctype="multipart/form-data" class="grid gap-6 xl:grid-cols-3 items-start">
         @csrf
@@ -71,7 +81,12 @@
         {{-- Left 2 Columns: Structured Form Cards --}}
         <div class="xl:col-span-2 space-y-6">
 
-            @include('products._form-fields', ['cancelUrl' => route('products.index'), 'submitLabel' => 'Save Product'])
+            @include('products._form-fields', [
+                'cancelUrl' => request()->boolean('supplier_request') ? route('requests.index') : route('products.index'),
+                'submitLabel' => 'Save Product',
+                'allowSupplierOrder' => true,
+                'highlightSupplierOrder' => request()->boolean('supplier_request'),
+            ])
         </div>
 
         {{-- Right Column: Live Margin & Variant Preview --}}
