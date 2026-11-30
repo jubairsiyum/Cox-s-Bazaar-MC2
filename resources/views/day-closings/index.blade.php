@@ -56,72 +56,176 @@
 
     @if($isSuperAdmin && isset($compliance) && !empty($compliance['branches']))
         {{-- Super Admin: Network-wide Branch Closing Compliance Tracker --}}
-        <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-4">
-                <div>
+        <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card space-y-5" x-data="{ branchFilter: 'all' }">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-line pb-4">
+                <div class="space-y-1">
                     <div class="flex items-center gap-2.5 flex-wrap">
                         <h2 class="text-base sm:text-lg font-bold text-ink">Today's Branch Closing Status</h2>
-                        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $compliance['unclosed_count'] === 0 ? 'bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20' : 'bg-warning/10 text-warning ring-1 ring-warning/20' }}">
+                        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $compliance['unclosed_count'] === 0 ? 'bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20' : 'bg-warning/10 text-amber-700 dark:text-amber-400 ring-1 ring-warning/20' }}">
                             {{ $compliance['closed_count'] }} of {{ $compliance['total_branches'] }} Branches Closed ({{ $compliance['compliance_pct'] }}%)
                         </span>
                     </div>
-                    <p class="text-xs text-muted mt-0.5">Every branch must complete its daily cash close at shift end. Unclosed branches require immediate management follow-up.</p>
+                    <p class="text-xs text-muted">Every active branch must complete its daily cash close at shift end. Unclosed branches require immediate management follow-up.</p>
                 </div>
 
-                <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-xs font-medium text-muted">Closing Date: <strong class="text-ink">{{ now()->format('d M Y') }}</strong></span>
+                <div class="flex flex-wrap items-center gap-3 shrink-0">
+                    {{-- Filter Pills --}}
+                    <div class="inline-flex items-center rounded-xl border border-line bg-canvas/60 p-1 text-xs font-semibold">
+                        <button type="button"
+                                @click="branchFilter = 'all'"
+                                :class="branchFilter === 'all' ? 'bg-surface text-ink shadow-2xs' : 'text-muted hover:text-ink'"
+                                class="rounded-lg px-2.5 py-1 transition-all cursor-pointer">
+                            All ({{ $compliance['total_branches'] }})
+                        </button>
+                        <button type="button"
+                                @click="branchFilter = 'pending'"
+                                :class="branchFilter === 'pending' ? 'bg-surface text-amber-600 shadow-2xs' : 'text-muted hover:text-ink'"
+                                class="rounded-lg px-2.5 py-1 transition-all cursor-pointer">
+                            Pending ({{ $compliance['unclosed_count'] }})
+                        </button>
+                        <button type="button"
+                                @click="branchFilter = 'closed'"
+                                :class="branchFilter === 'closed' ? 'bg-surface text-emerald-600 shadow-2xs' : 'text-muted hover:text-ink'"
+                                class="rounded-lg px-2.5 py-1 transition-all cursor-pointer">
+                            Closed ({{ $compliance['closed_count'] }})
+                        </button>
+                    </div>
+
+                    <span class="text-xs font-medium text-muted">Date: <strong class="text-ink">{{ now()->format('d M Y') }}</strong></span>
                 </div>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {{-- Progress Bar + Network Summary Strip --}}
+            <div class="space-y-4">
+                <div class="w-full h-2 rounded-full bg-soft overflow-hidden">
+                    <div class="h-full rounded-full transition-all duration-500 {{ $compliance['unclosed_count'] === 0 ? 'bg-emerald-500' : 'bg-brand-500' }}"
+                         style="width: {{ $compliance['compliance_pct'] }}%"></div>
+                </div>
+
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div class="rounded-2xl border border-line bg-canvas/40 px-4 py-3">
+                        <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Closing Progress</span>
+                        <p class="text-base sm:text-lg font-bold text-ink tabular-nums mt-0.5">
+                            {{ $compliance['closed_count'] }} / {{ $compliance['total_branches'] }}
+                            <span class="text-xs font-medium text-muted">branches</span>
+                        </p>
+                    </div>
+                    <div class="rounded-2xl border border-line bg-canvas/40 px-4 py-3">
+                        <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Today's Network Sales</span>
+                        <p class="text-base sm:text-lg font-bold text-ink tabular-nums mt-0.5">৳{{ number_format($compliance['total_sales'] ?? 0, 2) }}</p>
+                    </div>
+                    <div class="rounded-2xl border border-line bg-canvas/40 px-4 py-3">
+                        <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Counted Cash (Closed)</span>
+                        <p class="text-base sm:text-lg font-bold text-ink tabular-nums mt-0.5">৳{{ number_format($compliance['total_counted_cash'] ?? 0, 2) }}</p>
+                    </div>
+                    <div class="rounded-2xl border border-line bg-canvas/40 px-4 py-3">
+                        <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Remitted to HQ</span>
+                        <p class="text-base sm:text-lg font-bold text-emerald-600 tabular-nums mt-0.5">৳{{ number_format($compliance['total_remitted'] ?? 0, 2) }}</p>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Branch Cards Grid --}}
+            <div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 @foreach($compliance['branches'] as $b)
-                    <div class="rounded-2xl border p-4 transition-all {{ $b['is_closed'] ? 'border-emerald-500/20 bg-emerald-500/5' : 'border-warning/30 bg-warning/5' }}">
-                        <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <span class="text-xs font-bold text-ink block truncate">{{ $b['name'] }}</span>
-                                <span class="text-[11px] text-muted uppercase tracking-wider">{{ $b['code'] ?? 'Branch' }}</span>
+                    <div x-show="branchFilter === 'all' || (branchFilter === 'closed' && {{ $b['is_closed'] ? 'true' : 'false' }}) || (branchFilter === 'pending' && {{ $b['is_closed'] ? 'false' : 'true' }})"
+                         class="flex flex-col justify-between rounded-2xl border p-4 transition-all hover:shadow-sm {{ $b['is_closed'] ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-warning/30 bg-warning/5' }}">
+                        <div>
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <span class="text-sm font-bold text-ink block truncate" title="{{ $b['name'] }}">{{ $b['name'] }}</span>
+                                    <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+                                        @if(!empty($b['code']))
+                                            <span class="rounded-md bg-surface/80 border border-line px-1.5 py-0.5 text-[10px] font-bold text-muted uppercase tracking-wider">{{ $b['code'] }}</span>
+                                        @endif
+                                        <span class="text-[11px] font-medium text-muted">{{ $b['type_label'] ?? 'Branch' }}</span>
+                                    </div>
+                                </div>
+
+                                @if($b['is_closed'])
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold bg-emerald-500/15 text-emerald-600 shrink-0">
+                                        <x-svg.check class="size-3" />
+                                        Closed
+                                    </span>
+                                @else
+                                    <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-2xs font-bold bg-warning/20 text-amber-700 dark:text-amber-400 shrink-0">
+                                        <span class="size-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                                        Pending Close
+                                    </span>
+                                @endif
                             </div>
-                            @if($b['is_closed'])
-                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold bg-emerald-500/10 text-emerald-600">
-                                    <x-svg.check class="size-3" />
-                                    Closed
-                                </span>
-                            @else
-                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold bg-warning/15 text-amber-700 dark:text-amber-400 animate-pulse">
-                                    ⚠️ Pending Close
-                                </span>
-                            @endif
+
+                            <div class="mt-3.5 pt-3 border-t border-line/60 space-y-1.5 text-xs">
+                                <div class="flex justify-between gap-2">
+                                    <span class="text-muted">Today's Sales</span>
+                                    <span class="font-semibold text-ink tabular-nums">৳{{ number_format($b['today_sales'], 2) }}</span>
+                                </div>
+                                <div class="flex justify-between gap-2">
+                                    <span class="text-muted">Counted Cash</span>
+                                    @if($b['is_closed'])
+                                        <span class="font-semibold text-ink tabular-nums">৳{{ number_format($b['counted_cash'], 2) }}</span>
+                                    @else
+                                        <span class="text-muted italic">Pending count</span>
+                                    @endif
+                                </div>
+                                <div class="flex justify-between gap-2">
+                                    <span class="text-muted">Remitted to HQ</span>
+                                    <span class="font-semibold text-emerald-600 tabular-nums">৳{{ number_format($b['remitted_amount'], 2) }}</span>
+                                </div>
+                                @if($b['is_closed'])
+                                    @php $bVar = (float) ($b['variance'] ?? 0); @endphp
+                                    <div class="flex justify-between gap-2">
+                                        <span class="text-muted">Variance</span>
+                                        <span class="font-semibold tabular-nums {{ $bVar == 0.0 ? 'text-emerald-600' : 'text-rose-600' }}">
+                                            {{ $bVar == 0.0 ? 'Exact (৳0.00)' : (($bVar > 0 ? '+' : '') . '৳' . number_format($bVar, 2)) }}
+                                        </span>
+                                    </div>
+                                @endif
+                            </div>
                         </div>
 
-                        <div class="mt-3 pt-3 border-t border-line/60 space-y-1 text-xs">
-                            <div class="flex justify-between">
-                                <span class="text-muted">Today's Sales:</span>
-                                <span class="font-semibold text-ink">৳{{ number_format($b['today_sales']) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-muted">Counted Cash:</span>
-                                <span class="font-semibold text-ink">৳{{ number_format($b['counted_cash']) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-muted">Remitted to HQ:</span>
-                                <span class="font-semibold text-emerald-600">৳{{ number_format($b['remitted_amount']) }}</span>
-                            </div>
-                        </div>
-
-                        <div class="mt-3 pt-2 text-[11px] flex items-center justify-between">
+                        <div class="mt-3.5 pt-2.5 border-t border-line/50 text-[11px] flex items-center justify-between gap-2">
                             @if($b['is_closed'])
                                 <span class="text-muted truncate" title="Closed by {{ $b['closing']?->closedBy?->name ?? 'Staff' }}">
-                                    by {{ $b['closing']?->closedBy?->name ?? 'Staff' }}
+                                    by <strong class="text-ink/80 font-medium">{{ $b['closing']?->closedBy?->name ?? 'Staff' }}</strong>
+                                    @if($b['closing']?->created_at)
+                                        · {{ $b['closing']->created_at->format('h:i A') }}
+                                    @endif
                                 </span>
-                                <span class="text-muted tabular-nums">
-                                    {{ $b['closing']?->created_at?->format('h:i A') }}
-                                </span>
+                                @if($b['closing'])
+                                    <button type="button"
+                                            @click="viewDetails({{ json_encode([
+                                                'id' => $b['closing']->id,
+                                                'date' => $b['closing']->closing_date->format('d M Y'),
+                                                'branch' => $b['name'],
+                                                'branch_code' => $b['code'] ?? '',
+                                                'opening_balance' => number_format((float) $b['closing']->opening_balance, 2),
+                                                'cash_sales' => number_format((float) $b['closing']->cash_sales, 2),
+                                                'cash_collections' => number_format((float) $b['closing']->cash_collections, 2),
+                                                'cash_expenses' => number_format((float) $b['closing']->cash_expenses, 2),
+                                                'cash_remittances' => number_format((float) $b['closing']->cash_remittances, 2),
+                                                'system_cash' => number_format((float) $b['closing']->system_cash, 2),
+                                                'counted_cash' => number_format((float) $b['closing']->counted_cash, 2),
+                                                'variance' => number_format((float) $b['closing']->variance, 2),
+                                                'variance_status' => $b['closing']->variance_status,
+                                                'status' => $b['closing']->status,
+                                                'closed_by' => $b['closing']->closedBy?->name ?? 'Staff',
+                                                'closed_at' => $b['closing']->created_at?->format('h:i A, d M Y'),
+                                                'reopened_by' => $b['closing']->reopenedBy?->name,
+                                                'reopened_at' => $b['closing']->reopened_at?->format('h:i A, d M Y'),
+                                                'reopen_reason' => $b['closing']->reopen_reason,
+                                                'note' => $b['closing']->note,
+                                            ]) }})"
+                                            class="font-semibold text-brand-500 hover:underline shrink-0 cursor-pointer">
+                                        Details
+                                    </button>
+                                @endif
                             @else
                                 <span class="text-amber-700 dark:text-amber-400 font-medium">Shift open</span>
                                 @can('create', App\Models\DayClosing::class)
                                     @if(App\Services\BranchScope::canAccess(auth()->user(), $b['location_id']))
                                         <a href="{{ route('day-closings.create', ['location_id' => $b['location_id']]) }}"
-                                           class="font-semibold text-brand-500 hover:underline">
+                                           class="inline-flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-600 transition-colors shrink-0">
                                             Close Now →
                                         </a>
                                     @endif
@@ -251,7 +355,42 @@
     @endif
 
     {{-- Closings Table Card --}}
-    <div class="rounded-3xl border border-line bg-surface p-6 shadow-card overflow-hidden">
+    <div class="rounded-3xl border border-line bg-surface p-6 shadow-card overflow-hidden space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-line">
+            <div>
+                <h2 class="text-base sm:text-lg font-bold text-ink">Closing History &amp; Audit Log</h2>
+                <p class="text-xs text-muted mt-0.5">Historical daily cash reconciliation records and period lock status.</p>
+            </div>
+
+            <form method="GET" action="{{ route('day-closings.index') }}" class="flex flex-wrap items-center gap-2">
+                @if(($locations ?? collect())->isNotEmpty())
+                    <select name="location_id" onchange="this.form.submit()"
+                            class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 cursor-pointer">
+                        <option value="">All Branches</option>
+                        @foreach($locations as $loc)
+                            <option value="{{ $loc->id }}" @selected((string) request('location_id') === (string) $loc->id)>
+                                {{ $loc->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                @endif
+
+                <select name="status" onchange="this.form.submit()"
+                        class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 cursor-pointer">
+                    <option value="">All Statuses</option>
+                    <option value="closed" @selected(request('status') === 'closed')>Locked</option>
+                    <option value="reopened" @selected(request('status') === 'reopened')>Reopened</option>
+                </select>
+
+                @if(request()->filled('location_id') || request()->filled('status'))
+                    <a href="{{ route('day-closings.index') }}"
+                       class="rounded-xl border border-line bg-soft px-3 py-1.5 text-xs font-semibold text-muted hover:text-ink transition-colors">
+                        Reset
+                    </a>
+                @endif
+            </form>
+        </div>
+
         <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
@@ -309,12 +448,13 @@
                             </td>
                             <td class="py-3.5 px-4 text-center">
                                 @if($closing->status === 'closed')
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-2xs font-semibold bg-brand-500/10 text-brand-500">
-                                        🔒 Locked
+                                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-2xs font-semibold bg-brand-500/10 text-brand-500">
+                                        <x-icon name="lock" class="size-3" />
+                                        <span>Locked</span>
                                     </span>
                                 @else
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-2xs font-semibold bg-amber-500/10 text-amber-600">
-                                        🔓 Reopened
+                                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-2xs font-semibold bg-amber-500/10 text-amber-600">
+                                        <span>Reopened</span>
                                     </span>
                                 @endif
                             </td>

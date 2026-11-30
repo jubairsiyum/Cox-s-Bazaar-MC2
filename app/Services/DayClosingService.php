@@ -630,16 +630,21 @@ class DayClosingService
      *     closed_count: int,
      *     unclosed_count: int,
      *     compliance_pct: int,
+     *     total_sales: float,
+     *     total_counted_cash: float,
+     *     total_remitted: float,
      *     branches: array<int, array{
      *         location_id: int,
      *         name: string,
      *         code: ?string,
      *         type: string,
+     *         type_label: string,
      *         is_closed: bool,
      *         closing: ?DayClosing,
      *         today_sales: float,
      *         today_cash_sales: float,
      *         counted_cash: float,
+     *         variance: float,
      *         remitted_amount: float,
      *         status_label: string
      *     }>
@@ -648,9 +653,17 @@ class DayClosingService
     public static function getTodayBranchCompliance(?string $date = null, ?User $user = null): array
     {
         $date = $date ?? now()->toDateString();
+
+        // Exclude only the central Main Warehouse so all active branches
+        // (including newly added outlets/warehouses) appear in daily closing.
+        $mainWarehouseId = Location::query()
+            ->where('type', LocationType::Warehouse)
+            ->where('name', 'Main Warehouse')
+            ->value('id');
+
         $query = Location::query()
             ->where('status', 'active')
-            ->where('type', '!=', LocationType::Warehouse)
+            ->when($mainWarehouseId !== null, fn ($q) => $q->where('id', '!=', $mainWarehouseId))
             ->orderBy('name');
 
         if ($user !== null && BranchScope::isRestricted($user)) {
@@ -666,6 +679,9 @@ class DayClosingService
 
         $records = [];
         $closedCount = 0;
+        $totalSales = 0.0;
+        $totalCountedCash = 0.0;
+        $totalRemitted = 0.0;
 
         foreach ($branches as $branch) {
             $closing = DayClosing::query()
@@ -705,16 +721,25 @@ class DayClosingService
                 })
                 ->sum('amount');
 
+            $countedCash = $isClosed ? (float) $closing->counted_cash : 0.0;
+            $variance = $isClosed ? (float) $closing->variance : 0.0;
+
+            $totalSales += $todaySales;
+            $totalCountedCash += $countedCash;
+            $totalRemitted += $remitted;
+
             $records[] = [
                 'location_id' => $branch->id,
                 'name' => $branch->name,
                 'code' => $branch->code,
                 'type' => $branch->type?->value ?? (string) $branch->type,
+                'type_label' => $branch->type?->label() ?? 'Branch',
                 'is_closed' => $isClosed,
                 'closing' => $closing,
                 'today_sales' => round($todaySales, 2),
                 'today_cash_sales' => round($todayPaid, 2),
-                'counted_cash' => $isClosed ? (float) $closing->counted_cash : 0.0,
+                'counted_cash' => $countedCash,
+                'variance' => $variance,
                 'remitted_amount' => round($remitted, 2),
                 'status_label' => $isClosed ? 'Closed & Locked' : 'Pending Closing',
             ];
@@ -730,6 +755,9 @@ class DayClosingService
             'closed_count' => $closedCount,
             'unclosed_count' => $unclosedCount,
             'compliance_pct' => $compliancePct,
+            'total_sales' => round($totalSales, 2),
+            'total_counted_cash' => round($totalCountedCash, 2),
+            'total_remitted' => round($totalRemitted, 2),
             'branches' => $records,
         ];
     }

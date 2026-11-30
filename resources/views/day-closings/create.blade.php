@@ -92,7 +92,25 @@
     </div>
 
     {{-- Physical Count Form --}}
-    <div class="rounded-3xl border border-line bg-surface p-6 sm:p-8 shadow-card">
+    <div class="rounded-3xl border border-line bg-surface p-6 sm:p-8 shadow-card space-y-6">
+        @if(($locations ?? collect())->count() > 1)
+            <div class="pb-5 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <label for="branch_switcher" class="block text-xs font-semibold uppercase tracking-wider text-ink">Selected Branch</label>
+                    <p class="text-xs text-muted mt-0.5">Switch branch to load its live cash balance and closing status.</p>
+                </div>
+                <select id="branch_switcher"
+                        onchange="window.location.href = '{{ route('day-closings.create') }}?location_id=' + this.value + '&closing_date={{ urlencode($closingDate) }}'"
+                        class="w-full sm:w-72 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 cursor-pointer">
+                    @foreach($locations as $loc)
+                        <option value="{{ $loc->id }}" @selected($loc->id === $location->id)>
+                            {{ $loc->name }}@if($loc->code) ({{ $loc->code }})@endif
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+        @endif
+
         <form method="POST" action="{{ route('day-closings.store') }}" class="space-y-6">
             @csrf
             <input type="hidden" name="location_id" value="{{ $location->id }}">
