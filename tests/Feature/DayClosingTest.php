@@ -454,3 +454,26 @@ it('deducts completed cash-account expenses in DayClosingService calculations', 
         ->and((float) $summary['system_cash'])->toBe(7500.0)
         ->and($payable['cash_close_amount'])->toBe(7500.0);
 });
+
+it('shows newly added non-main-warehouse branches as cards on day closings index and keeps Close Todays Cash active until all close', function () {
+    Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $shop = Location::factory()->brandShop()->create(['name' => 'Cox Sadar Branch']);
+    $newWarehouseBranch = Location::factory()->warehouse()->create(['name' => 'vivo-ctg']);
+
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('Super Admin');
+
+    $today = now()->toDateString();
+
+    // Close only one branch
+    DayClosingService::closeDay($shop->id, $today, '1000', $admin);
+
+    $this->actingAs($admin)
+        ->get(route('day-closings.index'))
+        ->assertOk()
+        ->assertSee('Cox Sadar Branch')
+        ->assertSee('vivo-ctg')
+        ->assertSee('1 of 2 Branches Closed')
+        ->assertSeeText("Close Today's Cash")
+        ->assertDontSeeText("Today's Cash Locked");
+});

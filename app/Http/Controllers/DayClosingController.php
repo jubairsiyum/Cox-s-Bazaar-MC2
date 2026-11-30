@@ -24,6 +24,14 @@ class DayClosingController extends Controller
         if (BranchScope::isRestricted($user)) {
             $branchId = BranchScope::locationId($user);
             $query->where('location_id', $branchId);
+        } else {
+            if ($request->filled('location_id')) {
+                $query->where('location_id', (int) $request->input('location_id'));
+            }
+        }
+
+        if ($request->filled('status') && in_array($request->string('status')->toString(), ['closed', 'reopened'], true)) {
+            $query->where('status', $request->string('status')->toString());
         }
 
         $closings = $query->orderByDesc('closing_date')
@@ -40,10 +48,13 @@ class DayClosingController extends Controller
             $todayClosingQuery->where('location_id', BranchScope::locationId($user));
         }
 
-        $isTodayClosed = $todayClosingQuery->exists();
-        $todayClosing = (clone $todayClosingQuery)->with(['closedBy', 'location'])->first();
-
         $compliance = DayClosingService::getTodayBranchCompliance($today, $user);
+
+        $isTodayClosed = BranchScope::isUnrestricted($user)
+            ? ($compliance['total_branches'] > 0 && $compliance['unclosed_count'] === 0)
+            : $todayClosingQuery->exists();
+
+        $todayClosing = (clone $todayClosingQuery)->with(['closedBy', 'location'])->first();
 
         // For branch managers: compute rich single-branch daily summary
         $branchSummary = null;
@@ -77,6 +88,7 @@ class DayClosingController extends Controller
             'todayClosing' => $todayClosing,
             'branchSummary' => $branchSummary,
             'compliance' => $compliance,
+            'locations' => BranchScope::isUnrestricted($user) ? Location::query()->active()->orderBy('name')->get() : collect(),
         ]);
     }
 
@@ -93,7 +105,15 @@ class DayClosingController extends Controller
         $locationId = BranchScope::locationId($user);
 
         if ($locationId === null && BranchScope::isUnrestricted($user)) {
-            $locationId = (int) $request->input('location_id', Location::query()->active()->value('id') ?? 1);
+            $defaultLocationId = Location::query()
+                ->active()
+                ->where('name', '!=', 'Main Warehouse')
+                ->orderBy('name')
+                ->value('id')
+                ?? Location::query()->active()->value('id')
+                ?? 1;
+
+            $locationId = (int) $request->input('location_id', $defaultLocationId);
         }
 
         abort_if($locationId === null, 403, 'You must be assigned to a branch location to close the day.');
