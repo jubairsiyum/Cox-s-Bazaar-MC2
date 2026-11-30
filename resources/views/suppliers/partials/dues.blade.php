@@ -1,9 +1,25 @@
-<div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">
-    <div class="flex items-center gap-3 pb-4 mb-5 border-b border-line">
+@php
+    $owingBranchCount = $branches->where('cleared', false)->count();
+    $clearedBranchCount = $branches->where('cleared', true)->count();
+@endphp
+
+<div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card"
+     x-data="{
+         statusFilter: 'all',
+         search: '',
+         matches(name, managers, cleared) {
+             if (this.statusFilter === 'owing' && cleared) return false;
+             if (this.statusFilter === 'cleared' && !cleared) return false;
+             const q = this.search.trim().toLowerCase();
+             if (!q) return true;
+             return name.toLowerCase().includes(q) || managers.toLowerCase().includes(q);
+         }
+     }">
+    <div class="flex flex-wrap items-center gap-3 pb-4 mb-5 border-b border-line">
         <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
             <x-icon name="warehouse" class="size-5" />
         </div>
-        <div>
+        <div class="min-w-0 flex-1">
             <h2 class="text-base sm:text-lg font-bold text-ink">Branch-wise Dues</h2>
             <p class="text-xs text-muted">Which branches owe {{ $supplier->name }} money and which have cleared — expand a branch for the order-level breakdown. Cancelled orders carry no due.</p>
         </div>
@@ -12,6 +28,32 @@
     @if($branches->isEmpty())
         <x-empty-state message="No purchase orders recorded for this supplier yet." />
     @else
+        {{-- Filter & Search Toolbar --}}
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" x-on:click="statusFilter = 'all'"
+                        class="rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                        :class="statusFilter === 'all' ? 'bg-brand-500 text-on-brand shadow-xs' : 'bg-soft text-muted hover:text-ink'">
+                    All ({{ $branches->count() }})
+                </button>
+                <button type="button" x-on:click="statusFilter = 'owing'"
+                        class="rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                        :class="statusFilter === 'owing' ? 'bg-danger text-white shadow-xs' : 'bg-soft text-muted hover:text-ink'">
+                    Still Owing ({{ $owingBranchCount }})
+                </button>
+                <button type="button" x-on:click="statusFilter = 'cleared'"
+                        class="rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                        :class="statusFilter === 'cleared' ? 'bg-success text-white shadow-xs' : 'bg-soft text-muted hover:text-ink'">
+                    Dues Cleared ({{ $clearedBranchCount }})
+                </button>
+            </div>
+            <div class="relative w-full sm:w-64">
+                <x-icon name="search" class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input type="search" x-model="search" placeholder="Search branch or manager..."
+                       class="w-full rounded-xl border border-line bg-surface pl-9 pr-3 py-2 text-xs text-ink placeholder:text-muted focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 transition-all">
+            </div>
+        </div>
+
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
                 <thead>
@@ -28,14 +70,18 @@
                     </tr>
                 </thead>
                 @foreach($branches as $branch)
-                <tbody x-data="{ open: false }">
+                    @php
+                        $branchManagers = $branch['orders']->pluck('creator.name')->filter()->unique()->implode(', ');
+                    @endphp
+                <tbody x-data="{ open: false }"
+                       x-show="matches(@js($branch['location_name'] . ' ' . $branch['branch_name']), @js($branchManagers), {{ $branch['cleared'] ? 'true' : 'false' }})">
                         <tr class="border-b border-line/70 hover:bg-soft/40 transition-colors">
                             <td class="py-3.5 pr-4">
                                 <span class="block text-sm font-semibold text-ink">{{ $branch['location_name'] }}</span>
                                 <span class="block text-[11px] text-muted">{{ $branch['branch_name'] }}</span>
                             </td>
                             <td class="py-3.5 px-4 text-xs text-muted">
-                                {{ $branch['orders']->pluck('creator.name')->filter()->unique()->implode(', ') ?: '—' }}
+                                {{ $branchManagers ?: '—' }}
                             </td>
                             <td class="py-3.5 px-4 text-end tabular-nums">{{ $branch['orders']->count() }}</td>
                             <td class="py-3.5 px-4 text-end tabular-nums text-ink">{{ \App\Helpers\Money::format($branch['grand_total']) }}</td>
@@ -45,7 +91,13 @@
                             <td class="py-3.5 px-4">
                                 <x-status-badge :status="$branch['cleared'] ? 'paid' : 'due'" :label="$branch['cleared'] ? 'Dues Cleared' : 'Still Owing'" />
                             </td>
-                            <td class="py-3.5 pl-4 text-end">
+                            <td class="py-3.5 pl-4 text-end whitespace-nowrap">
+                                @if($isSupplierPortal && ! $branch['cleared'])
+                                    <a href="{{ route('suppliers.my-profile.section', 'requests') }}?branch={{ $branch['location_id'] }}"
+                                       class="inline-flex items-center gap-1 rounded-xl bg-brand-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-brand-500 hover:bg-brand-500/20 transition-colors mr-1">
+                                        Request
+                                    </a>
+                                @endif
                                 <button type="button" @click="open = ! open"
                                         class="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-[11px] font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
                                     <span x-text="open ? 'Hide Orders' : 'Show Orders'">Show Orders</span>
@@ -72,11 +124,11 @@
                                                     [$orderStatusKey, $orderStatusLabel] = $order->supplierDisplayStatus();
                                                 @endphp
                                                 <x-status-badge :status="$orderStatusKey" :label="$orderStatusLabel" />
-                                                <span class="ml-auto text-xs tabular-nums text-muted">
-                                                    Order <strong class="text-ink">{{ \App\Helpers\Money::format($order->grand_total) }}</strong>
-                                                    · Paid <strong class="text-success">{{ \App\Helpers\Money::format($order->paid_amount) }}</strong>
-                                                    · Due <strong class="text-danger">{{ \App\Helpers\Money::format($order->payment_due) }}</strong>
-                                                </span>
+                                                <div class="ml-auto flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                                                    <span class="rounded-lg bg-soft px-2 py-0.5 text-muted">Order <strong class="text-ink">{{ \App\Helpers\Money::format($order->grand_total) }}</strong></span>
+                                                    <span class="rounded-lg bg-success/10 px-2 py-0.5 text-success">Paid <strong>{{ \App\Helpers\Money::format($order->paid_amount) }}</strong></span>
+                                                    <span class="rounded-lg {{ $order->payment_due > 0 ? 'bg-danger/10 text-danger' : 'bg-soft text-muted' }} px-2 py-0.5">Due <strong>{{ \App\Helpers\Money::format($order->payment_due) }}</strong></span>
+                                                </div>
                                             </div>
 
                                             @if($order->payments->isNotEmpty())

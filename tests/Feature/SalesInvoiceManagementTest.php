@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Models\Account;
 use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\Location;
@@ -9,6 +10,7 @@ use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\SalesInvoiceService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 
@@ -492,4 +494,68 @@ it('filters the sales invoice register by walkin customer and trimmed search ter
         ->assertOk()
         ->assertSee($walkin->invoice_no)
         ->assertDontSee($named->invoice_no);
+});
+
+it('credits branch cash till once on post and reverses it on void without double-reversing', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $branch = Location::factory()->brandShop()->create(['name' => 'Marine Drive Branch']);
+    $cashTill = Account::factory()->cash()->withBalance(500)->create(['location_id' => $branch->id]);
+
+    $invoice = salesDraftInvoice($unit, 2, 500.0, [
+        'location_id' => $branch->id,
+        'paid_amount' => 1000.0,
+    ]);
+
+    $this->patch(route('sales-invoices.post', $invoice))
+        ->assertRedirect(route('sales-invoices.show', $invoice));
+
+    expect((float) $cashTill->fresh()->current_balance)->toBe(1500.0);
+
+    $this->patch(route('sales-invoices.void', $invoice), ['void_reason' => 'Wrong item'])
+        ->assertRedirect(route('sales-invoices.show', $invoice));
+
+    expect((float) $cashTill->fresh()->current_balance)->toBe(500.0)
+        ->and($unit->fresh()->quantity)->toBe(50);
+
+    // Voiding again directly via service must be idempotent.
+    SalesInvoiceService::void($invoice->fresh(), 'Duplicate call');
+
+    expect((float) $cashTill->fresh()->current_balance)->toBe(500.0)
+        ->and($unit->fresh()->quantity)->toBe(50);
+});
+
+it('does not debit branch cash till when voiding a draft invoice with paid amount', function () {
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $branch = Location::factory()->brandShop()->create();
+    $cashTill = Account::factory()->cash()->withBalance(500)->create(['location_id' => $branch->id]);
+
+    $draft = salesDraftInvoice($unit, 2, 500.0, [
+        'location_id' => $branch->id,
+        'paid_amount' => 1000.0,
+    ]);
+
+    SalesInvoiceService::void($draft, 'Cancelled before posting');
+
+    expect((float) $cashTill->fresh()->current_balance)->toBe(500.0)
+        ->and($unit->fresh()->quantity)->toBe(50);
+});
+
+it('excludes voided invoices from sales invoice register summary totals', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    salesDraftInvoice($unit, 1, 600.0, ['status' => 'posted', 'paid_amount' => 600.0]);
+    $voided = salesDraftInvoice($unit, 2, 500.0, ['status' => 'posted', 'paid_amount' => 1000.0]);
+    SalesInvoiceService::void($voided, 'Voided');
+
+    $this->get(route('sales-invoices.index'))
+        ->assertOk()
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['total'] === 2
+            && $totals['posted'] === 1
+            && $totals['voided'] === 1
+            && $totals['grand_total'] === 600.0
+            && $totals['paid_amount'] === 600.0
+            && $totals['due_amount'] === 0.0);
 });

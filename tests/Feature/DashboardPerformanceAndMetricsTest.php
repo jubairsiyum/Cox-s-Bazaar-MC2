@@ -2,9 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Enums\SalesInvoiceStatus;
 use App\Models\Location;
+use App\Models\SalesInvoice;
 use App\Models\Supplier;
+use App\Models\Unit;
 use App\Models\User;
+use App\Services\DashboardMetricsService;
+use App\Services\SalesInvoiceService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Illuminate\Support\Str;
@@ -135,4 +140,67 @@ it('renders expanded active sidebar group and immediate dashboard KPIs in SSR HT
         ->toContain('gauge')
         ->toContain('x-count')
         ->toContain('rv mv-blur');
+});
+
+it('excludes voided sales from branch today sales, today collection, warehouse collection, and trend chart', function () {
+    $admin = User::factory()->create(['status' => 'active', 'email_verified_at' => now()]);
+    $admin->assignRole('Super Admin');
+
+    $branch = Location::factory()->brandShop()->create(['name' => 'Marine Drive Shop']);
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $unit = Unit::factory()->create(['quantity' => 20]);
+    stockAtLocation($unit, 10, $branch->id);
+    stockAtLocation($unit, 10, $warehouse->id);
+
+    $keptInvoice = SalesInvoice::factory()->create([
+        'location_id' => $branch->id,
+        'status' => SalesInvoiceStatus::Draft,
+        'invoice_date' => now(),
+        'grand_total' => 2000,
+        'paid_amount' => 2000,
+    ]);
+    $keptInvoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 2000, 'discount' => 0, 'subtotal' => 2000]);
+    SalesInvoiceService::post($keptInvoice);
+
+    $voidedBranchInvoice = SalesInvoice::factory()->create([
+        'location_id' => $branch->id,
+        'status' => SalesInvoiceStatus::Draft,
+        'invoice_date' => now(),
+        'grand_total' => 5000,
+        'paid_amount' => 5000,
+    ]);
+    $voidedBranchInvoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 5000, 'discount' => 0, 'subtotal' => 5000]);
+    SalesInvoiceService::post($voidedBranchInvoice);
+    SalesInvoiceService::void($voidedBranchInvoice, 'Customer cancelled');
+
+    $voidedWarehouseInvoice = SalesInvoice::factory()->create([
+        'location_id' => $warehouse->id,
+        'status' => SalesInvoiceStatus::Draft,
+        'invoice_date' => now(),
+        'grand_total' => 9000,
+        'paid_amount' => 9000,
+    ]);
+    $voidedWarehouseInvoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 9000, 'discount' => 0, 'subtotal' => 9000]);
+    SalesInvoiceService::post($voidedWarehouseInvoice);
+    SalesInvoiceService::void($voidedWarehouseInvoice, 'Entered in error');
+
+    $this->actingAs($admin)
+        ->getJson(route('dashboard.metrics', ['location_id' => $branch->id]))
+        ->assertOk()
+        ->assertJsonPath('today_sales', 2000)
+        ->assertJsonPath('today_collection', 2000);
+
+    $branchViewData = app(DashboardMetricsService::class)->forUser($admin, $branch->id);
+    $chart7d = $branchViewData['dynamicChartPeriods']['7d'];
+    $chartYear = $branchViewData['dynamicChartPeriods']['year'];
+
+    expect((float) end($chart7d['sales']))->toBe(2000.0)
+        ->and((float) end($chart7d['collections']))->toBe(2000.0)
+        ->and((float) $chartYear['sales'][now()->month - 1])->toBe(2000.0)
+        ->and((float) $chartYear['collections'][now()->month - 1])->toBe(2000.0);
+
+    $networkData = app(DashboardMetricsService::class)->forUser($admin, null);
+    expect((float) $networkData['todayWarehouseCollection'])->toBe(0.0)
+        ->and((float) $networkData['todaySales'])->toBe(2000.0)
+        ->and((float) $networkData['todayCollection'])->toBe(2000.0);
 });

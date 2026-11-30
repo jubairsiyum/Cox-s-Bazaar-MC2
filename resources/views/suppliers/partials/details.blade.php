@@ -3,13 +3,27 @@
 @endphp
 
 <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card"
-     x-data="{ editing: {{ $errors->getBag('updateSupplierDetails')->any() ? 'true' : 'false' }} }">
-    <div class="flex items-center gap-3 pb-4 mb-5 border-b border-line">
+     x-data="{
+         editing: {{ $errors->getBag('updateSupplierDetails')->any() ? 'true' : 'false' }},
+         copiedKey: null,
+         copyValue(key, text) {
+             if (!text || !navigator.clipboard) return;
+             navigator.clipboard.writeText(text);
+             this.copiedKey = key;
+             setTimeout(() => { if (this.copiedKey === key) this.copiedKey = null; }, 1600);
+         }
+     }">
+    <div class="flex flex-wrap items-center gap-3 pb-4 mb-5 border-b border-line">
         <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
             <x-icon name="store" class="size-5" />
         </div>
-        <div class="min-w-0">
-            <h2 class="text-base sm:text-lg font-bold text-ink">Supplier Details</h2>
+        <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+                <h2 class="text-base sm:text-lg font-bold text-ink">Supplier Details</h2>
+                @if($canEditOwnProfile)
+                    <span x-show="editing" x-cloak class="rounded-full bg-brand-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-brand-500">Editing</span>
+                @endif
+            </div>
             <p class="text-xs text-muted">Identity, contact and address on file for {{ $supplier->name }}.</p>
         </div>
         @if($canEditOwnProfile)
@@ -17,50 +31,95 @@
                     class="btn-scale ml-auto inline-flex shrink-0 items-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 px-4 py-2 text-xs font-semibold text-on-brand shadow-sm transition-colors cursor-pointer">
                 <span>Edit Details</span>
             </button>
+            <button type="button" x-show="editing" x-cloak x-on:click="editing = false"
+                    class="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-2xl border border-line bg-surface hover:bg-soft px-3.5 py-2 text-xs font-semibold text-ink transition-colors cursor-pointer">
+                <span>Cancel</span>
+            </button>
         @endif
     </div>
 
     <div x-show="! editing">
-        <div class="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-            <dl class="space-y-3">
-                <div class="text-[11px] font-bold uppercase tracking-wider text-muted">Identity</div>
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <dl class="rounded-2xl border border-line/70 bg-soft/30 p-4 space-y-3">
+                <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted pb-2 border-b border-line/60">
+                    <x-icon name="store" class="size-3.5 text-brand-500" />
+                    <span>Identity</span>
+                </div>
                 @foreach($details['identity'] as $row)
                     <div>
                         <dt class="text-[11px] text-muted">{{ $row['label'] }}</dt>
-                        <dd class="text-sm font-semibold text-ink break-words">{{ $row['value'] ?: '—' }}</dd>
+                        <dd class="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-ink break-words">
+                            <span>{{ $row['value'] ?: '—' }}</span>
+                            @if(!empty($row['value']))
+                                <button type="button"
+                                        x-on:click="copyValue('id-{{ $loop->index }}', @js($row['value']))"
+                                        class="text-[10px] font-medium text-muted hover:text-brand-500 transition-colors cursor-pointer"
+                                        :title="'Copy ' + @js($row['label'])">
+                                    <span x-show="copiedKey !== 'id-{{ $loop->index }}'">Copy</span>
+                                    <span x-show="copiedKey === 'id-{{ $loop->index }}'" x-cloak class="text-success font-semibold">Copied</span>
+                                </button>
+                            @endif
+                        </dd>
                     </div>
                 @endforeach
                 <div>
                     <dt class="text-[11px] text-muted">Status</dt>
-                    <dd class="mt-0.5"><x-status-badge :status="$supplier->status" /></dd>
+                    <dd class="mt-1"><x-status-badge :status="$supplier->status" /></dd>
                 </div>
             </dl>
 
-            <dl class="space-y-3">
-                <div class="text-[11px] font-bold uppercase tracking-wider text-muted">Contact</div>
+            <dl class="rounded-2xl border border-line/70 bg-soft/30 p-4 space-y-3">
+                <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted pb-2 border-b border-line/60">
+                    <x-icon name="chat" class="size-3.5 text-brand-500" />
+                    <span>Contact</span>
+                </div>
                 @foreach($details['contact'] as $row)
+                    @php
+                        $val = $row['value'] ?? null;
+                        $lowerLabel = strtolower($row['label'] ?? '');
+                        $href = null;
+                        if ($val) {
+                            if (str_contains($lowerLabel, 'email')) {
+                                $href = 'mailto:' . $val;
+                            } elseif (str_contains($lowerLabel, 'mobile') || str_contains($lowerLabel, 'tel') || str_contains($lowerLabel, 'phone')) {
+                                $href = 'tel:' . preg_replace('/\s+/', '', $val);
+                            }
+                        }
+                    @endphp
                     <div>
                         <dt class="text-[11px] text-muted">{{ $row['label'] }}</dt>
-                        <dd class="text-sm font-semibold text-ink break-words">{{ $row['value'] ?: '—' }}</dd>
+                        <dd class="mt-0.5 text-sm font-semibold text-ink break-words">
+                            @if($href)
+                                <a href="{{ $href }}" class="hover:text-brand-500 transition-colors">{{ $val }}</a>
+                            @else
+                                {{ $val ?: '—' }}
+                            @endif
+                        </dd>
                     </div>
                 @endforeach
             </dl>
 
-            <dl class="space-y-3">
-                <div class="text-[11px] font-bold uppercase tracking-wider text-muted">Address</div>
+            <dl class="rounded-2xl border border-line/70 bg-soft/30 p-4 space-y-3">
+                <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted pb-2 border-b border-line/60">
+                    <x-icon name="warehouse" class="size-3.5 text-brand-500" />
+                    <span>Address</span>
+                </div>
                 <div>
                     <dt class="text-[11px] text-muted">Location</dt>
-                    <dd class="text-sm font-semibold text-ink break-words">{{ $details['address'] ?: '—' }}</dd>
+                    <dd class="mt-0.5 text-sm font-semibold text-ink break-words leading-relaxed">{{ $details['address'] ?: '—' }}</dd>
                 </div>
             </dl>
 
             @if($details['ledger'] !== null)
-                <dl class="space-y-3">
-                    <div class="text-[11px] font-bold uppercase tracking-wider text-muted">Ledger Balances</div>
+                <dl class="rounded-2xl border border-line/70 bg-soft/30 p-4 space-y-3">
+                    <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted pb-2 border-b border-line/60">
+                        <x-icon name="wallet" class="size-3.5 text-brand-500" />
+                        <span>Ledger Balances</span>
+                    </div>
                     @foreach($details['ledger'] as $row)
-                        <div>
+                        <div class="flex items-baseline justify-between gap-2">
                             <dt class="text-[11px] text-muted">{{ $row['label'] }}</dt>
-                            <dd class="text-sm font-semibold text-ink tabular-nums">{{ $row['value'] }}</dd>
+                            <dd class="text-sm font-bold text-ink tabular-nums">{{ $row['value'] }}</dd>
                         </div>
                     @endforeach
                 </dl>

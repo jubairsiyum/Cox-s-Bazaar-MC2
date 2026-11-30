@@ -119,10 +119,10 @@ class SalesInvoiceService
      */
     public static function post(SalesInvoice $invoice): void
     {
-        DB::transaction(function () use ($invoice) {
+        DB::transaction(function () use ($invoice): void {
             // Concurrency & idempotency: lock invoice and prevent double posting
             $locked = SalesInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
-            if ($locked->status === SalesInvoiceStatus::Posted) {
+            if ($locked->status !== SalesInvoiceStatus::Draft) {
                 return;
             }
 
@@ -154,40 +154,14 @@ class SalesInvoiceService
             ]);
 
             // Credit the branch cash till when cash is paid for the sale
-            if ($locked->location_id !== null && (float) $locked->paid_amount > 0) {
-                $branchTill = Account::firstOrCreate(
-                    [
-                        'location_id' => $locked->location_id,
-                        'type' => AccountType::Cash,
-                    ],
-                    [
-                        'name' => 'Cash Till - '.($locked->location?->name ?? 'Branch '.$locked->location_id),
-                        'opening_balance' => 0,
-                        'current_balance' => 0,
-                        'status' => 'active',
-                    ]
-                );
-                $branchTill->increment('current_balance', (float) $locked->paid_amount);
-            }
-
-            // Credit the branch cash till when cash is paid for the sale
-            if ($locked->location_id !== null && (float) $locked->paid_amount > 0) {
-                $branchTill = Account::firstOrCreate(
-                    [
-                        'location_id' => $locked->location_id,
-                        'type' => AccountType::Cash,
-                    ],
-                    [
-                        'name' => 'Cash Till - '.($locked->location?->name ?? 'Branch '.$locked->location_id),
-                        'opening_balance' => 0,
-                        'current_balance' => 0,
-                        'status' => 'active',
-                    ]
-                );
-                $branchTill->increment('current_balance', (float) $locked->paid_amount);
+            $paidAmount = round((float) $locked->paid_amount, 2);
+            if ($locked->location_id !== null && $paidAmount > 0) {
+                $branchTill = self::resolveBranchCashTill((int) $locked->location_id, $locked->location?->name);
+                app(AccountBalanceService::class)->credit($branchTill, $paidAmount);
             }
 
             self::syncLinkedOrder($locked);
+            $invoice->refresh();
         });
     }
 
@@ -197,43 +171,84 @@ class SalesInvoiceService
      */
     public static function void(SalesInvoice $invoice, ?string $reason = null): void
     {
-        DB::transaction(function () use ($invoice, $reason) {
-            $invoice->load('items.unit');
+        DB::transaction(function () use ($invoice, $reason): void {
+            $locked = SalesInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
 
-            if ($invoice->status === SalesInvoiceStatus::Posted) {
-                foreach ($invoice->items as $item) {
+            if ($locked->status === SalesInvoiceStatus::Voided) {
+                return;
+            }
+
+            $wasPosted = $locked->status === SalesInvoiceStatus::Posted;
+            $paidAmount = round((float) $locked->paid_amount, 2);
+
+            $locked->load('items.unit');
+
+            if ($wasPosted) {
+                foreach ($locked->items->sortBy('unit_id') as $item) {
                     /** @var Unit $unit */
                     $unit = $item->unit;
 
                     StockService::restock(
                         $unit,
                         (int) $item->quantity,
-                        $invoice,
-                        "Sales invoice {$invoice->invoice_no} voided — stock restored.",
-                        $invoice->location_id !== null ? (int) $invoice->location_id : null
+                        $locked,
+                        "Sales invoice {$locked->invoice_no} voided — stock restored.",
+                        $locked->location_id !== null ? (int) $locked->location_id : null
                     );
                 }
             }
 
-            $invoice->update([
+            $locked->update([
                 'status' => SalesInvoiceStatus::Voided,
                 'voided_at' => now(),
                 'void_reason' => $reason,
                 'due_amount' => 0,
             ]);
 
-            // Reverse cash from branch cash till if previously collected
-            if ($invoice->location_id !== null && (float) $invoice->paid_amount > 0) {
-                $branchTill = Account::where('location_id', $invoice->location_id)
+            // Reverse cash from the branch cash till only if the invoice had been posted and collected cash.
+            if ($wasPosted && $locked->location_id !== null && $paidAmount > 0) {
+                $branchTill = Account::query()
+                    ->where('location_id', $locked->location_id)
                     ->where('type', AccountType::Cash)
+                    ->lockForUpdate()
                     ->first();
-                if ($branchTill) {
-                    $branchTill->decrement('current_balance', min((float) $branchTill->current_balance, (float) $invoice->paid_amount));
+
+                if ($branchTill !== null) {
+                    $reversal = min((float) $branchTill->current_balance, $paidAmount);
+                    if ($reversal > 0) {
+                        app(AccountBalanceService::class)->adjust($branchTill, -$reversal);
+                    }
                 }
             }
 
-            self::syncLinkedOrder($invoice);
+            self::syncLinkedOrder($locked);
+            $invoice->refresh();
         });
+    }
+
+    /**
+     * Find or create the branch's cash till account under a row lock.
+     */
+    private static function resolveBranchCashTill(int $locationId, ?string $locationName = null): Account
+    {
+        $branchTill = Account::query()
+            ->where('location_id', $locationId)
+            ->where('type', AccountType::Cash)
+            ->lockForUpdate()
+            ->first();
+
+        if ($branchTill !== null) {
+            return $branchTill;
+        }
+
+        return Account::create([
+            'location_id' => $locationId,
+            'type' => AccountType::Cash,
+            'name' => 'Cash Till - '.($locationName ?? 'Branch '.$locationId),
+            'opening_balance' => 0,
+            'current_balance' => 0,
+            'status' => 'active',
+        ]);
     }
 
     /**

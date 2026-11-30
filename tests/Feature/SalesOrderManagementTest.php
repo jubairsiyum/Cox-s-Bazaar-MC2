@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Enums\AccountType;
 use App\Http\Controllers\SalesOrderController;
+use App\Models\Account;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
@@ -615,4 +617,36 @@ it('filters sales orders by product name search, status, branch, and date range'
         ->assertOk()
         ->assertSee($orderA->order_no)
         ->assertDontSee($orderB->order_no);
+});
+
+it('credits branch cash till once on order confirmation and reverses the exact amount when cancelled', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $this->post(route('sales-orders.store'), salesOrderPayload($unit));
+    $order = SalesOrder::firstOrFail();
+
+    $this->patch(route('sales-orders.confirm', $order), [
+        'payment_method' => 'cash',
+        'amount_received' => $order->grand_total,
+    ])->assertRedirect(route('sales-orders.show', $order));
+
+    $cashTill = Account::query()
+        ->where('location_id', $order->location_id)
+        ->where('type', AccountType::Cash)
+        ->first();
+
+    expect($cashTill)->not->toBeNull()
+        ->and((float) $cashTill->current_balance)->toBe((float) $order->grand_total);
+
+    $this->patch(route('sales-orders.cancel', $order))
+        ->assertRedirect(route('sales-orders.show', $order));
+
+    expect((float) $cashTill->fresh()->current_balance)->toBe(0.0)
+        ->and($unit->fresh()->quantity)->toBe(50);
+
+    $this->get(route('sales-orders.index'))
+        ->assertOk()
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['cancelled'] === 1
+            && $totals['grand_total'] === 0.0);
 });

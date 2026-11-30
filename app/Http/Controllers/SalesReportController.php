@@ -33,8 +33,17 @@ class SalesReportController extends Controller
 
         $invoices = (clone $query)->orderByDesc('invoice_date')->paginate($perPage)->withQueryString();
 
+        $voided = SalesInvoiceStatus::Voided->value;
+
         $sums = (clone $query)->toBase()
-            ->selectRaw('coalesce(sum(grand_total), 0) as grand_total, coalesce(sum(credit_amount), 0) as credit_amount, coalesce(sum(paid_amount), 0) as paid_amount, coalesce(sum(due_amount), 0) as due_amount, count(*) as total')
+            ->selectRaw(
+                'coalesce(sum(case when status != ? then grand_total else 0 end), 0) as grand_total,
+                 coalesce(sum(case when status != ? then credit_amount else 0 end), 0) as credit_amount,
+                 coalesce(sum(case when status != ? then paid_amount else 0 end), 0) as paid_amount,
+                 coalesce(sum(case when status != ? then due_amount else 0 end), 0) as due_amount,
+                 count(*) as total',
+                [$voided, $voided, $voided, $voided]
+            )
             ->first();
 
         $paymentBreakdown = (clone $query)->toBase()

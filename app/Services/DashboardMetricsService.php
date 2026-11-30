@@ -443,15 +443,16 @@ class DashboardMetricsService
         $tEnd = $todayEnd->toDateTimeString();
 
         $query = $this->applySalesScope(SalesInvoice::query(), $viewer, $isRestricted, $targetLocationId)
+            ->where('sales_invoices.status', $posted)
             ->whereBetween('sales_invoices.invoice_date', [$yStart, $tEnd]);
 
         if (! $isRestricted && $targetLocationId === null) {
             $query->leftJoin('locations', 'locations.id', '=', 'sales_invoices.location_id');
             $warehouseExpr = 'COALESCE(SUM(CASE WHEN locations.type = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as today_warehouse_collection';
             $bindings = [
-                $posted, $tStart, $tEnd,
-                $posted, $yStart, $yEnd,
-                $posted, $tStart, $tEnd,
+                $tStart, $tEnd,
+                $yStart, $yEnd,
+                $tStart, $tEnd,
                 $tStart, $tEnd,
                 $yStart, $yEnd,
                 $warehouseType, $tStart, $tEnd,
@@ -459,21 +460,21 @@ class DashboardMetricsService
         } else {
             $warehouseExpr = '0 as today_warehouse_collection';
             $bindings = [
-                $posted, $tStart, $tEnd,
-                $posted, $yStart, $yEnd,
-                $posted, $tStart, $tEnd,
+                $tStart, $tEnd,
+                $yStart, $yEnd,
+                $tStart, $tEnd,
                 $tStart, $tEnd,
                 $yStart, $yEnd,
             ];
         }
 
         $row = $query->selectRaw(
-            "COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as today_sales,
-             COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as yesterday_sales,
-             COALESCE(SUM(CASE WHEN sales_invoices.status = ? AND sales_invoices.invoice_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) as today_invoices_count,
+            'COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as today_sales,
+             COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.grand_total ELSE 0 END), 0) as yesterday_sales,
+             COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) as today_invoices_count,
              COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as today_collection,
              COALESCE(SUM(CASE WHEN sales_invoices.invoice_date BETWEEN ? AND ? THEN sales_invoices.paid_amount ELSE 0 END), 0) as yesterday_collection,
-             {$warehouseExpr}",
+             '.$warehouseExpr,
             $bindings
         )->first();
 
@@ -698,13 +699,15 @@ class DashboardMetricsService
         ?int $targetLocationId,
         CarbonInterface $todayEnd,
     ): array {
+        $posted = SalesInvoiceStatus::Posted->value;
         $start30d = today()->subDays(27)->startOfDay();
         $invoices30d = $this->applySalesScope(SalesInvoice::query(), $viewer, $isRestricted, $targetLocationId)
+            ->where('sales_invoices.status', $posted)
             ->whereBetween('sales_invoices.invoice_date', [$start30d->toDateTimeString(), $todayEnd->toDateTimeString()])
             ->selectRaw(
-                "DATE(sales_invoices.invoice_date) as d,
-                 SUM(CASE WHEN sales_invoices.status = 'posted' THEN sales_invoices.grand_total ELSE 0 END) as s_total,
-                 SUM(sales_invoices.paid_amount) as c_total"
+                'DATE(sales_invoices.invoice_date) as d,
+                 SUM(sales_invoices.grand_total) as s_total,
+                 SUM(sales_invoices.paid_amount) as c_total'
             )
             ->groupBy('d')
             ->get()
@@ -748,10 +751,11 @@ class DashboardMetricsService
             : 'MONTH(sales_invoices.invoice_date)';
 
         $invoicesYear = $this->applySalesScope(SalesInvoice::query(), $viewer, $isRestricted, $targetLocationId)
+            ->where('sales_invoices.status', $posted)
             ->whereBetween('sales_invoices.invoice_date', [$yearStart, $yearEnd])
             ->selectRaw(
                 "{$monthExpr} as m,
-                 SUM(CASE WHEN sales_invoices.status = 'posted' THEN sales_invoices.grand_total ELSE 0 END) as s_total,
+                 SUM(sales_invoices.grand_total) as s_total,
                  SUM(sales_invoices.paid_amount) as c_total"
             )
             ->groupBy('m')

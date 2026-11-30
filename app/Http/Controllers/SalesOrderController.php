@@ -531,7 +531,11 @@ class SalesOrderController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        $grandTotal = (float) (clone $base)->toBase()->sum('grand_total');
+        $cancelled = SalesOrderStatus::Cancelled->value;
+
+        $grandTotal = (float) (clone $base)->toBase()
+            ->selectRaw('coalesce(sum(case when status != ? then grand_total else 0 end), 0) as grand_total', [$cancelled])
+            ->value('grand_total');
 
         return [
             'total' => (int) $counts->sum(),

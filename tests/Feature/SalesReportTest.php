@@ -128,3 +128,17 @@ it('filters the sales report by source, status, and walk-in customer', function 
         ->assertSee($orderInvoice->invoice_no)
         ->assertDontSee($posWalkin->invoice_no);
 });
+
+it('excludes voided invoices from sales report summary totals', function () {
+    actingAsSuperAdmin();
+
+    reportInvoice(1200, 1200);
+    reportInvoice(800, 800, ['status' => SalesInvoiceStatus::Voided]);
+
+    $this->get(route('reports.sales'))
+        ->assertOk()
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['count'] === 2
+            && $totals['grand_total'] === 1200.0
+            && $totals['paid_amount'] === 1200.0
+            && $totals['due_amount'] === 0.0);
+});

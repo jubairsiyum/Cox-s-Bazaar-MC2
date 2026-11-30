@@ -76,7 +76,7 @@ class DayClosingService
         $cashSales = (string) SalesInvoice::query()
             ->where('location_id', $locationId)
             ->whereBetween('invoice_date', [$dateString, $dateString.' 23:59:59'])
-            ->where('status', '!=', SalesInvoiceStatus::Voided)
+            ->where('status', SalesInvoiceStatus::Posted)
             ->sum('paid_amount');
 
         $cashSales = MoneyMath::clean($cashSales);
@@ -300,7 +300,7 @@ class DayClosingService
         $todayCashSales = (float) SalesInvoice::query()
             ->where('location_id', $locationId)
             ->whereBetween('invoice_date', [$today, $today.' 23:59:59'])
-            ->where('status', '!=', SalesInvoiceStatus::Voided)
+            ->where('status', SalesInvoiceStatus::Posted)
             ->sum('paid_amount');
 
         $todayCollections = 0.0;
@@ -496,7 +496,7 @@ class DayClosingService
                 $salesByLoc = SalesInvoice::query()
                     ->whereIn('location_id', $openBranchIds)
                     ->whereBetween('invoice_date', [$today, $todayEnd])
-                    ->where('status', '!=', SalesInvoiceStatus::Voided)
+                    ->where('status', SalesInvoiceStatus::Posted)
                     ->groupBy('location_id')
                     ->selectRaw('location_id, COALESCE(SUM(paid_amount), 0) as total')
                     ->pluck('total', 'location_id');
@@ -691,7 +691,7 @@ class DayClosingService
             $todayPaid = (float) SalesInvoice::query()
                 ->where('location_id', $branch->id)
                 ->whereDate('invoice_date', $date)
-                ->where('status', '!=', SalesInvoiceStatus::Voided)
+                ->where('status', SalesInvoiceStatus::Posted)
                 ->sum('paid_amount');
 
             // Completed remittances from this branch to HQ

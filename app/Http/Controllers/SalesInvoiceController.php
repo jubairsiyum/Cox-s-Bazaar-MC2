@@ -428,8 +428,15 @@ class SalesInvoiceController extends Controller
             ->groupBy('payment_status')
             ->pluck('total', 'payment_status');
 
+        $voided = SalesInvoiceStatus::Voided->value;
+
         $sums = (clone $base)->toBase()
-            ->selectRaw('coalesce(sum(grand_total), 0) as grand_total, coalesce(sum(paid_amount), 0) as paid_amount, coalesce(sum(due_amount), 0) as due_amount')
+            ->selectRaw(
+                'coalesce(sum(case when status != ? then grand_total else 0 end), 0) as grand_total,
+                 coalesce(sum(case when status != ? then paid_amount else 0 end), 0) as paid_amount,
+                 coalesce(sum(case when status != ? then due_amount else 0 end), 0) as due_amount',
+                [$voided, $voided, $voided]
+            )
             ->first();
 
         return [
