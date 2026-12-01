@@ -69,6 +69,14 @@ class StoreCustomerCollectionRequest extends FormRequest
                     if ($invoice->status !== SalesInvoiceStatus::Posted) {
                         $fail('Payments can only be recorded against posted invoices.');
                     }
+
+                    if ($this->filled('dsr_profile_id') && (int) $invoice->dsr_profile_id !== (int) $this->input('dsr_profile_id')) {
+                        // A representative may collect another representative's invoice,
+                        // but the invoice must still be a field-sale invoice.
+                        if ($invoice->dsr_profile_id === null) {
+                            $fail('A field representative collection must be allocated to a field-sale invoice.');
+                        }
+                    }
                 },
             ],
             'allocations.*.amount' => [

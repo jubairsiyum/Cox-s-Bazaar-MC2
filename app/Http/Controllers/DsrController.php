@@ -32,15 +32,23 @@ class DsrController extends Controller
     public function index(Request $request): View
     {
         $this->authorize('viewAny', DsrProfile::class);
-        $profiles = DsrProfile::query()
+        $profileQuery = DsrProfile::query()
             ->when(! $request->user()->isSuperAdmin(), fn ($query) => $query->where('user_id', $request->user()->id))
             ->with('user')
             ->withCount('retailers')
-            ->withSum('stockMovements', 'quantity')
-            ->orderBy('dsr_no')
-            ->paginate(25);
+            ->withSum('stockMovements', 'quantity');
 
-        return view('dsr.index', ['profiles' => $profiles, 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => \App\Models\Location::query()->active()->orderBy('name')->get()]);
+        $profiles = (clone $profileQuery)->orderBy('dsr_no')->paginate(25);
+        $profileIds = $profiles->getCollection()->pluck('id');
+        $today = now()->toDateString();
+        $metrics = [
+            'sales_today' => SalesInvoice::query()->whereIn('dsr_profile_id', $profileIds)->where('status', SalesInvoiceStatus::Posted)->whereDate('invoice_date', $today)->sum('grand_total'),
+            'collections_today' => CustomerCollection::query()->whereIn('dsr_profile_id', $profileIds)->whereDate('collection_date', $today)->sum('amount'),
+            'pending_deposits' => DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'pending')->sum('amount'),
+            'stock_value' => $profileIds->isEmpty() ? 0 : DsrStockMovement::query()->whereIn('dsr_profile_id', $profileIds)->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')->value('value'),
+        ];
+
+        return view('dsr.index', ['profiles' => $profiles, 'metrics' => $metrics]);
     }
 
     public function create(Request $request): RedirectResponse
@@ -65,7 +73,10 @@ class DsrController extends Controller
         $customerId = $request->integer('customer_id');
         $invoices = $dsr->salesInvoices()->with(['customer', 'creator', 'items.unit'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->where('status', SalesInvoiceStatus::Posted)->orderByDesc('invoice_date')->paginate(25, ['*'], 'sales_page');
         $collections = $dsr->collections()->with(['customer', 'creator'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->orderByDesc('collection_date')->paginate(25, ['*'], 'collection_page');
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'customers' => Customer::query()->active()->orderBy('name')->get(), 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => \App\Models\Location::query()->active()->orderBy('name')->get(), 'accounts' => Account::query()->active()->orderBy('name')->get()]);
+        $stock = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->selectRaw('unit_id, SUM(quantity) as quantity, SUM(quantity * unit_value) as value')->groupBy('unit_id')->havingRaw('SUM(quantity) > 0')->get();
+        $recentDeposits = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(10)->get();
+
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'customers' => Customer::query()->active()->orderBy('name')->get(), 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => \App\Models\Location::query()->active()->orderBy('name')->get(), 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'recentDeposits' => $recentDeposits]);
     }
 
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
@@ -123,7 +134,7 @@ class DsrController extends Controller
         abort_unless(abs($allocated - (float) $data['amount']) < 0.01, 422, 'Collection allocations must equal the collection amount.');
         foreach ($data['allocations'] as $allocation) {
             $invoice = SalesInvoice::query()->findOrFail((int) $allocation['sales_invoice_id']);
-            abort_unless((int) $invoice->customer_id === (int) $data['customer_id'] && (int) $invoice->dsr_profile_id === (int) $dsr->id, 422, 'Every allocation must belong to this DSR and retailer.');
+            abort_unless((int) $invoice->customer_id === (int) $data['customer_id'], 422, 'Every allocation must belong to the selected retailer.');
         }
 
         $collection = \DB::transaction(function () use ($data, $dsr, $request): CustomerCollection {

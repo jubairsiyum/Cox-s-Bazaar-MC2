@@ -139,7 +139,7 @@ class SalesInvoiceService
                 /** @var Unit $unit */
                 $unit = $item->unit;
 
-                if ($locked->dsr_profile_id === null) {
+                if ($locked->dsr_profile_id === null || ! $locked->dsr?->isDsr()) {
                     StockService::sell(
                         $unit,
                         (int) $item->quantity,
@@ -150,7 +150,7 @@ class SalesInvoiceService
                 }
             }
 
-            if ($locked->dsr_profile_id !== null) {
+            if ($locked->dsr_profile_id !== null && $locked->dsr?->isDsr()) {
                 app(DsrOperationsService::class)->consumeForSale($locked);
             }
 
@@ -161,7 +161,7 @@ class SalesInvoiceService
 
             // Credit the branch cash till when cash is paid for the sale
             $paidAmount = round((float) $locked->paid_amount, 2);
-            if ($locked->location_id !== null && $paidAmount > 0) {
+            if ($locked->dsr_profile_id === null && $locked->location_id !== null && $paidAmount > 0) {
                 $branchTill = self::resolveBranchCashTill((int) $locked->location_id, $locked->location?->name);
                 app(AccountBalanceService::class)->credit($branchTill, $paidAmount);
             }
@@ -190,7 +190,7 @@ class SalesInvoiceService
             $locked->load('items.unit');
 
             if ($wasPosted) {
-                if ($locked->dsr_profile_id === null) {
+                if ($locked->dsr_profile_id === null || ! $locked->dsr?->isDsr()) {
                     foreach ($locked->items->sortBy('unit_id') as $item) {
                         /** @var Unit $unit */
                         $unit = $item->unit;

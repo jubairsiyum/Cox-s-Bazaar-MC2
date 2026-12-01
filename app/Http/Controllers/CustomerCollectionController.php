@@ -95,6 +95,12 @@ class CustomerCollectionController extends Controller
             abort(403, 'You are not allowed to record DSR collections.');
         }
 
+        if (! empty($validated['dsr_profile_id'])) {
+            $profile = \App\Models\DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
+            abort_unless(app(\App\Services\DsrOperationsService::class)->canCollect($profile), 422, 'The selected field representative is inactive and cannot record collections.');
+            $validated['collection_source'] = 'dsr';
+        }
+
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only record collections for your own branch/location.');
         }
