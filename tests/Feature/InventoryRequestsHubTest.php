@@ -216,7 +216,7 @@ it('aggregates all inventory requests including supplier orders while excluding 
         ->assertDontSee('Galaxy Watch Ultra');
 });
 
-it('lets Super Admin save a new product and jump directly to ordering initial stock from a supplier', function () {
+it('lets Super Admin save a new product whose IMEI units become its stock at the Main Warehouse', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
     $brand = Brand::factory()->create();
     $category = Category::factory()->create();
@@ -228,26 +228,25 @@ it('lets Super Admin save a new product and jump directly to ordering initial st
         ->post(route('products.store'), [
             'name' => 'Samsung S26 Ultra',
             'brand_id' => $brand->id,
+            'model' => 'SM-S948B',
             'category_id' => $category->id,
             'purchase_price' => '110000',
             'sale_price' => '135000',
-            'quantity' => 8,
             'unit' => 'Pcs',
             'status' => 'active',
-            'after_action' => 'supplier_order',
+            'variants' => [
+                ['storage' => null, 'color' => null, 'imei_1' => '350111222333444', 'imei_2' => '350111222333445'],
+                ['storage' => null, 'color' => null, 'imei_1' => '350111222333446', 'imei_2' => ''],
+            ],
         ]);
 
     $product = Product::query()->where('name', 'Samsung S26 Ultra')->firstOrFail();
-    $unit = $product->stockRow;
 
-    expect($unit)->not->toBeNull()
-        ->and((int) $unit->quantity)->toBe(0);
+    expect((int) $product->stockRow->quantity)->toBe(2)
+        ->and($product->location_id)->toBe($warehouse->id)
+        ->and(StockService::quantityAt($product->stockRow, $warehouse->id))->toBe(2);
 
-    $response->assertRedirect(route('purchase-orders.create', [
-        'unit_id' => $unit->id,
-        'qty' => 8,
-        'location_id' => $warehouse->id,
-    ]));
+    $response->assertRedirect(route('products.index'));
 });
 
 it('isolates requests to the outlet manager branch and blocks URL branch tampering', function () {

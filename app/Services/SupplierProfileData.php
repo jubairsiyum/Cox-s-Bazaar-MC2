@@ -242,7 +242,7 @@ class SupplierProfileData
         $subtotal = round((float) $item->subtotal, 2);
 
         return [
-            'product' => $item->unit?->displayName() ?? 'Unknown product',
+            'product' => $item->displayName(),
             'quantity' => (int) $item->quantity,
             'rate' => round((float) $item->unit_price, 2),
             'discount' => round(max(0, $gross - $subtotal), 2),

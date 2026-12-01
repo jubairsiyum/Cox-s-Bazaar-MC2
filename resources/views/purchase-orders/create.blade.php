@@ -29,7 +29,7 @@
                 </span>
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
-                Create a supplier purchase order, add product units, configure purchase tax, and record any upfront payment.
+                Create a supplier purchase order, add products by brand, model and variant, configure purchase tax, and record any upfront payment.
             </p>
         </div>
 
@@ -50,6 +50,7 @@
             'suppliers' => $suppliers,
             'locations' => $locations,
             'items' => $items,
+            'brands' => $brands,
             'itemsEditable' => true,
         ])
     </form>

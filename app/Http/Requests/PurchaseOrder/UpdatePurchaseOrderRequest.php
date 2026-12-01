@@ -59,7 +59,13 @@ class UpdatePurchaseOrderRequest extends FormRequest
         if (! $order->purchase_status->hasReceived()) {
             $rules = array_merge($rules, [
                 'items' => ['required', 'array', 'min:1'],
-                'items.*.unit_id' => ['required', 'integer', 'exists:units,id', 'distinct'],
+                'items.*.product_id' => ['nullable', 'integer', 'exists:products,id'],
+                'items.*.unit_id' => ['nullable', 'integer', 'exists:units,id'],
+                'items.*.brand_id' => ['nullable', 'integer', 'exists:brands,id'],
+                'items.*.brand_name' => ['required', 'string', 'max:100'],
+                'items.*.model' => ['required', 'string', 'max:100'],
+                'items.*.storage' => ['nullable', 'string', 'max:100'],
+                'items.*.color' => ['nullable', 'string', 'max:100'],
                 'items.*.quantity' => ['required', 'integer', 'min:1'],
                 'items.*.unit_price' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
             ]);
@@ -96,7 +102,13 @@ class UpdatePurchaseOrderRequest extends FormRequest
             'paid_amount' => 'Amount Paid',
             'document' => 'Attach Document',
             'items' => 'Products',
-            'items.*.unit_id' => 'Product',
+            'items.*.product_id' => 'Product',
+            'items.*.unit_id' => 'Stock line',
+            'items.*.brand_id' => 'Brand',
+            'items.*.brand_name' => 'Brand',
+            'items.*.model' => 'Model',
+            'items.*.storage' => 'Storage',
+            'items.*.color' => 'Color',
             'items.*.quantity' => 'Quantity',
             'items.*.unit_price' => 'Unit Price',
         ];

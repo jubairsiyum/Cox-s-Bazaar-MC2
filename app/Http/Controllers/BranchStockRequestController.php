@@ -15,6 +15,7 @@ use App\Services\AuditService;
 use App\Services\BranchScope;
 use App\Services\LowStockSuggestionService;
 use App\Services\StockRequestNotifier;
+use App\Services\StockTransferService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -119,11 +120,12 @@ class BranchStockRequestController extends Controller
     public function store(StoreBranchStockRequestRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $items = StockTransferService::normalizeItems($validated['items']);
         $branchId = BranchScope::locationId($request->user());
         $fromLocationId = (int) $validated['from_location_id'];
         $incomingNote = trim((string) ($validated['additional_notes'] ?? ''));
 
-        [$transfer, $mergedIntoExisting, $original] = DB::transaction(function () use ($request, $validated, $branchId, $fromLocationId, $incomingNote): array {
+        [$transfer, $mergedIntoExisting, $original] = DB::transaction(function () use ($request, $items, $branchId, $fromLocationId, $incomingNote): array {
             $existing = StockTransfer::query()
                 ->where('is_request', true)
                 ->whereNull('parent_transfer_id')
@@ -151,11 +153,25 @@ class BranchStockRequestController extends Controller
 
             $existingItems = $transfer->items()->get()->keyBy('unit_id');
 
-            foreach ($validated['items'] as $item) {
+            StockTransferService::assertProductUnitsAvailableAtSource($fromLocationId, $items, $existing?->id);
+
+            foreach ($items as $item) {
                 $unit = Unit::query()->with('product')->findOrFail((int) $item['unit_id']);
-                $quantity = (int) $item['quantity'];
-                $unitPrice = round((float) ($unit->product?->purchase_price ?? 0), 2);
+                $productUnitIds = $item['product_unit_ids'] ?? [];
                 $existingLine = $existingItems->get($unit->id);
+                $newProductUnitIds = $existingLine === null
+                    ? $productUnitIds
+                    : array_values(array_diff(
+                        $productUnitIds,
+                        $existingLine->productUnits()->pluck('product_units.id')->map(fn ($id): int => (int) $id)->all()
+                    ));
+                $quantity = $productUnitIds !== [] ? count($newProductUnitIds) : (int) $item['quantity'];
+
+                if ($quantity < 1) {
+                    continue;
+                }
+
+                $unitPrice = round((float) ($unit->product?->purchase_price ?? 0), 2);
 
                 if ($existingLine !== null) {
                     $combinedQty = (int) $existingLine->quantity + $quantity;
@@ -166,8 +182,9 @@ class BranchStockRequestController extends Controller
                         'unit_price' => $unitPrice,
                         'subtotal' => round($combinedQty * $unitPrice, 2),
                     ]);
+                    $line = $existingLine;
                 } else {
-                    $transfer->items()->create([
+                    $line = $transfer->items()->create([
                         'unit_id' => $unit->id,
                         'quantity' => $quantity,
                         'requested_quantity' => $quantity,
@@ -176,6 +193,10 @@ class BranchStockRequestController extends Controller
                         'unit_price' => $unitPrice,
                         'subtotal' => round($quantity * $unitPrice, 2),
                     ]);
+                }
+
+                if ($newProductUnitIds !== []) {
+                    $line->productUnits()->attach($newProductUnitIds);
                 }
             }
 

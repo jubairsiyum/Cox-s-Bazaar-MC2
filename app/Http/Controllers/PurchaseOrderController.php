@@ -7,13 +7,14 @@ namespace App\Http\Controllers;
 use App\Enums\ApprovalStatus;
 use App\Enums\PurchaseStatus;
 use App\Enums\SupplierOrderStatus;
-use App\Exceptions\InsufficientStockException;
 use App\Exports\PurchaseOrderExport;
 use App\Http\Requests\PurchaseOrder\StorePurchaseOrderRequest;
 use App\Http\Requests\PurchaseOrder\UpdatePurchaseOrderRequest;
+use App\Models\Brand;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Services\AuditService;
@@ -32,6 +33,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
@@ -130,6 +132,7 @@ class PurchaseOrderController extends Controller
                 ARRAY_FILTER_USE_KEY
             ),
             'items' => $this->hydrateItems($prefillRows),
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -187,7 +190,7 @@ class PurchaseOrderController extends Controller
 
                 return $order;
             });
-        } catch (InsufficientStockException $e) {
+        } catch (RuntimeException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
@@ -195,7 +198,7 @@ class PurchaseOrderController extends Controller
 
         return redirect()->route('purchase-invoices.index')
             ->with('success', $order->purchase_status->hasReceived()
-                ? "Purchase order '{$order->reference_no}' created. Stock received and supplier due updated."
+                ? "Purchase order '{$order->reference_no}' created. Stock received as pending IMEI units and supplier due updated. Enter the IMEIs from the Products section."
                 : "Purchase order '{$order->reference_no}' placed with the supplier. It displays as Pending until the supplier accepts it.");
     }
 
@@ -206,7 +209,7 @@ class PurchaseOrderController extends Controller
     {
         $this->authorize('view', $purchaseOrder);
 
-        $purchaseOrder->load(['items.unit.product', 'supplier', 'location', 'creator']);
+        $purchaseOrder->load(['items.brand', 'items.product', 'items.unit.product', 'supplier', 'location', 'creator']);
 
         return view('purchase-invoices.show', [
             'order' => $purchaseOrder,
@@ -233,6 +236,7 @@ class PurchaseOrderController extends Controller
             'statuses' => $this->editStatusOptions($purchaseOrder),
             'itemsEditable' => $itemsEditable,
             'items' => $items,
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -281,7 +285,7 @@ class PurchaseOrderController extends Controller
 
                 PurchaseOrderWorkflow::dueAdjusted($purchaseOrder, $dueChange, $wasCancelled, $request->user());
             });
-        } catch (InsufficientStockException $e) {
+        } catch (RuntimeException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
@@ -319,7 +323,7 @@ class PurchaseOrderController extends Controller
         AuditService::updated($purchaseOrder, $original, "Purchase order '{$purchaseOrder->reference_no}' marked received.");
 
         return redirect()->route('purchase-invoices.show', $purchaseOrder)
-            ->with('success', "Purchase order '{$purchaseOrder->reference_no}' is Received. The supplier sees it as Delivered once it is fully paid.");
+            ->with('success', "Purchase order '{$purchaseOrder->reference_no}' is Received and its stock was added as pending IMEI units. Enter the IMEIs from the Products section. The supplier sees it as Delivered once it is fully paid.");
     }
 
     /**
@@ -345,7 +349,7 @@ class PurchaseOrderController extends Controller
 
                 $purchaseOrder->delete();
             });
-        } catch (InsufficientStockException $e) {
+        } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
 
@@ -387,7 +391,7 @@ class PurchaseOrderController extends Controller
 
                 PurchaseOrderWorkflow::dueAdjusted($purchaseOrder, $dueChange, $wasCancelled);
             });
-        } catch (InsufficientStockException $e) {
+        } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
 
@@ -725,7 +729,9 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * Resolve product names for line item rows.
+     * Shape line item rows for the form. Rows carry the typed brand, model and
+     * variant; a stock line (restock prefill or legacy row) takes them from its
+     * product where the row does not supply them.
      *
      * @param  array<int, array<string, mixed>>  $rows
      * @return array<int, array<string, mixed>>
@@ -733,21 +739,24 @@ class PurchaseOrderController extends Controller
     private function hydrateItems(array $rows): array
     {
         $units = Unit::query()
-            ->with('product')
+            ->with('product.brand')
             ->whereIn('id', collect($rows)->pluck('unit_id')->filter()->unique()->all())
             ->get()
             ->keyBy('id');
 
         return collect($rows)->map(function (array $row) use ($units) {
             $unit = $units->get((int) ($row['unit_id'] ?? 0));
+            $product = $unit?->product;
             $unitPrice = array_key_exists('unit_price', $row)
                 ? (float) $row['unit_price']
-                : (float) ($unit?->product?->purchase_price ?? 0);
+                : (float) ($product?->purchase_price ?? 0);
 
             return [
-                'unit_id' => (int) ($row['unit_id'] ?? 0),
-                'product_name' => $unit?->displayName() ?? 'Unknown product',
-                'unit' => $unit?->unit ?? '',
+                'unit_id' => $unit?->id,
+                'brand_name' => (string) ($row['brand_name'] ?? $product?->brand?->name ?? ''),
+                'model' => (string) ($row['model'] ?? $product?->model ?? $product?->name ?? ''),
+                'storage' => (string) ($row['storage'] ?? $product?->storage ?? ''),
+                'color' => (string) ($row['color'] ?? $product?->color ?? ''),
                 'quantity' => max(1, (int) ($row['quantity'] ?? 1)),
                 'unit_price' => $unitPrice,
             ];
@@ -755,19 +764,29 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * Line items of an existing order shaped for the form.
+     * Line items of an existing order shaped for the form. A line already
+     * received into a catalog product is re-entered by its identity, so it
+     * carries no stock link; a legacy stock line keeps its link.
      *
      * @return array<int, array<string, mixed>>
      */
     private function presentItems(PurchaseOrder $purchaseOrder): array
     {
-        return $purchaseOrder->items->map(fn ($item) => [
-            'unit_id' => (int) $item->unit_id,
-            'product_name' => $item->unit?->displayName() ?? 'Unknown product',
-            'unit' => $item->unit?->unit ?? '',
-            'quantity' => (int) $item->quantity,
-            'unit_price' => (float) $item->unit_price,
-        ])->values()->all();
+        $purchaseOrder->loadMissing(['items.brand', 'items.unit.product.brand']);
+
+        return $purchaseOrder->items->map(function (PurchaseOrderItem $item): array {
+            $product = $item->unit?->product;
+
+            return [
+                'unit_id' => $item->product_id === null ? $item->unit_id : null,
+                'brand_name' => (string) ($item->brand?->name ?? $item->brand_name ?? $product?->brand?->name ?? ''),
+                'model' => (string) ($item->model ?? $product?->model ?? $product?->name ?? ''),
+                'storage' => (string) ($item->storage ?? $product?->storage ?? ''),
+                'color' => (string) ($item->color ?? $product?->color ?? ''),
+                'quantity' => (int) $item->quantity,
+                'unit_price' => (float) $item->unit_price,
+            ];
+        })->values()->all();
     }
 
     /**
@@ -782,12 +801,36 @@ class PurchaseOrderController extends Controller
             $unitPrice = round((float) $item['unit_price'], 2);
 
             $order->items()->create([
-                'unit_id' => (int) $item['unit_id'],
+                'product_id' => $this->optionalId($item['product_id'] ?? null),
+                'unit_id' => $this->optionalId($item['unit_id'] ?? null),
+                'brand_id' => $this->optionalId($item['brand_id'] ?? null),
+                'brand_name' => trim((string) $item['brand_name']),
+                'model' => trim((string) $item['model']),
+                'storage' => $this->optionalText($item['storage'] ?? null),
+                'color' => $this->optionalText($item['color'] ?? null),
                 'quantity' => $quantity,
                 'unit_price' => $unitPrice,
                 'subtotal' => round($quantity * $unitPrice, 2),
             ]);
         }
+    }
+
+    /**
+     * A submitted id as an int, or null when the field was left blank.
+     */
+    private function optionalId(mixed $value): ?int
+    {
+        return $value === null || $value === '' ? null : (int) $value;
+    }
+
+    /**
+     * A submitted text value trimmed, or null when blank.
+     */
+    private function optionalText(mixed $value): ?string
+    {
+        $text = trim((string) $value);
+
+        return $text === '' ? null : $text;
     }
 
     /**

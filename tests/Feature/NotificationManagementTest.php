@@ -147,7 +147,7 @@ it('delivers a supplier payment request as an in-app message on the notification
         'tax_rate' => 0,
         'paid_amount' => 0,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 

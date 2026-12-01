@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\LocationType;
+use App\Models\Brand;
 use App\Models\Location;
 use App\Models\Product;
 use App\Services\ProductService;
@@ -13,16 +14,35 @@ beforeEach(function () {
     $this->seed(SettingsSeeder::class);
 });
 
+/**
+ * A create payload with a brand, a model and the given number of IMEI units.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function branchProductPayload(int $imeiCount, array $overrides = []): array
+{
+    $imeis = collect(range(1, $imeiCount))
+        ->map(fn (int $number): array => ['imei_1' => str_pad((string) (360000000000000 + $number), 15, '0', STR_PAD_LEFT), 'imei_2' => ''])
+        ->all();
+
+    return array_merge([
+        'brand_id' => Brand::factory()->create()->id,
+        'model' => 'BR-MODEL',
+        'status' => 'active',
+        'variants' => array_map(fn (array $imei): array => ['storage' => null, 'color' => null, ...$imei], $imeis),
+    ], $overrides);
+}
+
 it('assigns a super admin created product to the Main Warehouse and records stock there', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
 
     actingAsSuperAdmin();
 
-    $this->post(route('products.store'), [
+    $this->post(route('products.store'), branchProductPayload(12, [
         'name' => 'Warehouse Phone',
-        'quantity' => 12,
         'unit' => 'Pcs',
-    ])->assertRedirect(route('products.index'));
+    ]))->assertRedirect(route('products.index'));
 
     $product = Product::where('name', 'Warehouse Phone')->first();
 
@@ -44,12 +64,11 @@ it('shows the Assigned Branch field on create and persists the chosen branch', f
         ->assertSee('Assigned Branch')
         ->assertSee('Main Warehouse');
 
-    $this->post(route('products.store'), [
+    $this->post(route('products.store'), branchProductPayload(5, [
         'name' => 'Outlet Phone',
         'location_id' => $branch->id,
-        'quantity' => 5,
         'unit' => 'Pcs',
-    ])->assertRedirect(route('products.index'));
+    ]))->assertRedirect(route('products.index'));
 
     $product = Product::where('name', 'Outlet Phone')->first();
 
@@ -95,16 +114,17 @@ it('reassigns a product to another branch on update without moving its stock', f
 
     actingAsSuperAdmin();
 
-    $this->post(route('products.store'), [
+    $this->post(route('products.store'), branchProductPayload(10, [
         'name' => 'Reassignable Phone',
-        'quantity' => 10,
-    ])->assertRedirect(route('products.index'));
+    ]))->assertRedirect(route('products.index'));
 
     $product = Product::where('name', 'Reassignable Phone')->first();
     expect($product->location_id)->toBe($warehouse->id);
 
     $this->patch(route('products.update', $product), [
         'name' => 'Reassignable Phone',
+        'brand_id' => $product->brand_id,
+        'model' => $product->model,
         'location_id' => $branch->id,
     ])->assertRedirect(route('products.index'));
 

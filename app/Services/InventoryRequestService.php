@@ -643,7 +643,7 @@ class InventoryRequestService
             [$badgeValue, $badgeLabel] = $order->managerDisplayStatus();
 
             $itemLabels = $order->items
-                ->map(fn (PurchaseOrderItem $item): string => trim(($item->unit?->product?->name ?? 'Item').' × '.(int) $item->quantity))
+                ->map(fn (PurchaseOrderItem $item): string => trim(($item->displayName() ?: 'Item').' × '.(int) $item->quantity))
                 ->values();
 
             $headline = $itemLabels->take(2)->implode(', ');

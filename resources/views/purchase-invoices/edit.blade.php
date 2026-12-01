@@ -71,6 +71,7 @@
             'locations' => $locations,
             'statuses' => $statuses,
             'items' => $items,
+            'brands' => $brands,
             'itemsEditable' => $itemsEditable,
         ])
     </form>

@@ -38,7 +38,7 @@ function workflowOrderPayload(Unit $unit, Supplier $supplier, Location $location
         'tax_rate' => 5,
         'paid_amount' => 50,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ], $overrides);
 }
@@ -60,7 +60,7 @@ function workflowEditPayload(PurchaseOrder $order, Unit $unit, array $overrides 
         'tax_rate' => 5,
         'paid_amount' => (float) $order->fresh()->paid_amount,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ], $overrides);
 }
@@ -387,7 +387,7 @@ it('cancellation releases the supplier due and retires open payment requests', f
         'purchase_status' => 'cancelled',
         'paid_amount' => 50,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 
@@ -416,7 +416,7 @@ it('does not auto-advance an order whose paid amount is edited up to the grand t
         'purchase_status' => 'ordered',
         'paid_amount' => 1050,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 

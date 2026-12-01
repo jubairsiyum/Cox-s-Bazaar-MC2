@@ -5,20 +5,35 @@
 
 @section('content')
 @php
-    $previewState = [
-        'name' => (string) old('name', ''),
-        'storage' => (string) old('storage', ''),
-        'color' => (string) old('color', ''),
-        'model' => (string) old('model', ''),
-        'purchasePrice' => (string) old('purchase_price', ''),
-        'salePrice' => (string) old('sale_price', ''),
-        'quantity' => (string) old('quantity', '0'),
-        'unit' => (string) old('unit', 'Pcs'),
-        'status' => (string) old('status', 'active'),
+    $blankVariant = ['storage' => '', 'color' => '', 'imei_1' => '', 'imei_2' => ''];
+    $submittedVariants = collect(old('variants', []))->map(fn ($variant) => [
+        'storage' => (string) ($variant['storage'] ?? ''),
+        'color' => (string) ($variant['color'] ?? ''),
+        'imei_1' => (string) ($variant['imei_1'] ?? ''),
+        'imei_2' => (string) ($variant['imei_2'] ?? ''),
+    ])->values()->all();
+
+    $productCreateState = [
+        'details' => [
+            'name' => (string) old('name', ''),
+            'brandId' => (string) old('brand_id', ''),
+            'categoryId' => (string) old('category_id', ''),
+            'model' => (string) old('model', ''),
+            'locationId' => (string) old('location_id', $mainWarehouseId ?? ''),
+            'purchasePrice' => (string) old('purchase_price', ''),
+            'salePrice' => (string) old('sale_price', ''),
+            'status' => (string) old('status', 'active'),
+            'note' => (string) old('note', ''),
+        ],
+        'variants' => $submittedVariants ?: [$blankVariant],
+        'brands' => $brands->pluck('name', 'id'),
+        'categories' => $categories->pluck('name', 'id'),
+        'locations' => isset($locations) ? $locations->pluck('name', 'id') : [],
+        'errors' => (object) collect($errors->getMessages())->map(fn (array $messages) => $messages[0] ?? '')->all(),
     ];
 @endphp
 
-<div x-data="productFormPreview(@js($previewState))" class="space-y-6">
+<div x-data="productCreateForm(@js($productCreateState))" @barcode-scanned.window="receiveScan($event.detail.code)" class="space-y-6">
 
     {{-- Top Breadcrumb & Executive Header --}}
     <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -43,7 +58,7 @@
                     <span>New Catalog SKU</span>
                 </span>
             </div>
-            <p class="text-xs sm:text-sm text-muted mt-1">Register a new device or accessory variant with pricing, barcode/IMEI, and opening stock.</p>
+            <p class="text-xs sm:text-sm text-muted mt-1">Register a new device or accessory with its pricing, variants, and IMEI units.</p>
         </div>
 
         <a href="{{ route('products.index') }}"
@@ -69,52 +84,29 @@
             <x-icon name="warehouse" class="size-5 text-brand-500 shrink-0 mt-0.5" />
             <div class="text-xs sm:text-sm">
                 <p class="font-bold text-ink">New Product Request to Supplier</p>
-                <p class="mt-0.5 text-muted">Enter product details and desired quantity, then click <strong>Save &amp; Order from Supplier</strong> to place a purchase order right away.</p>
+                <p class="mt-0.5 text-muted">Enter the product details and its variant IMEI units, then click <strong>Save Product</strong>. Each unit is added to stock.</p>
             </div>
         </div>
     @endif
 
-    {{-- Main 3-Column Form + Live Preview Layout --}}
+    {{-- Main Form + Live Product View Layout --}}
     <form method="POST" action="{{ route('products.store') }}" enctype="multipart/form-data" class="grid gap-6 xl:grid-cols-3 items-start">
         @csrf
 
         {{-- Left 2 Columns: Structured Form Cards --}}
         <div class="xl:col-span-2 space-y-6">
-
             @include('products._form-fields', [
                 'cancelUrl' => request()->boolean('supplier_request') ? route('requests.index') : route('products.index'),
                 'submitLabel' => 'Save Product',
-                'allowSupplierOrder' => true,
-                'highlightSupplierOrder' => request()->boolean('supplier_request'),
             ])
         </div>
 
-        {{-- Right Column: Live Margin & Variant Preview --}}
-        <div class="space-y-5 xl:sticky xl:top-6">
+        {{-- Right Column: Live Product View --}}
+        <div class="xl:col-span-1 xl:sticky xl:top-6">
             @include('products._form-preview')
-
-            {{-- Guidance Card --}}
-            <div class="rounded-3xl border border-line bg-surface p-6 shadow-card space-y-3">
-                <div class="flex items-center gap-2.5">
-                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-soft text-brand-500 ring-1 ring-line">
-                        <x-icon name="box" class="size-4" />
-                    </div>
-                    <h3 class="text-sm font-bold text-ink">Variant &amp; Stock Sync</h3>
-                </div>
-                <ul class="space-y-2 text-xs text-muted leading-relaxed">
-                    <li class="flex items-start gap-2">
-                        <span class="size-1.5 rounded-full bg-brand-500 mt-1.5 shrink-0"></span>
-                        <span>Each <strong class="text-ink">(Name, Storage, Color)</strong> combination is tracked as its own unique stock row in Units.</span>
-                    </li>
-                    <li class="flex items-start gap-2">
-                        <span class="size-1.5 rounded-full bg-brand-500 mt-1.5 shrink-0"></span>
-                        <span>Setting an opening quantity automatically records an <strong class="text-ink">Opening</strong> movement in the stock ledger.</span>
-                    </li>
-                </ul>
-            </div>
         </div>
     </form>
 </div>
 
-@include('products._form-script')
+@include('products._variants-script')
 @endsection

@@ -39,7 +39,7 @@ function profilePlaceOrder(Supplier $supplier, Location $location, array $overri
         'tax_rate' => 5,
         'paid_amount' => 50,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ], $overrides))->assertRedirect(route('purchase-invoices.index'));
 
@@ -351,7 +351,7 @@ it('lists each purchase order with its product, quantity, rate and totals', func
     $supplier = Supplier::factory()->create(['opening_balance' => 0, 'purchase_due' => 0, 'purchase_return_due' => 0]);
     $location = Location::factory()->create();
     $order = profilePlaceOrder($supplier, $location);
-    $productName = $order->items()->firstOrFail()->unit->displayName();
+    $productName = $order->items()->firstOrFail()->displayName();
 
     $this->get(route('suppliers.profile', $supplier))
         ->assertOk()

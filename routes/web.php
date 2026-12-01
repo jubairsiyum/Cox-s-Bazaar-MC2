@@ -210,6 +210,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:products.view|products.manage'])->group(function () {
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
+        Route::get('products/stock-invoice', [ProductController::class, 'stockInvoice'])->name('products.stock-invoice');
     });
 
     Route::middleware(['verified', 'permission:products.view|products.manage'])->group(function () {
@@ -228,8 +229,13 @@ Route::middleware('auth')->group(function () {
         Route::post('products', [ProductController::class, 'store'])->name('products.store');
         Route::get('products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
         Route::patch('products/{product}', [ProductController::class, 'update'])->name('products.update');
+        Route::post('products/{product}/imeis', [ProductController::class, 'addImeis'])->name('products.imeis.store');
         Route::patch('products/{product}/toggle-status', [ProductController::class, 'toggleStatus'])->name('products.toggle-status');
         Route::delete('products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
+    });
+
+    Route::middleware(['verified', 'permission:products.view|products.manage'])->group(function () {
+        Route::get('products/{product}', [ProductController::class, 'show'])->name('products.show');
     });
 
     /*
@@ -330,6 +336,8 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:stock-transfers.manage'])->group(function () {
         Route::get('stock-transfers', [StockTransferController::class, 'index'])->name('stock-transfers.index');
         Route::get('stock-transfers/search-units', [StockTransferController::class, 'searchUnits'])->name('stock-transfers.search-units');
+        Route::get('stock-transfers/product-units/search', [StockTransferController::class, 'searchProductUnits'])->name('stock-transfers.product-units.search');
+        Route::get('stock-transfers/product-units/lookup', [StockTransferController::class, 'lookupProductUnit'])->name('stock-transfers.product-units.lookup');
         Route::get('stock-transfers/create', [StockTransferController::class, 'create'])->name('stock-transfers.create');
         Route::post('stock-transfers', [StockTransferController::class, 'store'])->name('stock-transfers.store');
         Route::get('stock-transfers/requests/create', [BranchStockRequestController::class, 'create'])->name('stock-transfers.requests.create');

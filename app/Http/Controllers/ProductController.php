@@ -4,23 +4,36 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\ProductUnitStatus;
+use App\Http\Requests\Product\StoreProductImeisRequest;
 use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Location;
 use App\Models\Product;
-use App\Models\PurchaseOrder;
+use App\Models\ProductPhoto;
+use App\Models\ProductUnit;
 use App\Models\Unit;
+use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
 use App\Services\ProductService;
+use App\Services\ProductUnitService;
 use App\Services\StockService;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class ProductController extends Controller
 {
@@ -75,6 +88,7 @@ class ProductController extends Controller
                 'catalogScopeIds' => null,
                 'branchQtyByProduct' => [],
                 'crossBranchResults' => collect(),
+                'printProducts' => $this->printableProducts($user),
             ]);
         }
 
@@ -139,7 +153,73 @@ class ProductController extends Controller
             'catalogScopeIds' => $availableProductIds,
             'branchQtyByProduct' => $branchQtyByProduct,
             'crossBranchResults' => $crossBranchResults,
+            'printProducts' => $this->printableProducts($user),
         ]);
+    }
+
+    /**
+     * Stock invoice: the IMEI units added to stock within a date and time
+     * range, optionally narrowed to one product or branch. Branch users only
+     * ever see their own branch's units.
+     */
+    public function stockInvoice(Request $request): View
+    {
+        $this->authorize('viewAny', Product::class);
+
+        $validated = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d\TH:i'],
+            'to' => ['required', 'date_format:Y-m-d\TH:i', 'after_or_equal:from'],
+            'product_id' => ['nullable', 'integer', 'exists:products,id'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
+        ]);
+
+        $user = $request->user();
+        $timezone = config('app.timezone');
+        $from = Carbon::createFromFormat('Y-m-d\TH:i', $validated['from'], $timezone)->startOfMinute();
+        $to = Carbon::createFromFormat('Y-m-d\TH:i', $validated['to'], $timezone)->endOfMinute();
+
+        $locationId = BranchScope::isUnrestricted($user)
+            ? ($validated['location_id'] ?? null)
+            : BranchScope::locationId($user);
+
+        abort_if($locationId === null && BranchScope::isRestricted($user), 403, 'Assign your account to a branch to print stock invoices.');
+
+        $units = ProductUnit::query()
+            ->with(['product.brand'])
+            ->whereBetween('created_at', [$from, $to])
+            ->when(filled($validated['product_id'] ?? null), fn (Builder $query) => $query->where('product_id', $validated['product_id']))
+            ->when($locationId !== null, fn (Builder $query) => $query->where('location_id', $locationId))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        return view('products.stock-invoice', [
+            'units' => $units,
+            'from' => $from,
+            'to' => $to,
+            'product' => filled($validated['product_id'] ?? null) ? Product::query()->find($validated['product_id']) : null,
+            'location' => $locationId !== null ? Location::query()->find($locationId) : null,
+        ]);
+    }
+
+    /**
+     * Register IMEI units for an existing product. The Super Admin picks the
+     * branch (default: Main Warehouse); branch users always add to their own branch.
+     */
+    public function addImeis(StoreProductImeisRequest $request, Product $product): RedirectResponse
+    {
+        $user = $request->user();
+
+        $locationId = BranchScope::isUnrestricted($user)
+            ? ($request->integer('location_id') ?: Location::mainWarehouse()?->id)
+            : BranchScope::locationId($user);
+
+        abort_if($locationId === null && BranchScope::isRestricted($user), 403, 'Assign your account to a branch before adding IMEIs.');
+
+        $result = ProductUnitService::registerImeis($product, $locationId, $request->validated('imeis'), $user->id);
+
+        return redirect()->route('products.edit', $product)
+            ->with('success', "{$result['added']} new unit(s) added to stock, {$result['filled']} pending unit(s) given an IMEI. Stock is now {$result['stock']}.");
     }
 
     /**
@@ -159,39 +239,82 @@ class ProductController extends Controller
     }
 
     /**
-     * Store a newly created product in storage.
+     * Store the product details with one or more variant cards. Cards sharing
+     * the same brand, model, storage and colour become one product; an existing
+     * product with that identity is reused. Every card's IMEIs become units.
      */
     public function store(StoreProductRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $quantity = isset($validated['quantity']) ? (int) $validated['quantity'] : 0;
-        $unitOfMeasure = $validated['unit'] ?? 'Pcs';
-        $orderFromSupplier = $request->input('after_action') === 'supplier_order'
-            && $request->user()?->isSuperAdmin()
-            && $request->user()?->can('create', PurchaseOrder::class);
-        $orderQty = max(1, $quantity);
-        if ($orderFromSupplier) {
-            $quantity = 0;
-        }
-        unset($validated['quantity'], $validated['unit']);
-        $validated['created_by'] = $request->user()->id;
-        $validated['photo'] = $this->storePhoto($request);
+        $photoPaths = array_values(array_filter([$this->storePhoto($request), ...$this->storeUploadedPhotos($request)]));
+        $photoUrls = $validated['photo_urls'] ?? [];
 
-        $product = ProductService::create($validated, $quantity, $unitOfMeasure);
+        try {
+            $summary = DB::transaction(fn (): array => $this->registerVariants($validated, $request->user()->id, $photoPaths, $photoUrls));
+        } catch (ValidationException $exception) {
+            $this->deletePhotoFiles($photoPaths);
 
-        if ($orderFromSupplier) {
-            $unitId = $product->stockRow?->id ?? $product->units()->value('id');
-            $destinationId = Location::mainWarehouse()?->id ?? BranchScope::locationId($request->user());
+            return back()->withInput()->withErrors($exception->errors());
+        } catch (Throwable $exception) {
+            $this->deletePhotoFiles($photoPaths);
 
-            return redirect()->route('purchase-orders.create', array_filter([
-                'unit_id' => $unitId,
-                'qty' => $orderQty,
-                'location_id' => $destinationId,
-            ]))->with('success', "Product '{$product->name}' added to catalog. Complete this order to request stock from the supplier.");
+            throw $exception;
         }
 
         return redirect()->route('products.index')
-            ->with('success', "Product '{$product->name}' created successfully.");
+            ->with('success', "{$summary['units']} units added to stock across {$summary['products']} products.");
+    }
+
+    /**
+     * Read-only view of one product: its details, stock and every IMEI unit.
+     *
+     * Branch users only see products in stock at their own branch, the same
+     * availability rule as the products list. Their stock figure is the
+     * quantity at that branch; the Super Admin sees the shared stock row.
+     */
+    public function show(Product $product): View
+    {
+        $this->authorize('view', $product);
+
+        $product->load([
+            'brand',
+            'category',
+            'location',
+            'stockRow',
+            'photos',
+            'productUnits' => fn ($units) => $units->with(['location', 'purchaseOrderItem.purchaseOrder'])->orderBy('id'),
+        ]);
+
+        $user = Auth::user();
+        $stockRow = $product->stockRow;
+        $branchId = BranchScope::locationId($user);
+        $isBranchScoped = BranchScope::isRestricted($user);
+
+        $stockQuantity = match (true) {
+            ! $isBranchScoped => (int) ($stockRow?->quantity ?? 0),
+            $branchId === null || $stockRow === null => 0,
+            default => StockService::quantityAt($stockRow, $branchId),
+        };
+
+        abort_if($isBranchScoped && $stockQuantity < 1, 403, 'This product is not in stock at your branch.');
+
+        $statusCounts = collect(ProductUnitStatus::cases())
+            ->mapWithKeys(fn (ProductUnitStatus $status): array => [
+                $status->value => $product->productUnits->filter(fn (ProductUnit $unit): bool => $unit->status === $status)->count(),
+            ])
+            ->all();
+
+        return view('products.show', [
+            'product' => $product,
+            'brand' => $product->brand,
+            'category' => $product->category,
+            'location' => $product->location,
+            'stockQuantity' => $stockQuantity,
+            'stockUnit' => $stockRow?->unit ?? 'Pcs',
+            'isBranchScoped' => $isBranchScoped,
+            'productUnits' => $product->productUnits,
+            'statusCounts' => $statusCounts,
+        ]);
     }
 
     /**
@@ -201,32 +324,56 @@ class ProductController extends Controller
     {
         $this->authorize('update', $product);
 
+        $user = Auth::user();
+        $imeiLocation = BranchScope::isUnrestricted($user)
+            ? Location::mainWarehouse() ?? $product->location
+            : Location::query()->find(BranchScope::locationId($user));
+
+        $product->loadMissing('photos');
+
         return view('products.edit', [
             'product' => $product,
+            'existingPhotos' => $product->photos,
             'brands' => Brand::orderBy('name')->get(),
             'categories' => Category::orderBy('name')->get(),
             'locations' => Location::active()->orderBy('name')->get(),
+            'imeiUnits' => $product->productUnits()->with('location')->latest('id')->get(),
+            'imeiLocation' => $imeiLocation,
+            'canChooseImeiLocation' => BranchScope::isUnrestricted($user),
         ]);
     }
 
     /**
-     * Update the specified product in storage.
+     * Update the specified product in storage. Stock is never edited here:
+     * it moves only through IMEI units (see addImeis).
      */
     public function update(UpdateProductRequest $request, Product $product): RedirectResponse
     {
         $original = $product->getOriginal();
         $validated = $request->validated();
-        $quantity = isset($validated['quantity']) ? (int) $validated['quantity'] : null;
         $unitOfMeasure = $validated['unit'] ?? null;
-        unset($validated['quantity'], $validated['unit']);
+        $photoUrls = $validated['photo_urls'] ?? [];
+        unset($validated['unit'], $validated['photos'], $validated['photo_urls']);
 
-        $validated['photo'] = $this->storePhoto($request) ?? $product->photo;
+        if (blank($validated['name'] ?? null)) {
+            $validated['name'] = $this->generatedProductName((int) $validated['brand_id'], $validated['model']);
+        }
+
+        $legacyPhotoPath = $this->storePhoto($request);
+
+        if ($legacyPhotoPath === null) {
+            $this->backfillLegacyPhoto($product);
+        }
+
+        $this->attachPhotos($product, array_values(array_filter([$legacyPhotoPath, ...$this->storeUploadedPhotos($request)])), $photoUrls);
+
+        $validated['photo'] = $legacyPhotoPath ?? $product->photo;
 
         $product->update($validated);
 
         $this->deleteReplacedPhoto($request, $original);
 
-        $this->syncStockRow($product, $quantity, $unitOfMeasure, $request->user()->id);
+        $this->syncStockUnit($product, $unitOfMeasure, $request->user()->id);
 
         AuditService::updated($product, $original, "Product '{$product->name}' ({$product->product_id}) updated.");
 
@@ -275,23 +422,16 @@ class ProductController extends Controller
     }
 
     /**
-     * Keep the product's single stock row in sync with the form's quantity and unit.
-     *
-     * Quantity changes go through the stock ledger: Super Admin (and other
-     * unrestricted users) correct the shared stock row as a whole
-     * (StockService::adjust), while branch users record a stock count of
-     * THEIR OWN BRANCH — the form quantity is the counted quantity at their
-     * branch and only that branch's ledger balance moves
-     * (StockService::countAt). Users without a branch assignment change no
-     * stock at all.
+     * Keep the product's single stock row in place and in the chosen unit.
+     * Quantity is never set here: it follows the IMEI units.
      */
-    private function syncStockRow(Product $product, ?int $quantity, ?string $unitOfMeasure, int $userId): void
+    private function syncStockUnit(Product $product, ?string $unitOfMeasure, int $userId): void
     {
         $stockRow = $product->stockRow;
 
         if (! $stockRow) {
             $product->stockRow()->create([
-                'quantity' => $quantity ?? 0,
+                'quantity' => 0,
                 'unit' => $unitOfMeasure ?? 'Pcs',
                 'created_by' => $userId,
             ]);
@@ -299,21 +439,40 @@ class ProductController extends Controller
             return;
         }
 
-        if ($quantity !== null) {
-            $branchId = BranchScope::locationId(Auth::user());
-
-            if (Auth::user() !== null && BranchScope::isRestricted(Auth::user())) {
-                if ($branchId !== null && $quantity !== StockService::quantityAt($stockRow, $branchId)) {
-                    StockService::countAt($stockRow, $quantity, $branchId);
-                }
-            } elseif ($quantity !== $stockRow->quantity) {
-                StockService::adjust($stockRow, $quantity);
-            }
-        }
-
         if ($unitOfMeasure !== null && $unitOfMeasure !== $stockRow->unit) {
             $stockRow->update(['unit' => $unitOfMeasure]);
         }
+    }
+
+    /**
+     * Product name generated from the brand and model when none is typed.
+     */
+    private function generatedProductName(int $brandId, string $model): string
+    {
+        $brandName = Brand::query()->whereKey($brandId)->value('name') ?? '';
+
+        return trim($brandName.' '.$model);
+    }
+
+    /**
+     * Products that have IMEI units, for the stock invoice filter. Branch
+     * users only see products that have units at their own branch.
+     *
+     * @return Collection<int, Product>
+     */
+    private function printableProducts(User $user): Collection
+    {
+        $branchId = BranchScope::locationId($user);
+
+        if (BranchScope::isRestricted($user) && $branchId === null) {
+            return collect();
+        }
+
+        return Product::query()
+            ->whereHas('productUnits', fn (Builder $units) => $units
+                ->when(BranchScope::isRestricted($user), fn (Builder $query) => $query->where('location_id', $branchId)))
+            ->orderBy('name')
+            ->get(['id', 'name', 'storage', 'color']);
     }
 
     /**
@@ -327,7 +486,22 @@ class ProductController extends Controller
     }
 
     /**
-     * Remove the previous photo when a replacement was uploaded.
+     * Store the uploaded photos in the gallery folder and return their paths.
+     *
+     * @return array<int, string>
+     */
+    private function storeUploadedPhotos(Request $request): array
+    {
+        return collect(Arr::wrap($request->file('photos', [])))
+            ->filter(fn (mixed $file): bool => $file instanceof UploadedFile)
+            ->map(fn (UploadedFile $file): string => Storage::disk('public')->putFile('product-photos', $file))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Remove the previous photo when a replacement was uploaded and no gallery
+     * photo still points at the same file.
      *
      * @param  array<string, mixed>  $original
      */
@@ -335,8 +509,161 @@ class ProductController extends Controller
     {
         $previous = $original['photo'] ?? null;
 
-        if ($previous && $request->hasFile('photo')) {
+        if ($previous && $request->hasFile('photo') && ! ProductPhoto::query()->where('path', $previous)->exists()) {
             Storage::disk('public')->delete($previous);
         }
+    }
+
+    /**
+     * @param  array<int, string>  $photoPaths
+     */
+    private function deletePhotoFiles(array $photoPaths): void
+    {
+        foreach ($photoPaths as $photoPath) {
+            Storage::disk('public')->delete($photoPath);
+        }
+    }
+
+    /**
+     * Keep a product's legacy single photo in its gallery before new photos are appended.
+     */
+    private function backfillLegacyPhoto(Product $product): void
+    {
+        if ($product->photo && ! $product->photos()->exists()) {
+            $product->photos()->create(['path' => $product->photo, 'sort_order' => 0]);
+        }
+    }
+
+    /**
+     * Append stored photo files and photo URLs to the end of a product's gallery.
+     *
+     * @param  array<int, string>  $photoPaths
+     * @param  array<int, string>  $photoUrls
+     */
+    private function attachPhotos(Product $product, array $photoPaths, array $photoUrls): void
+    {
+        $sortOrder = $product->photos()->count();
+
+        foreach ($photoPaths as $photoPath) {
+            $product->photos()->create(['path' => $photoPath, 'sort_order' => $sortOrder++]);
+        }
+
+        foreach ($photoUrls as $photoUrl) {
+            $product->photos()->create(['url' => $photoUrl, 'sort_order' => $sortOrder++]);
+        }
+    }
+
+    /**
+     * Create or reuse one product per distinct brand, model, storage and colour,
+     * then record the IMEIs of every variant card under its product. Every
+     * product gets the same gallery photos.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array<int, string>  $photoPaths
+     * @param  array<int, string>  $photoUrls
+     * @return array{units: int, products: int}
+     *
+     * @throws ValidationException when an IMEI is already registered to a unit.
+     */
+    private function registerVariants(array $validated, int $userId, array $photoPaths, array $photoUrls): array
+    {
+        $units = 0;
+        $groups = $this->groupVariantsByIdentity($validated['variants']);
+
+        foreach ($groups as $group) {
+            $product = Product::query()
+                ->matchingIdentity((int) $validated['brand_id'], $validated['model'], $group['storage'], $group['color'])
+                ->first();
+
+            if ($product === null) {
+                $product = ProductService::create([
+                    'name' => $validated['name'] ?? null,
+                    'brand_id' => (int) $validated['brand_id'],
+                    'model' => $validated['model'],
+                    'storage' => $group['storage'],
+                    'color' => $group['color'],
+                    'category_id' => $validated['category_id'] ?? null,
+                    'location_id' => $validated['location_id'] ?? null,
+                    'purchase_price' => $validated['purchase_price'] ?? null,
+                    'sale_price' => $validated['sale_price'] ?? null,
+                    'status' => $validated['status'],
+                    'note' => $validated['note'] ?? null,
+                    'barcode' => $validated['barcode'] ?? null,
+                    'photo' => $photoPaths[0] ?? null,
+                    'created_by' => $userId,
+                ], 0, $validated['unit'] ?? 'Pcs');
+            } else {
+                $this->backfillLegacyPhoto($product);
+
+                if ($product->photo === null && $photoPaths !== []) {
+                    $product->update(['photo' => $photoPaths[0]]);
+                }
+            }
+
+            $this->attachPhotos($product, $photoPaths, $photoUrls);
+
+            try {
+                $result = ProductUnitService::registerImeis($product, $product->location_id, $group['rows'], $userId);
+            } catch (ValidationException $exception) {
+                throw ValidationException::withMessages($this->remapImeiErrors($exception, $group['indexes']));
+            }
+
+            $units += $result['added'] + $result['filled'];
+        }
+
+        return ['units' => $units, 'products' => count($groups)];
+    }
+
+    /**
+     * Variant cards grouped by their storage and colour pair. Each group is one product.
+     *
+     * @param  array<int, array<string, mixed>>  $variants
+     * @return array<int, array{storage: ?string, color: ?string, rows: array<int, array{imei_1: ?string, imei_2: ?string}>, indexes: array<int, int>}>
+     */
+    private function groupVariantsByIdentity(array $variants): array
+    {
+        $variants = array_values($variants);
+        $normalizedRows = ProductUnitService::normalizeRows($variants);
+        $groups = [];
+
+        foreach ($variants as $index => $variant) {
+            $storage = $this->trimmedOrNull($variant['storage'] ?? null);
+            $color = $this->trimmedOrNull($variant['color'] ?? null);
+            $key = json_encode([mb_strtolower($storage ?? ''), mb_strtolower($color ?? '')]);
+
+            $groups[$key] ??= ['storage' => $storage, 'color' => $color, 'rows' => [], 'indexes' => []];
+            $groups[$key]['rows'][] = $normalizedRows[$index];
+            $groups[$key]['indexes'][] = $index;
+        }
+
+        return array_values($groups);
+    }
+
+    /**
+     * Point IMEI errors raised for a product's rows back at the variant card they came from.
+     *
+     * @param  array<int, int>  $variantIndexes  Original variant card index for each IMEI row of the product.
+     * @return array<string, array<int, string>>
+     */
+    private function remapImeiErrors(ValidationException $exception, array $variantIndexes): array
+    {
+        $errors = [];
+
+        foreach ($exception->errors() as $key => $messages) {
+            if (preg_match('/^imeis\.(\d+)\.(imei_[12])$/', (string) $key, $matches) === 1) {
+                $key = "variants.{$variantIndexes[(int) $matches[1]]}.{$matches[2]}";
+            }
+
+            $errors[$key] = $messages;
+        }
+
+        return $errors;
+    }
+
+    private function trimmedOrNull(mixed $value): ?string
+    {
+        $text = trim((string) $value);
+
+        return $text === '' ? null : $text;
     }
 }

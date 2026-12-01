@@ -256,7 +256,7 @@ class ProductRequestController extends Controller
                 return "Product request '{$locked->displayName()}' is no longer awaiting approval.";
             }
 
-            $duplicate = ProductService::duplicateMessage($locked->name, $locked->storage, $locked->color, $locked->barcode);
+            $duplicate = ProductService::duplicateMessage($locked->brand_id, (string) $locked->model, $locked->storage, $locked->color, $locked->barcode);
 
             if ($duplicate !== null) {
                 return "Product request '{$locked->displayName()}' cannot be approved: {$duplicate}";

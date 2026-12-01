@@ -24,6 +24,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
         'reference_no' => 'Reference No',
         'location' => 'Location',
         'supplier' => 'Supplier',
+        'products' => 'Products',
         'purchase_status' => 'Purchase Status',
         'payment_status' => 'Payment Status',
         'grand_total' => 'Grand Total',
@@ -54,7 +55,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
     public function collection(): Collection
     {
         $query = PurchaseOrder::query()
-            ->with(['supplier', 'location', 'creator'])
+            ->with(['supplier', 'location', 'creator', 'items.brand', 'items.product', 'items.unit.product'])
             ->when($this->search, fn ($q) => $q->search($this->search));
 
         // Strict branch isolation: exports honour the user's scope too.
@@ -83,6 +84,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
                 'order_date' => $order->order_date->format('d/m/Y H:i'),
                 'location' => $order->location?->name ?? '—',
                 'supplier' => $order->supplier?->name ?? '—',
+                'products' => $order->items->map(fn ($item) => $item->displayName())->implode(', ') ?: '—',
                 'purchase_status' => $order->purchase_status->label(),
                 'payment_status' => $order->payment_status->label(),
                 'grand_total' => Money::format($order->grand_total),

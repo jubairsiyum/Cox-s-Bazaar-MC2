@@ -13,8 +13,10 @@ use App\Http\Requests\StockTransfer\StoreStockTransferRequest;
 use App\Http\Requests\StockTransfer\UpdateStockTransferRequest;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\Setting;
 use App\Models\StockTransfer;
+use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\LocationScope;
@@ -23,6 +25,7 @@ use App\Services\PurchaseApprovalNotifier;
 use App\Services\StockRequestNotifier;
 use App\Services\StockService;
 use App\Services\StockTransferService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -127,7 +130,7 @@ class StockTransferController extends Controller
     public function store(StoreStockTransferRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $items = $validated['items'];
+        $items = StockTransferService::normalizeItems($validated['items']);
         $shipping = round((float) ($validated['shipping_charges'] ?? 0), 2);
 
         try {
@@ -144,7 +147,7 @@ class StockTransferController extends Controller
                     'created_by' => $request->user()->id,
                 ]);
 
-                StockTransferService::assertAvailableAtSource((int) $validated['from_location_id'], $items);
+                StockTransferService::assertAvailableAtSource((int) $validated['from_location_id'], $items, $transfer->id);
 
                 $this->saveItems($transfer, $items);
 
@@ -224,10 +227,10 @@ class StockTransferController extends Controller
                 $locked = StockTransfer::query()->whereKey($stockTransfer->id)->lockForUpdate()->firstOrFail();
                 $lockedFromStatus = StockTransferStatus::from((string) $locked->getRawOriginal('status'));
                 $itemsEditable = $locked->status === StockTransferStatus::Draft;
-                $items = $itemsEditable ? $validated['items'] : [];
+                $items = $itemsEditable ? StockTransferService::normalizeItems($validated['items']) : [];
 
                 if ($itemsEditable) {
-                    StockTransferService::assertAvailableAtSource((int) $validated['from_location_id'], $items);
+                    StockTransferService::assertAvailableAtSource((int) $validated['from_location_id'], $items, $locked->id);
 
                     $locked->items()->delete();
                     $this->saveItems($locked, $items);
@@ -328,10 +331,11 @@ class StockTransferController extends Controller
 
                 StockTransferService::assertAvailableAtSource(
                     (int) $locked->from_location_id,
-                    $locked->items()->orderBy('id')->get()
-                        ->map(fn ($item) => ['unit_id' => $item->unit_id, 'quantity' => $item->quantity])
+                    $locked->items()->orderBy('id')->with('productUnits')->get()
+                        ->map(fn (StockTransferItem $item) => $this->sourceCheckRow($item, (int) $item->quantity))
                         ->values()
-                        ->all()
+                        ->all(),
+                    $locked->id
                 );
 
                 $locked->update([
@@ -416,13 +420,14 @@ class StockTransferController extends Controller
                         return $this->dispatchRemainingAsChild($locked);
                     }
 
-                    $items = $locked->items()->orderBy('id')->get();
+                    $items = $locked->items()->orderBy('id')->with('productUnits')->get();
                     StockTransferService::assertAvailableAtSource(
                         (int) $locked->from_location_id,
-                        $items->map(fn ($item) => ['unit_id' => $item->unit_id, 'quantity' => $item->remainingToSendQty()])
+                        $items->map(fn (StockTransferItem $item) => $this->sourceCheckRow($item, $item->remainingToSendQty()))
                             ->filter(fn (array $row): bool => $row['quantity'] > 0)
                             ->values()
-                            ->all()
+                            ->all(),
+                        $locked->id
                     );
 
                     $locked->update([
@@ -444,10 +449,11 @@ class StockTransferController extends Controller
                 if ($lockedFromStatus === StockTransferStatus::Draft) {
                     StockTransferService::assertAvailableAtSource(
                         (int) $locked->from_location_id,
-                        $locked->items()->orderBy('id')->get()
-                            ->map(fn ($item) => ['unit_id' => $item->unit_id, 'quantity' => $item->quantity])
+                        $locked->items()->orderBy('id')->with('productUnits')->get()
+                            ->map(fn (StockTransferItem $item) => $this->sourceCheckRow($item, (int) $item->quantity))
                             ->values()
-                            ->all()
+                            ->all(),
+                        $locked->id
                     );
                 }
 
@@ -668,7 +674,7 @@ class StockTransferController extends Controller
                     $qty = (int) $line['quantity'];
                     $price = round((float) $line['unit_price'], 2);
 
-                    $shipment->items()->create([
+                    $childItem = $shipment->items()->create([
                         'unit_id' => $line['unit_id'],
                         'quantity' => $qty,
                         'requested_quantity' => $line['requested_quantity'],
@@ -677,6 +683,8 @@ class StockTransferController extends Controller
                         'unit_price' => $price,
                         'subtotal' => round($qty * $price, 2),
                     ]);
+
+                    StockTransferService::handOverProductUnits($line['item'], $childItem, $qty);
 
                     $line['item']->update([
                         'dispatched_quantity' => $line['item']->dispatchedQty() + $qty,
@@ -878,7 +886,7 @@ class StockTransferController extends Controller
      */
     private function dispatchRemainingAsChild(StockTransfer $parent): array
     {
-        $items = $parent->items()->orderBy('id')->get();
+        $items = $parent->items()->orderBy('id')->with('productUnits')->get();
         $remaining = $items
             ->map(fn ($item) => ['item' => $item, 'unit_id' => $item->unit_id, 'quantity' => $item->remainingToSendQty()])
             ->filter(fn (array $row): bool => $row['quantity'] > 0)
@@ -886,7 +894,8 @@ class StockTransferController extends Controller
 
         StockTransferService::assertAvailableAtSource(
             (int) $parent->from_location_id,
-            $remaining->map(fn (array $row): array => ['unit_id' => $row['unit_id'], 'quantity' => $row['quantity']])->all()
+            $remaining->map(fn (array $row): array => $this->sourceCheckRow($row['item'], $row['quantity']))->all(),
+            $parent->id
         );
 
         $shipment = StockTransfer::create([
@@ -912,7 +921,7 @@ class StockTransferController extends Controller
             $price = round((float) $parentItem->unit_price, 2);
             $subtotal = round($qty * $price, 2);
 
-            $shipment->items()->create([
+            $childItem = $shipment->items()->create([
                 'unit_id' => $parentItem->unit_id,
                 'quantity' => $qty,
                 'requested_quantity' => $parentItem->requestedQty(),
@@ -921,6 +930,8 @@ class StockTransferController extends Controller
                 'unit_price' => $price,
                 'subtotal' => $subtotal,
             ]);
+
+            StockTransferService::handOverProductUnits($parentItem, $childItem, $qty);
 
             $parentItem->update(['dispatched_quantity' => $parentItem->requestedQty()]);
             $total += $subtotal;
@@ -1004,6 +1015,8 @@ class StockTransferController extends Controller
                 $parentLine->update([
                     'dispatched_quantity' => max(0, $parentLine->dispatchedQty() - (int) $childItem->quantity),
                 ]);
+
+                StockTransferService::returnProductUnits($childItem, $parentLine);
             }
         }
 
@@ -1022,12 +1035,14 @@ class StockTransferController extends Controller
 
         $stockTransfer->load([
             'items.unit.product.brand',
+            'items.productUnits',
             'fromLocation',
             'toLocation',
             'creator',
             'approver',
             'parentRequest',
             'dispatches.items.unit.product',
+            'dispatches.items.productUnits',
             'dispatches.approver',
         ]);
 
@@ -1125,6 +1140,88 @@ class StockTransferController extends Controller
             ]);
 
         return response()->json(['success' => true, 'items' => $units]);
+    }
+
+    /**
+     * Search the in-stock IMEI units at a source location, grouped by product,
+     * so the exact units of a model can be picked for a transfer.
+     */
+    public function searchProductUnits(Request $request): JsonResponse
+    {
+        $this->authorize('create', StockTransfer::class);
+
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'from_location_id' => ['required', 'integer', 'exists:locations,id'],
+            'stock_transfer_id' => ['nullable', 'integer', 'exists:stock_transfers,id'],
+        ]);
+
+        $fromLocationId = (int) $validated['from_location_id'];
+        $this->abortUnlessAccessibleLocation($request, $fromLocationId);
+
+        $units = $this->transferableUnitsAt($fromLocationId, $validated['stock_transfer_id'] ?? null)
+            ->when(filled($validated['q'] ?? null), fn (Builder $query) => $this->matchingProductUnits($query, (string) $validated['q']))
+            ->with(['product.brand', 'product.stockRow', 'location:id,name'])
+            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'product_units.product_id'))
+            ->orderBy('product_units.id')
+            ->limit(200)
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'groups' => $units->groupBy('product_id')
+                ->map(fn ($group) => $this->presentProductUnitGroup(array_values($group->all())))
+                ->values()
+                ->all(),
+        ]);
+    }
+
+    /**
+     * Find one exact unit by IMEI at the source location, for typed or scanned entry.
+     */
+    public function lookupProductUnit(Request $request): JsonResponse
+    {
+        $this->authorize('create', StockTransfer::class);
+
+        $validated = $request->validate([
+            'imei' => ['required', 'string', 'max:30'],
+            'from_location_id' => ['required', 'integer', 'exists:locations,id'],
+            'stock_transfer_id' => ['nullable', 'integer', 'exists:stock_transfers,id'],
+        ]);
+
+        $fromLocationId = (int) $validated['from_location_id'];
+        $this->abortUnlessAccessibleLocation($request, $fromLocationId);
+
+        $imei = ProductUnit::normalizeImei($validated['imei']);
+
+        if ($imei === null) {
+            return response()->json(['success' => false, 'message' => 'Enter an IMEI to look up.'], 422);
+        }
+
+        $unit = ProductUnit::query()
+            ->with(['product.brand', 'product.stockRow', 'location:id,name'])
+            ->whereImei($imei)
+            ->first();
+
+        if ($unit === null) {
+            return response()->json(['success' => false, 'message' => "No unit with IMEI {$imei} was found."], 404);
+        }
+
+        $locationName = Location::query()->whereKey($fromLocationId)->value('name') ?? 'the source location';
+
+        if (! StockTransferService::isInStockAt($unit, $fromLocationId)) {
+            return response()->json(['success' => false, 'message' => "No in-stock unit with IMEI {$imei} at {$locationName}."], 422);
+        }
+
+        $isAvailable = $this->transferableUnitsAt($fromLocationId, $validated['stock_transfer_id'] ?? null)
+            ->whereKey($unit->id)
+            ->exists();
+
+        if (! $isAvailable) {
+            return response()->json(['success' => false, 'message' => "IMEI {$imei} is already in another open transfer."], 422);
+        }
+
+        return response()->json(['success' => true, 'unit' => $this->presentProductUnit($unit)]);
     }
 
     /**
@@ -1284,18 +1381,28 @@ class StockTransferController extends Controller
             ->keyBy('id');
 
         $stocks = StockService::scopedQuantitiesFor($units, Auth::user());
+        $productUnits = ProductUnit::query()
+            ->with('product')
+            ->whereKey(collect($rows)->flatMap(fn (array $row): array => array_map('intval', $row['product_unit_ids'] ?? []))->unique()->all())
+            ->get()
+            ->keyBy('id');
 
-        return collect($rows)->values()->map(function (array $row, int $index) use ($units, $stocks) {
+        return collect($rows)->values()->map(function (array $row, int $index) use ($units, $stocks, $productUnits) {
             $unit = $units->get((int) ($row['unit_id'] ?? 0));
+            $lineUnits = collect($row['product_unit_ids'] ?? [])
+                ->map(fn ($id) => $productUnits->get((int) $id))
+                ->filter()
+                ->values();
 
             return [
                 'unit_id' => (int) ($row['unit_id'] ?? 0),
                 'product_name' => $unit?->displayName() ?? 'Unknown product',
                 'unit' => $unit?->unit ?? '',
                 'stock' => $unit ? ($stocks[$unit->id] ?? 0) : null,
-                'quantity' => (int) ($row['quantity'] ?? 1),
+                'quantity' => $lineUnits->isNotEmpty() ? $lineUnits->count() : (int) ($row['quantity'] ?? 1),
                 'unit_price' => (float) ($row['unit_price'] ?? 0),
-                'error' => session('errors')?->first("items.{$index}.quantity"),
+                'product_units' => $lineUnits->map(fn (ProductUnit $productUnit) => $this->presentLineUnit($productUnit))->all(),
+                'error' => $this->lineError($index),
             ];
         })->all();
     }
@@ -1307,22 +1414,26 @@ class StockTransferController extends Controller
      */
     private function presentItems(StockTransfer $stockTransfer): array
     {
+        $stockTransfer->loadMissing('items.productUnits');
+
         $stocks = StockService::scopedQuantitiesFor($stockTransfer->items->pluck('unit')->filter(), Auth::user());
 
-        return $stockTransfer->items->map(fn ($item) => [
+        return $stockTransfer->items->map(fn (StockTransferItem $item) => [
             'unit_id' => (int) $item->unit_id,
             'product_name' => $item->unit?->displayName() ?? 'Unknown product',
             'unit' => $item->unit?->unit ?? '',
             'stock' => $stocks[(int) $item->unit_id] ?? null,
-            'quantity' => (int) $item->quantity,
+            'quantity' => $item->productUnits->isNotEmpty() ? $item->productUnits->count() : (int) $item->quantity,
             'unit_price' => (float) $item->unit_price,
+            'product_units' => $item->productUnits->map(fn (ProductUnit $productUnit) => $this->presentLineUnit($productUnit))->values()->all(),
         ])->values()->all();
     }
 
     /**
-     * Persist the line items of a transfer with computed subtotals.
+     * Persist the line items of a transfer with computed subtotals, and the
+     * exact IMEI units each line carries.
      *
-     * @param  array<int, array<string, mixed>>  $items
+     * @param  array<int|string, array<string, mixed>>  $items
      */
     private function saveItems(StockTransfer $transfer, array $items): void
     {
@@ -1330,13 +1441,179 @@ class StockTransferController extends Controller
             $quantity = (int) $item['quantity'];
             $unitPrice = round((float) $item['unit_price'], 2);
 
-            $transfer->items()->create([
+            $line = $transfer->items()->create([
                 'unit_id' => (int) $item['unit_id'],
                 'quantity' => $quantity,
                 'unit_price' => $unitPrice,
                 'subtotal' => round($quantity * $unitPrice, 2),
             ]);
+
+            if (! empty($item['product_unit_ids'])) {
+                $line->productUnits()->attach(array_map('intval', $item['product_unit_ids']));
+            }
         }
+    }
+
+    /**
+     * The source-stock check row for a stored line: the quantity it needs and
+     * the exact units it carries.
+     *
+     * @return array{unit_id: int, quantity: int, product_unit_ids: array<int, int>}
+     */
+    private function sourceCheckRow(StockTransferItem $item, int $quantity): array
+    {
+        return [
+            'unit_id' => (int) $item->unit_id,
+            'quantity' => $quantity,
+            'product_unit_ids' => $item->productUnits->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
+        ];
+    }
+
+    /**
+     * The IMEI unit as the transfer form and the lookup show it.
+     *
+     * @return array{id: int, imei_1: ?string, imei_2: ?string}
+     */
+    private function presentLineUnit(ProductUnit $productUnit): array
+    {
+        return [
+            'id' => (int) $productUnit->id,
+            'imei_1' => $productUnit->imei_1,
+            'imei_2' => $productUnit->imei_2,
+        ];
+    }
+
+    /**
+     * One exact unit as the search and lookup JSON describe it.
+     *
+     * @return array<string, mixed>
+     */
+    private function presentProductUnit(ProductUnit $unit): array
+    {
+        $product = $unit->product;
+
+        return [
+            'id' => (int) $unit->id,
+            'unit_id' => $product?->stockRow?->id,
+            'product_id' => (int) $unit->product_id,
+            'product_name' => $product?->name ?? 'Unknown product',
+            'brand' => $product?->brand?->name,
+            'model' => $product?->model,
+            'variant' => $this->variantLabel($product),
+            'unit' => $product?->stockRow?->unit ?? 'Pcs',
+            'purchase_price' => (float) ($product?->purchase_price ?? 0),
+            'imei_1' => $unit->imei_1,
+            'imei_2' => $unit->imei_2,
+            'status' => $unit->status->value,
+            'location_name' => $unit->location?->name ?? 'Central pool',
+        ];
+    }
+
+    /**
+     * The units of one product found by a search, with the product once.
+     *
+     * @param  array<int, ProductUnit>  $units
+     * @return array<string, mixed>
+     */
+    private function presentProductUnitGroup(array $units): array
+    {
+        $product = $this->presentProductUnit($units[0]);
+
+        return [
+            'product_id' => $product['product_id'],
+            'unit_id' => $product['unit_id'],
+            'product_name' => $product['product_name'],
+            'brand' => $product['brand'],
+            'model' => $product['model'],
+            'variant' => $product['variant'],
+            'unit' => $product['unit'],
+            'purchase_price' => $product['purchase_price'],
+            'available_count' => count($units),
+            'units' => array_map(fn (ProductUnit $unit): array => [
+                'id' => (int) $unit->id,
+                'imei_1' => $unit->imei_1,
+                'imei_2' => $unit->imei_2,
+                'status' => $unit->status->value,
+                'location_name' => $unit->location?->name ?? 'Central pool',
+            ], $units),
+        ];
+    }
+
+    /**
+     * Human-readable storage / colour of a product, or an empty string.
+     */
+    private function variantLabel(?Product $product): string
+    {
+        return collect([$product?->storage, $product?->color])->filter()->implode(' / ');
+    }
+
+    /**
+     * Units that can be picked for a transfer from a location: in stock there
+     * and not held by another open transfer (the given transfer excepted). The
+     * unassigned central pool counts only for the Main Warehouse.
+     */
+    private function transferableUnitsAt(int $fromLocationId, ?int $stockTransferId): Builder
+    {
+        return StockTransferService::whereNotInOpenTransfer(
+            ProductUnit::query()
+                ->inStock()
+                ->where(fn (Builder $query) => $query
+                    ->where('product_units.location_id', $fromLocationId)
+                    ->when(
+                        StockService::holdsCentralPool($fromLocationId),
+                        fn (Builder $central) => $central->orWhereNull('product_units.location_id')
+                    )),
+            $stockTransferId
+        );
+    }
+
+    /**
+     * Free text over IMEIs and product identity. An IMEI fragment matches any
+     * IMEI; otherwise every word must match the name, model, storage, colour or brand.
+     */
+    private function matchingProductUnits(Builder $query, string $term): Builder
+    {
+        $imei = ProductUnit::normalizeImei($term);
+        $words = array_values(array_filter(preg_split('/\s+/', trim($term)) ?: []));
+
+        return $query->where(function (Builder $outer) use ($imei, $words): void {
+            if ($imei !== null && ctype_digit($imei)) {
+                $outer->orWhere(fn (Builder $imeis) => $imeis
+                    ->where('product_units.imei_1', 'like', "%{$imei}%")
+                    ->orWhere('product_units.imei_2', 'like', "%{$imei}%"));
+            }
+
+            $outer->orWhere(function (Builder $products) use ($words): void {
+                foreach ($words as $word) {
+                    $products->whereHas('product', fn (Builder $product) => $product->where(fn (Builder $fields) => $fields
+                        ->where('name', 'like', "%{$word}%")
+                        ->orWhere('model', 'like', "%{$word}%")
+                        ->orWhere('storage', 'like', "%{$word}%")
+                        ->orWhere('color', 'like', "%{$word}%")
+                        ->orWhereHas('brand', fn (Builder $brand) => $brand->where('name', 'like', "%{$word}%"))));
+                }
+            });
+        });
+    }
+
+    /**
+     * Only accounts with access to a location may pick its stock.
+     */
+    private function abortUnlessAccessibleLocation(Request $request, int $locationId): void
+    {
+        abort_unless(LocationScope::canAccess($request->user(), $locationId), 403, 'You may only transfer stock from your own location.');
+    }
+
+    /**
+     * The first validation message for a submitted line, if any.
+     */
+    private function lineError(int $index): ?string
+    {
+        $errors = session('errors');
+
+        return $errors?->first("items.{$index}.quantity")
+            ?: $errors?->first("items.{$index}.product_unit_ids")
+            ?: null;
     }
 
     /**

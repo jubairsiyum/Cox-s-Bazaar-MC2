@@ -64,7 +64,7 @@ function bellPlaceOrder(User $branchUser, Supplier $supplier, Location $location
             'tax_rate' => 5,
             'paid_amount' => 0,
             'items' => [
-                ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+                ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
             ],
         ])->assertRedirect(route('purchase-invoices.index'));
 
