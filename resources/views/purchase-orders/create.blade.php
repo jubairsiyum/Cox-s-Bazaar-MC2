@@ -18,18 +18,18 @@
                 <span class="text-muted/60">/</span>
                 <a href="{{ route('purchase-invoices.index') }}" class="hover:text-brand-500 transition-colors">Purchase Invoices</a>
                 <span class="text-muted/60">/</span>
-                <span class="font-medium text-ink">New Purchase Order</span>
+                <span class="font-medium text-ink">New Purchase Receipt</span>
             </nav>
 
             <div class="flex items-center gap-3 flex-wrap">
-                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">New Purchase Order</h1>
-                <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20">
-                    <span class="size-1.5 rounded-full bg-brand-500"></span>
-                    Draft Entry
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">New Purchase Receipt</h1>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-3 py-1 text-xs font-semibold text-success ring-1 ring-success/20">
+                    <span class="size-1.5 rounded-full bg-success"></span>
+                    Received
                 </span>
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
-                Create a supplier purchase order, add products by brand, model and variant, configure purchase tax, and record any upfront payment.
+                Record products received from a supplier. They are added to stock immediately. Invoice and pay for them from the Supplier Due section.
             </p>
         </div>
 

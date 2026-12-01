@@ -1,9 +1,7 @@
 @php
 use App\Helpers\MenuHelper;
-$isSupplierPortal = auth()->user()?->isSupplierPortalUser() ?? false;
 $sidebarUnreadCount = \App\Services\NotificationService::unreadCountFor(auth()->user());
-$sidebarUnreadBadge = $sidebarUnreadCount > 0 ? ($sidebarUnreadCount > 99 ? '99+' : (string) $sidebarUnreadCount) : null;
-$menuGroups = $isSupplierPortal ? MenuHelper::getSupplierPortalGroups($sidebarUnreadBadge) : MenuHelper::getMenuGroups();
+$menuGroups = MenuHelper::getMenuGroups();
 
 // Realign navigation for intuitive ERP UX:
 // 1. "Inventory" holds operational product & stock items (Products, Stocks, Transfers, Adjustments, Branches)
@@ -11,7 +9,7 @@ $menuGroups = $isSupplierPortal ? MenuHelper::getSupplierPortalGroups($sidebarUn
 // 3. "Notifications" is nested under "Administration"
 // 4. Order sections logically: Operations -> Logistics & Partners -> Finance & Reports -> Master Data & Administration
 foreach ($menuGroups as &$groupRef) {
-  if (($groupRef['title'] ?? '') !== 'Menu' || empty($groupRef['items']) || $isSupplierPortal) {
+  if (($groupRef['title'] ?? '') !== 'Menu' || empty($groupRef['items'])) {
     continue;
   }
 
@@ -369,7 +367,7 @@ foreach ($menuGroups as $gIdx => $g) {
 
   {{-- Brand Logo --}}
   <div class="shrink-0 min-h-[2.75rem]">
-    <a href="{{ route($isSupplierPortal ? 'suppliers.my-profile' : 'dashboard') }}"
+    <a href="{{ route('dashboard') }}"
       class="erp-sidebar-brand-link flex items-center min-w-0 pt-1 gap-3 px-2"
       :class="isRailVisible() ? 'gap-3 px-2' : 'lg:justify-center px-0'">
       <img src="{{ asset('cmc2-logo.jpeg') }}" alt="{{ config('app.name') }}"
@@ -526,7 +524,7 @@ foreach ($menuGroups as $gIdx => $g) {
             @endif
           </li>
           @endforeach
-          @if ($menuGroup['title'] === 'Menu' && ! $isSupplierPortal)
+          @if ($menuGroup['title'] === 'Menu')
           @hasSection('sidebar_sections')
           @yield('sidebar_sections')
           @endif

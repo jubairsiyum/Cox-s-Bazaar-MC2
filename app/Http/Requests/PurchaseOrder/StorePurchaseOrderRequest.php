@@ -4,37 +4,22 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\PurchaseOrder;
 
-use App\Enums\PurchaseStatus;
 use App\Models\PurchaseOrder;
 use App\Services\LocationScope;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
+/**
+ * A received purchase: the products the branch took in from a supplier. Stock
+ * is added on save. Payment is not part of the receipt; it is recorded on the
+ * supplier invoice generated from these products in the Supplier Due section.
+ */
 class StorePurchaseOrderRequest extends FormRequest
 {
     public function authorize(): bool
     {
         return $this->user()?->can('create', PurchaseOrder::class) ?? false;
-    }
-
-    /**
-     * Receiving statuses selectable at entry time: "Ordered" places the order
-     * with the supplier (the manager side then displays "Pending" until the
-     * supplier accepts) and "Received" is a direct receipt of goods already
-     * taken. "Pending" is a system-driven display state, "Cancelled" a
-     * lifecycle end state (edit / delete) — neither is an entry state, and
-     * "Partially Received" does not exist because receipts are posted for
-     * whole orders.
-     *
-     * @return array<string>
-     */
-    public static function entryStatuses(): array
-    {
-        return [
-            PurchaseStatus::Ordered->value,
-            PurchaseStatus::Received->value,
-        ];
     }
 
     /**
@@ -47,9 +32,7 @@ class StorePurchaseOrderRequest extends FormRequest
             'reference_no' => ['nullable', 'string', 'max:50', Rule::unique('purchase_orders', 'reference_no')->whereNull('deleted_at')],
             'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
             'location_id' => ['required', 'integer', 'exists:locations,id', $this->accessibleLocationRule()],
-            'purchase_status' => ['required', Rule::in(self::entryStatuses())],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'paid_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'document' => ['nullable', 'file', 'max:5120', 'mimes:pdf,csv,zip,doc,docx,jpeg,jpg,png'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['nullable', 'integer', 'exists:products,id'],
@@ -87,9 +70,7 @@ class StorePurchaseOrderRequest extends FormRequest
             'reference_no' => 'Reference No',
             'supplier_id' => 'Supplier',
             'location_id' => 'Business Location',
-            'purchase_status' => 'Purchase Status',
             'tax_rate' => 'Purchase Tax',
-            'paid_amount' => 'Amount Paid',
             'document' => 'Attach Document',
             'items' => 'Products',
             'items.*.product_id' => 'Product',

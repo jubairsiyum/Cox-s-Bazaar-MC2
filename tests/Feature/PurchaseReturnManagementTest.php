@@ -321,10 +321,9 @@ it('sends no approval notifications to staff anywhere in the return flow', funct
     $otherLegacy = legacyPendingReturn($order);
     $this->patch(route('purchase-returns.reject', $otherLegacy))->assertRedirect(route('purchase-returns.index'));
 
-    // The only alerts are the supplier's credit notices: the submitted return
-    // and the approved legacy return. The rejected one moves no credit.
+    // Suppliers have no portal, so no credit notices are sent either.
     Notification::assertNotSentTo($manager, GenericDatabaseNotification::class);
-    Notification::assertSentTimes(GenericDatabaseNotification::class, 2);
+    Notification::assertNothingSent();
 });
 
 it('completes a legacy pending return through the cleanup action', function () {

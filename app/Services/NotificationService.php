@@ -78,7 +78,7 @@ class NotificationService
      */
     public static function scopeFor($query, ?User $user)
     {
-        if ($user === null || BranchScope::isUnrestricted($user) || $user->isSupplierPortalUser()) {
+        if ($user === null || BranchScope::isUnrestricted($user)) {
             return $query;
         }
 

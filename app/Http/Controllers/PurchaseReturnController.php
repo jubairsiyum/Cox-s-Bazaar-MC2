@@ -18,8 +18,6 @@ use App\Models\User;
 use App\Services\AuditService;
 use App\Services\LocationScope;
 use App\Services\PurchaseReturnService;
-use App\Services\SupplierNotifier;
-use App\Services\SupplierScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -69,7 +67,7 @@ class PurchaseReturnController extends Controller
             'sort' => $sort,
             'direction' => $direction,
             'totals' => $this->totals($request),
-            'suppliers' => SupplierScope::scopeQuery(Supplier::query(), $request->user(), 'id')->orderBy('name')->get(['id', 'name']),
+            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
             'locations' => Location::query()->active()->orderBy('name')->get(['id', 'name']),
         ]);
     }
@@ -134,9 +132,7 @@ class PurchaseReturnController extends Controller
                 // The return takes effect on submission: stock leaves and the
                 // supplier return due registers immediately.
                 PurchaseReturnService::syncStock($return, []);
-                $creditChange = PurchaseReturnService::applySupplierDue($return);
-
-                SupplierNotifier::returnCreditChanged($return, $creditChange, $request->user());
+                PurchaseReturnService::applySupplierDue($return);
 
                 return $return;
             });
@@ -229,9 +225,7 @@ class PurchaseReturnController extends Controller
                 // Stock and supplier dues only move for applied returns.
                 if ($wasApproved) {
                     PurchaseReturnService::syncStock($purchaseReturn, $originalQuantities);
-                    $creditChange = PurchaseReturnService::applySupplierDue($purchaseReturn, $original);
-
-                    SupplierNotifier::returnCreditChanged($purchaseReturn, $creditChange, $request->user());
+                    PurchaseReturnService::applySupplierDue($purchaseReturn, $original);
                 }
             });
         } catch (InsufficientStockException $e) {
@@ -256,8 +250,8 @@ class PurchaseReturnController extends Controller
         $originalQuantities = $purchaseReturn->items->pluck('quantity', 'unit_id')->all();
         $wasApproved = $purchaseReturn->approval_status === ApprovalStatus::Approved;
 
-        DB::transaction(function () use ($purchaseReturn, $originalQuantities, $wasApproved, $request) {
-            $creditChange = PurchaseReturnService::releaseSupplierDue($purchaseReturn);
+        DB::transaction(function () use ($purchaseReturn, $originalQuantities, $wasApproved) {
+            PurchaseReturnService::releaseSupplierDue($purchaseReturn);
 
             if ($purchaseReturn->document) {
                 Storage::disk('public')->delete($purchaseReturn->document);
@@ -270,8 +264,6 @@ class PurchaseReturnController extends Controller
             if ($wasApproved) {
                 PurchaseReturnService::syncStock($purchaseReturn, $originalQuantities);
             }
-
-            SupplierNotifier::returnCreditChanged($purchaseReturn, $creditChange, $request->user());
         });
 
         AuditService::deleted($purchaseReturn, "Purchase return '{$purchaseReturn->reference_no}' deleted.");
@@ -307,9 +299,7 @@ class PurchaseReturnController extends Controller
                 ]);
 
                 PurchaseReturnService::syncStock($purchaseReturn, []);
-                $creditChange = PurchaseReturnService::applySupplierDue($purchaseReturn, $original);
-
-                SupplierNotifier::returnCreditChanged($purchaseReturn, $creditChange);
+                PurchaseReturnService::applySupplierDue($purchaseReturn, $original);
             });
         } catch (InsufficientStockException $e) {
             return back()->with('error', $e->getMessage());
@@ -360,8 +350,6 @@ class PurchaseReturnController extends Controller
 
         $supplierId = (int) $request->input('supplier_id');
 
-        abort_unless(SupplierScope::canAccess($request->user(), $supplierId), 403);
-
         return response()->json([
             'success' => true,
             'purchases' => $this->supplierPurchasesList($supplierId ?: null, $request->user()),
@@ -379,7 +367,6 @@ class PurchaseReturnController extends Controller
 
         if ($order === null
             || ! LocationScope::canAccess($request->user(), $order->location_id)
-            || ! SupplierScope::canAccess($request->user(), $order->supplier_id)
         ) {
             return response()->json(['success' => false, 'message' => 'Purchase not found.'], 404);
         }
@@ -550,7 +537,7 @@ class PurchaseReturnController extends Controller
             ->when($request->filled('date_from'), fn ($q) => $q->whereDate('return_date', '>=', $request->string('date_from')->toString()))
             ->when($request->filled('date_to'), fn ($q) => $q->whereDate('return_date', '<=', $request->string('date_to')->toString()));
 
-        $query = SupplierScope::scopeQuery(LocationScope::scopeQuery($query, $request->user()), $request->user());
+        $query = LocationScope::scopeQuery($query, $request->user());
 
         return $query->when($request->filled('location_id') && ! LocationScope::isRestricted($request->user()), fn ($q) => $q->where('location_id', (int) $request->input('location_id')));
     }

@@ -45,7 +45,6 @@
             'user' => $user,
             'roles' => $roles,
             'locations' => $locations,
-            'supplierOptions' => $supplierOptions,
         ])
     </form>
 </div>

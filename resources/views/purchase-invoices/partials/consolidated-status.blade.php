@@ -1,15 +1,15 @@
 {{--
-    Single consolidated status badge for a purchase invoice.
-
-    The manager-facing state machine (PurchaseOrder::managerDisplayStatus())
-    is rendered here: "Pending" while a placed order still awaits the
-    supplier's acceptance, "Ordered" once accepted, "Received" once the goods
-    are received and "Cancelled" when reversed. The approval
-    branches remain only for legacy rows created before purchases took effect
-    at creation: "Rejected" for a refused approval and "Awaiting Approval"
-    while a legacy sign-off is still pending.
+    Invoicing badge for a purchase receipt (PurchaseOrder::invoicingDisplayStatus()).
+    "Not Invoiced" until its product lines are put on a supplier invoice,
+    "Partly Invoiced" while some are, "Invoiced" once all are, and "Cancelled"
+    for cancelled receipts.
 --}}
 @php
-    [$status, $label] = $order->managerDisplayStatus();
+    [$invoicingKey, $invoicingLabel] = $order->invoicingDisplayStatus();
+    $invoicingBadgeStatus = match ($invoicingKey) {
+        'invoiced' => 'completed',
+        'partial' => 'partial',
+        default => $invoicingKey,
+    };
 @endphp
-<x-status-badge :status="$status" :label="$label" />
+<x-status-badge :status="$invoicingBadgeStatus" :label="$invoicingLabel" />

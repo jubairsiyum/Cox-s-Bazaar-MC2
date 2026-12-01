@@ -1,15 +1,12 @@
 @php
     $isEdit = $order->exists;
     $dateValue = old('order_date', $isEdit ? $order->order_date->format('Y-m-d\TH:i') : now()->format('Y-m-d\TH:i'));
-    $statusValue = old('purchase_status', $order->purchase_status?->value ?? \App\Enums\PurchaseStatus::Received->value);
     $taxRateValue = (float) old('tax_rate', $isEdit ? $order->tax_rate : 0);
-    $paidValue = (float) old('paid_amount', $isEdit ? $order->paid_amount : 0);
 @endphp
 
 <div x-data="purchaseOrderForm({
         items: @js($items),
-        taxRate: {{ $taxRateValue }},
-        paidAmount: {{ $paidValue }}
+        taxRate: {{ $taxRateValue }}
     })" class="space-y-6">
 
     {{-- Validation Errors Alert --}}
@@ -39,7 +36,7 @@
             </div>
             <div>
                 <h2 class="text-base sm:text-lg font-bold text-ink">Order Details</h2>
-                <p class="text-xs text-muted">Assign the supplier, destination location, reference number, and order status.</p>
+                <p class="text-xs text-muted">Assign the supplier, receiving location, and reference number.</p>
             </div>
         </div>
 
@@ -123,28 +120,7 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5 pt-5 border-t border-line">
-            <div>
-                <label for="purchase_status" class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                    <span>Purchase Status<span class="text-danger">*</span></span>
-                    <span title="Line items are frozen once the order is received."
-                          class="inline-flex size-4 items-center justify-center rounded-full bg-brand-500/15 text-brand-500 text-[10px] font-bold cursor-help">i</span>
-                </label>
-                <select id="purchase_status" name="purchase_status" required
-                        class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('purchase_status') border-danger @enderror">
-                    <option value="">Please Select</option>
-                    @foreach($statuses as $value => $label)
-                        <option value="{{ $value }}" @selected($statusValue === $value)>{{ $label }}</option>
-                    @endforeach
-                </select>
-                <p class="mt-1.5 text-xs text-muted">
-                    "Ordered" places the order with the supplier — it displays as "Pending" on the purchase list until the supplier accepts it. "Received" is a direct receipt of goods already taken and posts stock right away. Full payment or the supplier's delivery confirmation flips an ordered purchase to "Received" automatically.
-                </p>
-                @error('purchase_status')
-                    <p class="mt-1.5 text-xs font-medium text-danger">{{ $message }}</p>
-                @enderror
-            </div>
-
-            <div>
+            <div class="lg:col-span-2">
                 <label for="document" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                     Attach Document
                 </label>
@@ -177,12 +153,12 @@
                     <x-icon name="box" class="size-5" />
                 </div>
                 <div>
-                    <h2 class="text-base sm:text-lg font-bold text-ink">Products to Order</h2>
+                    <h2 class="text-base sm:text-lg font-bold text-ink">Products Received</h2>
                     <p class="text-xs text-muted">
                         @if($itemsEditable)
-                            Type the brand, model and variant of each product. A product that is not in the catalog yet is created when the order is received.
+                            Type the brand, model and variant of each product received. A product that is not in the catalog yet is created automatically, and its units are added to stock as soon as you save.
                         @else
-                            Line items are locked because this purchase order has already been received.
+                            Line items are locked once a receipt is saved. Products are already in stock.
                         @endif
                     </p>
                 </div>
@@ -325,9 +301,9 @@
                 <p class="text-sm font-bold text-ink">No products added yet</p>
                 <p class="text-xs text-muted mt-1 leading-relaxed">
                     @if($itemsEditable)
-                        Use "Add Product" above to add a line with the brand, model and variant you are ordering.
+                        Use "Add Product" above to add each product you received, with its brand, model and variant.
                     @else
-                        No products on this purchase order.
+                        No products on this purchase receipt.
                     @endif
                 </p>
             </div>
@@ -355,13 +331,13 @@
                 <x-icon name="wallet" class="size-5" />
             </div>
             <div>
-                <h2 class="text-base sm:text-lg font-bold text-ink">Financial Summary &amp; Payment</h2>
-                <p class="text-xs text-muted">Configure applicable purchase tax and record initial or updated supplier payments.</p>
+                <h2 class="text-base sm:text-lg font-bold text-ink">Tax &amp; Totals</h2>
+                <p class="text-xs text-muted">Configure applicable purchase tax. This receipt is invoiced and paid from the Supplier Due section.</p>
             </div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {{-- Left: Tax & Payment Inputs --}}
+            {{-- Left: Tax Input --}}
             <div class="lg:col-span-7 space-y-5">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
@@ -376,56 +352,15 @@
                             <option value="10">10%</option>
                             <option value="15">15%</option>
                         </select>
-                        <p class="mt-1.5 text-xs text-muted">Applied automatically on the order subtotal.</p>
+                        <p class="mt-1.5 text-xs text-muted">Applied automatically on the receipt subtotal.</p>
                     </div>
-
-                    <div>
-                        <label for="paid_amount" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                            Amount Paid
-                        </label>
-                        <div class="relative flex items-center">
-                            <span class="absolute left-3.5 text-sm font-bold text-muted pointer-events-none">৳</span>
-                            <input type="number" id="paid_amount" name="paid_amount" step="0.01" min="0"
-                                   x-model.number="paidAmount"
-                                   value="{{ $paidValue }}"
-                                   class="w-full rounded-xl border border-line bg-surface pl-8 pr-3.5 py-2.5 text-sm font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('paid_amount') border-danger @enderror">
-                        </div>
-                        @error('paid_amount')
-                            <p class="mt-1.5 text-xs font-medium text-danger">{{ $message }}</p>
-                        @enderror
-                        <p class="mt-1.5 text-xs text-muted">Leave at 0 if nothing has been paid yet.</p>
-                    </div>
-                </div>
-
-                {{-- Quick Payment Fill Helpers --}}
-                <div class="flex flex-wrap items-center gap-2 pt-1">
-                    <span class="text-xs font-medium text-muted">Quick fill payment:</span>
-                    <button type="button" @click="paidAmount = Number(grandTotal.toFixed(2))"
-                            class="rounded-full border border-line bg-soft px-3 py-1 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors cursor-pointer">
-                        Pay Full
-                    </button>
-                    <button type="button" @click="paidAmount = Number((grandTotal / 2).toFixed(2))"
-                            class="rounded-full border border-line bg-soft px-3 py-1 text-xs font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors cursor-pointer">
-                        50% Deposit
-                    </button>
-                    <button type="button" @click="paidAmount = 0"
-                            class="rounded-full border border-line bg-soft px-3 py-1 text-xs font-semibold text-muted hover:text-ink transition-colors cursor-pointer">
-                        Clear (Due)
-                    </button>
                 </div>
             </div>
 
             {{-- Right: Live Grand Total Highlight Panel --}}
             <div class="lg:col-span-5 rounded-2xl border border-brand-500/20 bg-soft/60 p-5 space-y-3">
                 <div class="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted">
-                    <span>Order Summary</span>
-                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                          :class="{
-                              'bg-success/15 text-success': paymentDue === 0 && grandTotal > 0,
-                              'bg-brand-500/15 text-brand-500': paidAmount > 0 && paymentDue > 0,
-                              'bg-warning/15 text-warning': paidAmount <= 0 || grandTotal === 0
-                          }"
-                          x-text="grandTotal === 0 ? 'Awaiting Items' : (paymentDue === 0 ? 'Paid in Full' : (paidAmount > 0 ? 'Partial Payment' : 'Payment Due'))"></span>
+                    <span>Receipt Summary</span>
                 </div>
 
                 <div class="space-y-2 pt-1 text-sm">
@@ -443,19 +378,6 @@
                     <span class="text-sm font-bold text-ink">Grand Total</span>
                     <span class="text-2xl font-extrabold tracking-tight text-brand-500 tabular-nums" x-text="formatMoney(grandTotal)"></span>
                 </div>
-
-                <div class="pt-2 border-t border-line/70 space-y-1.5 text-sm">
-                    <div class="flex items-center justify-between text-muted">
-                        <span>Amount Paid</span>
-                        <span class="font-semibold text-success tabular-nums" x-text="formatMoney(paidAmount)"></span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="font-semibold text-ink">Payment Due</span>
-                        <span class="font-bold tabular-nums"
-                              :class="paymentDue > 0 ? 'text-danger' : 'text-success'"
-                              x-text="formatMoney(paymentDue)"></span>
-                    </div>
-                </div>
             </div>
         </div>
 
@@ -463,9 +385,9 @@
         <div class="mt-6 pt-5 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <p class="text-xs text-muted">
                 @if($isEdit)
-                    Saving updates the purchase invoice record and recalculates supplier balances where applicable.
+                    Saving updates the purchase receipt header only. Products and payments are not changed here.
                 @else
-                    A "Received" purchase takes effect immediately and its products are added to stock as pending IMEI units. "Pending" / "Ordered" purchases do so once they are marked Received.
+                    Products are received and added to stock as pending IMEI units as soon as you save. Invoices and payments for this receipt are handled from the Supplier Due section.
                 @endif
             </p>
             <div class="flex items-center justify-end gap-2.5">
@@ -476,7 +398,7 @@
                 <button type="submit"
                         class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 px-6 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm transition-colors cursor-pointer">
                     <x-icon name="check" class="size-4" />
-                    <span>{{ $isEdit ? 'Save Changes' : 'Save Purchase Order' }}</span>
+                    <span>{{ $isEdit ? 'Save Changes' : 'Save Receipt' }}</span>
                 </button>
             </div>
         </div>
@@ -488,7 +410,6 @@ function purchaseOrderForm(state) {
     return {
         items: state.items || [],
         taxRate: parseFloat(state.taxRate) || 0,
-        paidAmount: parseFloat(state.paidAmount) || 0,
 
         formatMoney(value) {
             if (typeof window.formatBDT === 'function') {
@@ -537,10 +458,6 @@ function purchaseOrderForm(state) {
 
         get grandTotal() {
             return this.itemsTotal + this.taxAmount;
-        },
-
-        get paymentDue() {
-            return Math.max(0, this.grandTotal - (parseFloat(this.paidAmount) || 0));
         }
     };
 }

@@ -25,7 +25,6 @@ class BranchTargetController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        abort_if($user->isSupplierPortalUser(), 403);
 
         $isSuperAdmin = $user->isSuperAdmin();
 

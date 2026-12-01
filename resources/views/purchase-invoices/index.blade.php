@@ -10,7 +10,6 @@
         'supplier_id' => request('supplier_id'),
         'location_id' => request('location_id'),
         'purchase_status' => request('purchase_status'),
-        'payment_status' => request('payment_status'),
         'date_from' => request('date_from'),
         'date_to' => request('date_to'),
     ], fn ($value) => $value !== null && $value !== '');
@@ -19,7 +18,6 @@
         request('supplier_id'),
         request('location_id'),
         request('purchase_status'),
-        request('payment_status'),
         request('date_from'),
         request('date_to'),
     ], fn ($value) => $value !== null && $value !== ''));
@@ -31,13 +29,8 @@
     ])));
 
     $totalGrand = (float) ($totals['grand_total'] ?? 0);
-    $totalDue = (float) ($totals['payment_due'] ?? 0);
-    $totalPaid = max(0, round($totalGrand - $totalDue, 2));
-    $paidRatioPct = $totalGrand > 0 ? min(100, (int) round(($totalPaid / $totalGrand) * 100)) : 0;
-
-    $legacyPendingCount = \App\Services\LocationScope::scopeQuery(\App\Models\PurchaseOrder::query(), auth()->user())
-        ->where('approval_status', \App\Enums\ApprovalStatus::Pending)
-        ->count();
+    $totalReceipts = (int) ($totals['total'] ?? 0);
+    $notInvoicedCount = (int) ($totals['not_invoiced'] ?? 0);
 @endphp
 
 <div x-data="purchaseInvoicesPage(@js([
@@ -63,17 +56,11 @@
                 <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Purchase Invoices</h1>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
                     <span class="size-1.5 rounded-full bg-brand-500"></span>
-                    {{ number_format($orders->total()) }} {{ Str::plural('invoice', $orders->total()) }}
+                    {{ number_format($orders->total()) }} {{ Str::plural('receipt', $orders->total()) }}
                 </span>
-                @if($legacyPendingCount > 0)
-                    <span class="inline-flex items-center gap-1.5 rounded-full bg-warning/10 px-3 py-1 text-xs font-semibold text-warning ring-1 ring-warning/20 tabular-nums">
-                        <x-icon name="alert-triangle" class="size-3.5" />
-                        <span>{{ number_format($legacyPendingCount) }} awaiting {{ Str::plural('completion', $legacyPendingCount) }}</span>
-                    </span>
-                @endif
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
-                All purchase records in one place — track supplier payables, stock receipts, and payment status.
+                Products received from suppliers and added to stock. Invoice and pay for them from the Supplier Due section.
             </p>
         </div>
 
@@ -93,7 +80,7 @@
                 <a href="{{ route('purchase-orders.create') }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm transition-colors">
                     <x-icon name="plus" class="size-4" />
-                    <span>Add Purchase Order</span>
+                    <span>Add Purchase Receipt</span>
                 </a>
             @endcan
         </div>
@@ -101,7 +88,7 @@
 
     {{-- 4-Card Financial KPI Strip --}}
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {{-- KPI 1: Total Purchases --}}
+        {{-- KPI 1: Total Receipts --}}
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
             <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
@@ -116,72 +103,63 @@
             </div>
             <div class="mt-3 flex items-center gap-2 text-xs text-muted">
                 <span class="inline-flex items-center rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-semibold text-brand-500 tabular-nums">
-                    {{ number_format($orders->total()) }} {{ Str::plural('order', $orders->total()) }}
+                    {{ number_format($totalReceipts) }} {{ Str::plural('receipt', $totalReceipts) }}
                 </span>
                 <span>{{ $activeFilterCount > 0 ? 'filtered total' : 'across register' }}</span>
             </div>
         </div>
 
-        {{-- KPI 2: Total Paid --}}
+        {{-- KPI 2: Not Invoiced --}}
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
             <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Total Paid</span>
-                    <p class="text-2xl font-bold tracking-tight text-success mt-1.5 tabular-nums truncate" title="{{ \App\Helpers\Money::format($totalPaid) }}">
-                        {{ \App\Helpers\Money::format($totalPaid) }}
+                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Not Invoiced</span>
+                    <p class="text-2xl sm:text-3xl font-bold tracking-tight {{ $notInvoicedCount > 0 ? 'text-warning' : 'text-ink' }} mt-1.5 tabular-nums">
+                        {{ number_format($notInvoicedCount) }}
                     </p>
                 </div>
-                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
-                    <x-icon name="check" class="size-5" />
-                </div>
-            </div>
-            <div class="mt-3 space-y-1.5">
-                <div class="h-1.5 w-full rounded-full bg-soft overflow-hidden">
-                    <div class="h-full rounded-full bg-success transition-all duration-500" style="width: {{ $paidRatioPct }}%;"></div>
-                </div>
-                <p class="text-xs text-muted tabular-nums">
-                    <strong class="text-ink font-semibold">{{ $totals['paid'] }}</strong> paid ·
-                    <strong class="text-ink font-semibold">{{ $totals['partial'] }}</strong> partial ({{ $paidRatioPct }}%)
-                </p>
-            </div>
-        </div>
-
-        {{-- KPI 3: Total Due --}}
-        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Total Due</span>
-                    <p class="text-2xl font-bold tracking-tight {{ $totalDue > 0 ? 'text-danger' : 'text-ink' }} mt-1.5 tabular-nums truncate" title="{{ \App\Helpers\Money::format($totalDue) }}">
-                        {{ \App\Helpers\Money::format($totalDue) }}
-                    </p>
-                </div>
-                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl {{ $totalDue > 0 ? 'bg-danger/10 text-danger ring-1 ring-danger/20' : 'bg-success/10 text-success ring-1 ring-success/20' }}">
-                    <x-icon name="wallet" class="size-5" />
-                </div>
-            </div>
-            <div class="mt-3 flex items-center gap-2 text-xs text-muted">
-                <span class="inline-flex items-center rounded-full {{ $totals['due'] > 0 ? 'bg-danger/10 text-danger' : 'bg-success/10 text-success' }} px-2 py-0.5 text-[11px] font-semibold tabular-nums">
-                    {{ number_format($totals['due']) }} unpaid
-                </span>
-                <span>supplier payable balance</span>
-            </div>
-        </div>
-
-        {{-- KPI 4: Legacy Pending --}}
-        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-3">
-                <div>
-                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Awaiting Completion</span>
-                    <p class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mt-1.5 tabular-nums">
-                        {{ number_format($legacyPendingCount) }}
-                    </p>
-                </div>
-                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl {{ $legacyPendingCount > 0 ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-soft text-brand-500 ring-1 ring-line' }}">
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl {{ $notInvoicedCount > 0 ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-soft text-brand-500 ring-1 ring-line' }}">
                     <x-icon name="truck" class="size-5" />
                 </div>
             </div>
             <div class="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
-                <span>{{ $legacyPendingCount > 0 ? 'Legacy purchases awaiting sign-off' : 'All purchases processed' }}</span>
+                <span>{{ $notInvoicedCount > 0 ? 'Receipts waiting for a supplier invoice' : 'All receipts invoiced' }}</span>
+            </div>
+        </div>
+
+        {{-- KPI 3: Supplier Dues --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Supplier Due</span>
+                    <p class="text-sm font-semibold text-ink mt-1.5">Invoices and payments</p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                    <x-icon name="wallet" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+                <span>Invoice receipts and record supplier payments</span>
+                <a href="{{ route('supplier-dues.index') }}" class="font-semibold text-brand-500 hover:underline inline-flex items-center gap-0.5 shrink-0">
+                    <span>Open</span>
+                    <x-icon name="arrow-up-right" class="size-3.5" />
+                </a>
+            </div>
+        </div>
+
+        {{-- KPI 4: Returns --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Purchase Returns</span>
+                    <p class="text-sm font-semibold text-ink mt-1.5">Return goods to suppliers</p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-soft text-brand-500 ring-1 ring-line">
+                    <x-icon name="arrow-up-right" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+                <span>Review returns against receipts</span>
                 <a href="{{ route('purchase-returns.index') }}" class="font-semibold text-brand-500 hover:underline inline-flex items-center gap-0.5 shrink-0">
                     <span>Returns</span>
                     <x-icon name="arrow-up-right" class="size-3.5" />
@@ -253,19 +231,8 @@
                     <select id="filter_purchase_status" name="purchase_status"
                             class="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs sm:text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                         <option value="">All Statuses</option>
-                        @foreach(\App\Enums\PurchaseStatus::options() as $value => $label)
-                            <option value="{{ $value }}" @selected(request('purchase_status') === $value)>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
-                    <label for="filter_payment_status" class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">Payment Status</label>
-                    <select id="filter_payment_status" name="payment_status"
-                            class="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs sm:text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
-                        <option value="">All Statuses</option>
-                        @foreach(\App\Enums\PaymentStatus::options() as $value => $label)
-                            <option value="{{ $value }}" @selected(request('payment_status') === $value)>{{ $label }}</option>
+                        @foreach([\App\Enums\PurchaseStatus::Received, \App\Enums\PurchaseStatus::Cancelled] as $status)
+                            <option value="{{ $status->value }}" @selected(request('purchase_status') === $status->value)>{{ $status->label() }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -302,20 +269,14 @@
         {{-- Shell Header --}}
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line px-5 sm:px-6 py-4 sm:py-5 bg-surface">
             <div>
-                <h2 class="text-base sm:text-lg font-bold text-ink">All Purchase Orders</h2>
+                <h2 class="text-base sm:text-lg font-bold text-ink">All Purchase Receipts</h2>
                 <p class="text-xs text-muted mt-0.5">
                     Showing {{ $orders->firstItem() ?? 0 }}–{{ $orders->lastItem() ?? 0 }} of {{ number_format($orders->total()) }} records · Sorted by <span class="font-semibold text-ink">{{ ucwords(str_replace('_', ' ', $sort)) }}</span> ({{ strtoupper($direction) }})
                 </p>
             </div>
             <div class="flex items-center gap-2 flex-wrap text-xs">
-                <span class="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 font-semibold text-success tabular-nums">
-                    Paid: {{ $totals['paid'] }}
-                </span>
-                <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-2.5 py-1 font-semibold text-brand-500 tabular-nums">
-                    Partial: {{ $totals['partial'] }}
-                </span>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-warning/10 px-2.5 py-1 font-semibold text-warning tabular-nums">
-                    Due: {{ $totals['due'] }}
+                    Not invoiced: {{ $notInvoicedCount }}
                 </span>
             </div>
         </div>
@@ -343,7 +304,7 @@
                     </form>
 
                     <form method="GET" action="{{ route('purchase-invoices.index') }}" class="relative flex-1 max-w-md">
-                        @foreach(array_filter(['supplier_id' => request('supplier_id'), 'location_id' => request('location_id'), 'purchase_status' => request('purchase_status'), 'payment_status' => request('payment_status'), 'date_from' => request('date_from'), 'date_to' => request('date_to'), 'per_page' => request('per_page'), 'sort' => request('sort'), 'direction' => request('direction')]) as $key => $value)
+                        @foreach(array_filter(['supplier_id' => request('supplier_id'), 'location_id' => request('location_id'), 'purchase_status' => request('purchase_status'), 'date_from' => request('date_from'), 'date_to' => request('date_to'), 'per_page' => request('per_page'), 'sort' => request('sort'), 'direction' => request('direction')]) as $key => $value)
                             <input type="hidden" name="{{ $key }}" value="{{ $value }}">
                         @endforeach
                         <div class="relative flex items-center">
@@ -354,7 +315,7 @@
                                    placeholder="Search reference no, supplier, or location..."
                                    class="w-full rounded-xl border border-line bg-surface pl-10 pr-9 py-2 text-xs text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 transition-colors">
                             @if(request('search'))
-                                <a href="{{ route('purchase-invoices.index', array_filter(['supplier_id' => request('supplier_id'), 'location_id' => request('location_id'), 'purchase_status' => request('purchase_status'), 'payment_status' => request('payment_status'), 'date_from' => request('date_from'), 'date_to' => request('date_to'), 'per_page' => request('per_page'), 'sort' => request('sort'), 'direction' => request('direction')])) }}"
+                                <a href="{{ route('purchase-invoices.index', array_filter(['supplier_id' => request('supplier_id'), 'location_id' => request('location_id'), 'purchase_status' => request('purchase_status'), 'date_from' => request('date_from'), 'date_to' => request('date_to'), 'per_page' => request('per_page'), 'sort' => request('sort'), 'direction' => request('direction')])) }}"
                                    class="absolute inset-y-0 right-0 pr-3 flex items-center text-muted hover:text-ink cursor-pointer"
                                    title="Clear search">
                                     <x-svg.x class="size-3.5" />
@@ -470,24 +431,12 @@
                                 <span class="text-[10px] text-brand-500">{{ $sort === 'purchase_status' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
                         </th>
-                        <th x-show="columns.payment_status" scope="col" class="py-3.5 px-4 whitespace-nowrap">
-                            <a href="{{ $sortLink('payment_status') }}" class="inline-flex items-center gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
-                                <span>Payment Status</span>
-                                <span class="text-[10px] text-brand-500">{{ $sort === 'payment_status' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
-                            </a>
-                        </th>
+                        <th x-show="columns.invoicing" scope="col" class="py-3.5 px-4 font-bold text-ink whitespace-nowrap">Invoicing</th>
                         <th x-show="columns.grand_total" scope="col" class="py-3.5 px-4 text-right whitespace-nowrap">
                             <a href="{{ $sortLink('grand_total') }}" class="inline-flex items-center justify-end gap-1 font-bold text-ink hover:text-brand-500 transition-colors">
                                 <span>Grand Total</span>
                                 <span class="text-[10px] text-brand-500">{{ $sort === 'grand_total' ? ($direction === 'asc' ? '▲' : '▼') : '⇅' }}</span>
                             </a>
-                        </th>
-                        <th x-show="columns.payment_due" scope="col" class="py-3.5 px-4 text-right font-bold text-ink whitespace-nowrap">
-                            <span class="inline-flex items-center gap-1">
-                                <span>Payment due</span>
-                                <span title="Outstanding amount still payable to the supplier"
-                                      class="inline-flex size-4 items-center justify-center rounded-full bg-brand-500/15 text-brand-500 text-[10px] font-bold cursor-help">i</span>
-                            </span>
                         </th>
                         <th x-show="columns.added_by" scope="col" class="py-3.5 px-4 font-bold text-ink whitespace-nowrap">Added By</th>
                         <th scope="col" class="py-3.5 px-4 text-right font-bold text-ink whitespace-nowrap">Action</th>
@@ -514,20 +463,13 @@
                                 {{ $order->supplier?->name ?? '—' }}
                             </td>
                             <td x-show="columns.purchase_status" data-col="purchase_status" class="py-3.5 px-4 whitespace-nowrap">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                    @include('purchase-invoices.partials.consolidated-status', ['order' => $order])
-                                </div>
+                                <x-status-badge :status="$order->purchase_status->value" :label="$order->purchase_status->label()" />
                             </td>
-                            <td x-show="columns.payment_status" data-col="payment_status" class="py-3.5 px-4 whitespace-nowrap">
-                                <x-status-badge :status="$order->payment_status->value" :label="$order->payment_status->label()" />
+                            <td x-show="columns.invoicing" data-col="invoicing" class="py-3.5 px-4 whitespace-nowrap">
+                                @include('purchase-invoices.partials.consolidated-status', ['order' => $order])
                             </td>
                             <td x-show="columns.grand_total" data-col="grand_total" class="py-3.5 px-4 text-right text-sm font-bold text-ink whitespace-nowrap tabular-nums">
                                 {{ \App\Helpers\Money::format($order->grand_total) }}
-                            </td>
-                            <td x-show="columns.payment_due" data-col="payment_due" class="py-3.5 px-4 text-right text-sm whitespace-nowrap tabular-nums">
-                                <span class="font-semibold {{ (float) $order->payment_due > 0 ? 'text-danger' : 'text-success' }}">
-                                    {{ \App\Helpers\Money::format($order->payment_due) }}
-                                </span>
                             </td>
                             <td x-show="columns.added_by" data-col="added_by" class="py-3.5 px-4 text-xs sm:text-sm text-muted whitespace-nowrap">
                                 {{ $order->creator?->name ?? '—' }}
@@ -540,18 +482,6 @@
                                         <x-svg.eye class="size-3.5" />
                                         <span>View</span>
                                     </a>
-
-                                    @can('approve', $order)
-                                        @if($order->approval_status === \App\Enums\ApprovalStatus::Pending)
-                                            <button type="button"
-                                                    @click="openActionModal('approve', @js(['ref' => $order->reference_no, 'supplier' => $order->supplier?->name ?? '—', 'total' => \App\Helpers\Money::format($order->grand_total), 'url' => route('purchase-invoices.approve', $order)]))"
-                                                    class="btn-scale inline-flex items-center gap-1 rounded-xl border border-success/30 bg-success/10 px-2.5 py-1.5 text-xs font-semibold text-success hover:bg-success hover:text-on-brand transition-colors cursor-pointer"
-                                                    title="Receive this legacy pending order">
-                                                <x-icon name="check" class="size-3.5" />
-                                                <span>Approve</span>
-                                            </button>
-                                        @endif
-                                    @endcan
 
                                     {{-- More Actions Menu (Fixed-position dropdown so table overflow never clips) --}}
                                     <div x-data="dropdown" @click.outside="open = false" @keydown.escape.window="open = false" class="relative inline-flex">
@@ -575,13 +505,17 @@
                                                 <span>Print Invoice</span>
                                             </a>
 
-                                            @can('update', $order)
-                                                <a href="{{ route('purchase-invoices.edit', $order) }}"
-                                                   class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft hover:text-brand-500 transition-colors">
-                                                    <x-svg.pencil class="size-3.5 text-muted" />
-                                                    <span>Edit Invoice</span>
-                                                </a>
-                                            @endcan
+                                            @if($order->purchase_status->value === 'received' && $order->invoice_items_count === 0)
+                                                @can('update', $order)
+                                                    <a href="{{ route('purchase-invoices.edit', $order) }}"
+                                                       class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft hover:text-brand-500 transition-colors">
+                                                        <x-svg.pencil class="size-3.5 text-muted" />
+                                                        <span>Edit Receipt</span>
+                                                    </a>
+                                                @endcan
+                                            @elseif(! in_array($order->purchase_status->value, ['received', 'cancelled'], true))
+                                                <p class="px-3 py-2 text-[11px] font-medium text-muted">Read-only legacy record</p>
+                                            @endif
 
                                             @can('create', App\Models\PurchaseReturn::class)
                                                 <a href="{{ route('purchase-returns.create', ['purchase_order' => $order->id]) }}"
@@ -593,27 +527,17 @@
                                                 </a>
                                             @endcan
 
-                                            @can('reject', $order)
-                                                @if($order->approval_status === \App\Enums\ApprovalStatus::Pending)
+                                            @if($order->purchase_status->value === 'received' && $order->invoice_items_count === 0)
+                                                @can('delete', $order)
                                                     <div class="my-1 border-t border-line"></div>
                                                     <button type="button"
-                                                            @click="open = false; openActionModal('reject', @js(['ref' => $order->reference_no, 'supplier' => $order->supplier?->name ?? '—', 'total' => \App\Helpers\Money::format($order->grand_total), 'url' => route('purchase-invoices.reject', $order)]))"
+                                                            @click="open = false; openActionModal('delete', @js(['ref' => $order->reference_no, 'supplier' => $order->supplier?->name ?? '—', 'total' => \App\Helpers\Money::format($order->grand_total), 'url' => route('purchase-invoices.destroy', $order)]))"
                                                             class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer">
-                                                        <x-svg.x class="size-3.5" />
-                                                        <span>Reject Order</span>
+                                                        <x-svg.trash-bin class="size-3.5" />
+                                                        <span>Delete</span>
                                                     </button>
-                                                @endif
-                                            @endcan
-
-                                            @can('delete', $order)
-                                                <div class="my-1 border-t border-line"></div>
-                                                <button type="button"
-                                                        @click="open = false; openActionModal('delete', @js(['ref' => $order->reference_no, 'supplier' => $order->supplier?->name ?? '—', 'total' => \App\Helpers\Money::format($order->grand_total), 'url' => route('purchase-invoices.destroy', $order)]))"
-                                                        class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer">
-                                                    <x-svg.trash-bin class="size-3.5" />
-                                                    <span>Delete</span>
-                                                </button>
-                                            @endcan
+                                                @endcan
+                                            @endif
                                         </div>
                                     </div>
                                 </div>
@@ -626,12 +550,12 @@
                                     <div class="flex size-16 items-center justify-center rounded-3xl bg-soft text-brand-500 ring-1 ring-line mb-4">
                                         <x-icon name="cart" class="size-8" />
                                     </div>
-                                    <h3 class="text-base font-bold text-ink">No purchase orders found</h3>
+                                    <h3 class="text-base font-bold text-ink">No purchase receipts found</h3>
                                     <p class="text-xs text-muted mt-1.5 leading-relaxed">
                                         @if(!empty($filterParams))
-                                            No purchase invoices match your active search or filter criteria.
+                                            No purchase receipts match your active search or filter criteria.
                                         @else
-                                            Create your first purchase order to start tracking supplier stock receipts and payables.
+                                            Record your first purchase receipt to add supplier products to stock.
                                         @endif
                                     </p>
                                     <div class="mt-5 flex items-center gap-2.5">
@@ -644,7 +568,7 @@
                                         @can('create', App\Models\PurchaseOrder::class)
                                             <a href="{{ route('purchase-orders.create') }}"
                                                class="rounded-xl bg-brand-500 hover:bg-brand-600 text-on-brand px-4 py-2 text-xs font-semibold shadow-sm transition-colors">
-                                                + Add Purchase Order
+                                                + Add Purchase Receipt
                                             </a>
                                         @endcan
                                     </div>
@@ -658,19 +582,10 @@
                     <tr class="border-t-2 border-line bg-soft/70 text-xs sm:text-sm">
                         <td colspan="5" class="py-3.5 px-4 font-bold text-ink">Total Summary:</td>
                         <td class="py-3.5 px-4 text-xs text-muted whitespace-nowrap">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <span>Due: <strong class="text-ink tabular-nums">{{ $totals['due'] }}</strong></span>
-                                <span>·</span>
-                                <span>Paid: <strong class="text-success tabular-nums">{{ $totals['paid'] }}</strong></span>
-                                <span>·</span>
-                                <span>Partial: <strong class="text-brand-500 tabular-nums">{{ $totals['partial'] }}</strong></span>
-                            </div>
+                            <span>Not invoiced: <strong class="text-ink tabular-nums">{{ $notInvoicedCount }}</strong></span>
                         </td>
                         <td class="py-3.5 px-4 text-right font-extrabold text-ink whitespace-nowrap tabular-nums">
                             {{ \App\Helpers\Money::format($totals['grand_total']) }}
-                        </td>
-                        <td class="py-3.5 px-4 text-right font-extrabold {{ $totalDue > 0 ? 'text-danger' : 'text-success' }} whitespace-nowrap tabular-nums">
-                            {{ \App\Helpers\Money::format($totals['payment_due']) }}
                         </td>
                         <td colspan="2" class="py-3.5 px-4"></td>
                     </tr>
@@ -683,80 +598,6 @@
             {{ $orders->links() }}
         </div>
     </div>
-
-    {{-- Workflow Confirmation Modal (Approve / Reject / Delete) --}}
-    <div x-show="actionModal.open" x-cloak
-         class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-overlay backdrop-blur-xs overflow-y-auto"
-         @keydown.escape.window="closeActionModal()">
-        <div class="w-full max-w-md rounded-3xl border border-line bg-surface shadow-card p-6 sm:p-7 relative my-8"
-             @click.stop
-             x-show="actionModal.open"
-             x-transition:enter="transition ease-out duration-200"
-             x-transition:enter-start="opacity-0 scale-95 -translate-y-2"
-             x-transition:enter-end="opacity-100 scale-100 translate-y-0">
-
-            <form :action="actionModal.url" method="POST">
-                @csrf
-                <input type="hidden" name="_method" :value="actionModal.type === 'delete' ? 'DELETE' : 'PATCH'">
-
-                <div class="flex items-start justify-between pb-4 border-b border-line">
-                    <div class="flex items-center gap-3">
-                        <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl"
-                             :class="actionModal.type === 'approve' ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20'">
-                            <template x-if="actionModal.type === 'approve'">
-                                <x-icon name="check" class="size-5" />
-                            </template>
-                            <template x-if="actionModal.type !== 'approve'">
-                                <x-icon name="alert-triangle" class="size-5" />
-                            </template>
-                        </div>
-                        <div>
-                            <h3 class="text-base sm:text-lg font-bold text-ink"
-                                x-text="actionModal.type === 'approve' ? 'Approve & Receive Purchase' : (actionModal.type === 'reject' ? 'Reject Purchase Order' : 'Delete Purchase Order')"></h3>
-                            <p class="text-xs text-muted mt-0.5 tabular-nums" x-text="actionModal.ref"></p>
-                        </div>
-                    </div>
-                    <button type="button" @click="closeActionModal()"
-                            class="rounded-xl p-1.5 text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer"
-                            aria-label="Close modal">
-                        <x-svg.x class="size-5" />
-                    </button>
-                </div>
-
-                <div class="py-5 space-y-4">
-                    <div class="rounded-2xl border border-line bg-soft/60 p-4 text-xs space-y-1.5">
-                        <div class="flex items-center justify-between">
-                            <span class="text-muted">Supplier</span>
-                            <span class="font-semibold text-ink" x-text="actionModal.supplier"></span>
-                        </div>
-                        <div class="flex items-center justify-between">
-                            <span class="text-muted">Grand Total</span>
-                            <span class="font-bold text-ink tabular-nums" x-text="actionModal.total"></span>
-                        </div>
-                    </div>
-
-                    <p class="text-sm text-muted leading-relaxed"
-                       x-text="actionModal.type === 'approve'
-                           ? 'Approving marks this order as Received, adds the ordered quantities into inventory stock, and updates supplier payable balances.'
-                           : (actionModal.type === 'reject'
-                               ? 'Rejecting cancels this purchase order immediately. Stock quantities and supplier balances will not be modified.'
-                               : 'Deleting removes this purchase order from the active register and reverses any received stock or supplier payables.')"></p>
-                </div>
-
-                <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-line">
-                    <button type="button" @click="closeActionModal()"
-                            class="btn-scale rounded-xl border border-line bg-surface px-4 py-2 text-xs sm:text-sm font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
-                        Cancel
-                    </button>
-                    <button type="submit"
-                            :class="actionModal.type === 'approve' ? 'bg-success hover:bg-success/90 text-on-brand' : 'bg-danger hover:bg-danger/90 text-on-brand'"
-                            class="btn-scale rounded-xl px-5 py-2 text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center gap-1.5">
-                        <span x-text="actionModal.type === 'approve' ? 'Approve / Receive' : (actionModal.type === 'reject' ? 'Confirm Reject' : 'Delete Order')"></span>
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
 </div>
 
 <script>
@@ -765,23 +606,14 @@ function purchaseInvoicesPage(config) {
         filtersOpen: Boolean(config?.filtersOpen),
         filters: config?.filters || {},
         columnsDropdownOpen: false,
-        actionModal: {
-            open: false,
-            type: 'approve',
-            ref: '',
-            supplier: '',
-            total: '',
-            url: ''
-        },
         columns: {
             order_date: true,
             reference_no: true,
             location: true,
             supplier: true,
             purchase_status: true,
-            payment_status: true,
+            invoicing: true,
             grand_total: true,
-            payment_due: true,
             added_by: true
         },
         columnList: [
@@ -790,26 +622,10 @@ function purchaseInvoicesPage(config) {
             { key: 'location', label: 'Location' },
             { key: 'supplier', label: 'Supplier' },
             { key: 'purchase_status', label: 'Purchase Status' },
-            { key: 'payment_status', label: 'Payment Status' },
+            { key: 'invoicing', label: 'Invoicing' },
             { key: 'grand_total', label: 'Grand Total' },
-            { key: 'payment_due', label: 'Payment Due' },
             { key: 'added_by', label: 'Added By' }
         ],
-
-        openActionModal(type, payload) {
-            this.actionModal = {
-                open: true,
-                type,
-                ref: payload.ref || '',
-                supplier: payload.supplier || '—',
-                total: payload.total || '৳0.00',
-                url: payload.url || ''
-            };
-        },
-
-        closeActionModal() {
-            this.actionModal.open = false;
-        },
 
         toggleColumn(key) {
             if (this.columns[key] && this.activeColumnsCount() <= 1) {

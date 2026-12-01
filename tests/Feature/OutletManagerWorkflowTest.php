@@ -3,14 +3,17 @@
 declare(strict_types=1);
 
 use App\Enums\ApprovalStatus;
+use App\Models\Account;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\PurchasePayment;
 use App\Models\PurchaseReturn;
 use App\Models\StockTransfer;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\SupplierInvoiceService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Spatie\Permission\Models\Role;
@@ -58,7 +61,6 @@ it('seeds the Outlet Manager role with branch-scoped permissions', function () {
     $role = Role::findByName('Outlet Manager');
 
     expect($role->hasPermissionTo('stock-transfers.approve'))->toBeTrue()
-        ->and($role->hasPermissionTo('purchase-invoices.approve'))->toBeTrue()
         ->and($role->hasPermissionTo('purchase-returns.approve'))->toBeTrue()
         ->and($role->hasPermissionTo('inventory.view'))->toBeTrue()
         ->and($role->hasPermissionTo('finance.view'))->toBeTrue();
@@ -91,26 +93,33 @@ it('blocks an outlet manager from viewing purchases of another location', functi
         ->assertForbidden();
 });
 
-it('lets an outlet manager approve purchases for their location only', function () {
+it('lets an outlet manager edit receipts of their location only', function () {
     $mine = Location::factory()->create();
     $other = Location::factory()->create();
     $unit = Unit::factory()->create(['quantity' => 50]);
 
-    $myOrder = managerPurchase($mine, $unit);
-    $otherOrder = managerPurchase($other, $unit);
+    $myOrder = managerPurchase($mine, $unit, 'received');
+    $otherOrder = managerPurchase($other, $unit, 'received');
     $manager = outletManagerUser($mine);
 
+    $headerFor = fn (PurchaseOrder $order): array => [
+        'order_date' => $order->order_date->format('Y-m-d\TH:i'),
+        'supplier_id' => $order->supplier_id,
+        'location_id' => $order->location_id,
+        'tax_rate' => 5,
+    ];
+
     $this->actingAs($manager)
-        ->patch(route('purchase-invoices.approve', $otherOrder))
+        ->patch(route('purchase-invoices.update', $otherOrder), $headerFor($otherOrder))
         ->assertForbidden();
 
     $this->actingAs($manager)
-        ->patch(route('purchase-invoices.approve', $myOrder))
+        ->patch(route('purchase-invoices.update', $myOrder), $headerFor($myOrder))
         ->assertRedirect(route('purchase-invoices.index'));
 
-    expect($myOrder->fresh()->approval_status->value)->toBe('approved')
-        ->and($myOrder->fresh()->approved_by)->toBe($manager->id)
-        ->and($unit->fresh()->quantity)->toBe(55);
+    expect((float) $myOrder->fresh()->tax_rate)->toBe(5.0)
+        ->and((float) $otherOrder->fresh()->tax_rate)->toBe(0.0)
+        ->and($unit->fresh()->quantity)->toBe(50);
 });
 
 it('scopes the transfer list to transfers leaving or arriving at the assigned location', function () {
@@ -288,39 +297,42 @@ it('scopes the return register and its approval to the assigned location', funct
         ->and($unit->fresh()->quantity)->toBe(50);
 });
 
-it('completes purchase due payments the outlet manager records for their own outlet', function () {
+it('lets an outlet manager record supplier payments against their own outlet invoices', function () {
     $mine = Location::factory()->create();
 
-    $supplier = Supplier::factory()->create(['opening_balance' => 0, 'purchase_due' => 3000, 'purchase_return_due' => 0]);
-    $order = PurchaseOrder::factory()->create([
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $order = PurchaseOrder::factory()->received()->create([
         'supplier_id' => $supplier->id,
         'location_id' => $mine->id,
-        'purchase_status' => 'received',
-        'approval_status' => 'approved',
-        'subtotal' => 5000,
-        'tax_amount' => 0,
-        'grand_total' => 5000,
-        'paid_amount' => 2000,
     ]);
+    $line = PurchaseOrderItem::factory()->create([
+        'purchase_order_id' => $order->id,
+        'quantity' => 1,
+        'unit_price' => 5000,
+        'subtotal' => 5000,
+    ]);
+    $invoice = SupplierInvoiceService::generate($supplier, $line->newCollection([$line]), now()->toDateString(), null, null);
 
+    $account = Account::factory()->cash()->withBalance(9000)->create(['location_id' => $mine->id]);
     $manager = outletManagerUser($mine);
 
-    $this->actingAs($manager)->post(route('purchase-dues.store'), [
-        'purchase_order_id' => $order->id,
-        'amount' => 3000,
-        'method' => 'cash',
+    $this->actingAs($manager)->post(route('supplier-payments.store'), [
+        'supplier_id' => $supplier->id,
+        'payment_date' => now()->toDateString(),
+        'account_id' => $account->id,
+        'allocations' => [$invoice->id => 3000],
     ])->assertRedirect();
 
     $payment = PurchasePayment::query()->first();
 
-    // No self-approval theater: the manager's own due payment is applied at
-    // once and they are never asked to approve their own task.
+    // No self-approval theater: the manager's own payment is applied at once
+    // and they are never asked to approve their own task.
     expect($payment)->not->toBeNull()
         ->and($payment->status)->toBe(ApprovalStatus::Approved)
         ->and((int) $payment->created_by)->toBe($manager->id)
         ->and((int) $payment->approved_by)->toBe($manager->id)
-        ->and((float) $order->fresh()->paid_amount)->toBe(5000.0)
-        ->and((float) $supplier->fresh()->purchase_due)->toBe(0.0)
+        ->and((float) $invoice->fresh()->paid_amount)->toBe(3000.0)
+        ->and((float) $supplier->fresh()->purchase_due)->toBe(2000.0)
         ->and($manager->fresh()->notifications()->count())->toBe(0);
 });
 
