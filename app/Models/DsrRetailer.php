@@ -1,0 +1,18 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class DsrRetailer extends Model
+{
+    /** @use HasFactory<\Database\Factories\DsrRetailerFactory> */
+    use HasFactory;
+
+    protected $fillable = ['dsr_profile_id', 'customer_id', 'assigned_from', 'assigned_until', 'active'];
+    protected function casts(): array { return ['assigned_from' => 'date', 'assigned_until' => 'date', 'active' => 'boolean']; }
+    public function dsr(): BelongsTo { return $this->belongsTo(DsrProfile::class, 'dsr_profile_id'); }
+    public function customer(): BelongsTo { return $this->belongsTo(Customer::class); }
+}

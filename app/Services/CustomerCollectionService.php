@@ -29,7 +29,7 @@ class CustomerCollectionService
             self::shiftPaid($allocation, 1);
         }
 
-        if ($collection->location_id !== null && (float) $collection->amount > 0) {
+        if ($collection->collection_source !== 'dsr' && $collection->location_id !== null && (float) $collection->amount > 0) {
             $branchTill = Account::where('location_id', $collection->location_id)
                 ->where('type', AccountType::Cash)
                 ->first();
@@ -48,7 +48,7 @@ class CustomerCollectionService
             self::shiftPaid($allocation, -1);
         }
 
-        if ($collection->location_id !== null && (float) $collection->amount > 0) {
+        if ($collection->collection_source !== 'dsr' && $collection->location_id !== null && (float) $collection->amount > 0) {
             $branchTill = Account::where('location_id', $collection->location_id)
                 ->where('type', AccountType::Cash)
                 ->first();

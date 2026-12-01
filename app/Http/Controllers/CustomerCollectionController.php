@@ -91,6 +91,10 @@ class CustomerCollectionController extends Controller
     {
         $validated = $request->validated();
 
+        if (($validated['collection_source'] ?? 'office') === 'dsr' && ! $request->user()->can('dsr-sales.manage')) {
+            abort(403, 'You are not allowed to record DSR collections.');
+        }
+
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only record collections for your own branch/location.');
         }
@@ -98,6 +102,8 @@ class CustomerCollectionController extends Controller
         $collection = DB::transaction(function () use ($request, $validated) {
             $collection = CustomerCollection::create([
                 'customer_id' => $validated['customer_id'],
+                'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
+                'collection_source' => $validated['collection_source'] ?? 'office',
                 'collection_date' => $validated['collection_date'],
                 'amount' => (float) $validated['amount'],
                 'method' => $validated['method'],

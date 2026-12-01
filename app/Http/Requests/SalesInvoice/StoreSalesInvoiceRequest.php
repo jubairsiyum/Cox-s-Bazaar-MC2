@@ -23,6 +23,7 @@ class StoreSalesInvoiceRequest extends FormRequest
         return [
             'invoice_date' => ['required', 'date'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id'],
             'sales_order_id' => ['nullable', 'integer', 'exists:sales_orders,id'],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -44,6 +45,7 @@ class StoreSalesInvoiceRequest extends FormRequest
         return [
             'invoice_date' => 'Invoice Date',
             'customer_id' => 'Customer',
+            'dsr_profile_id' => 'DSR',
             'sales_order_id' => 'Sales Order',
             'location_id' => 'Business Location',
             'tax_rate' => 'Tax Rate',

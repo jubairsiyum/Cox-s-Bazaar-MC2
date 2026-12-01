@@ -41,6 +41,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage',
+            'dsr.view', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
+            'dsr.view', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
             // POS
             'pos.access',
             // Finance
@@ -85,6 +87,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage',
+            'dsr.view', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
             'pos.access',
             'finance.view',
             'reports.view', 'reports.export',

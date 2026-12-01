@@ -11,6 +11,7 @@ use App\Models\Brand;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
 use App\Models\DayClosing;
+use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\SalesInvoice;
@@ -97,6 +98,7 @@ class AppServiceProvider extends ServiceProvider
     private function registerPolicies(): void
     {
         Gate::policy(Role::class, RolePolicy::class);
+        Gate::policy(DsrProfile::class, \App\Policies\DsrProfilePolicy::class);
     }
 
     /**

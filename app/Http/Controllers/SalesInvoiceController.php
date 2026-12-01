@@ -127,6 +127,10 @@ class SalesInvoiceController extends Controller
     {
         $validated = $request->validated();
 
+        if (isset($validated['dsr_profile_id']) && ! $request->user()->can('dsr-sales.manage')) {
+            abort(403, 'You are not allowed to record DSR sales.');
+        }
+
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only create invoices for your own branch/location.');
         }
@@ -135,6 +139,8 @@ class SalesInvoiceController extends Controller
             $invoice = SalesInvoice::create([
                 'invoice_date' => $validated['invoice_date'],
                 'customer_id' => $validated['customer_id'],
+                'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
+                'sale_channel' => isset($validated['dsr_profile_id']) ? 'dsr' : 'warehouse',
                 'sales_order_id' => $validated['sales_order_id'] ?? null,
                 'location_id' => $validated['location_id'],
                 // The creator's branch: the branch of their assigned outlet.
@@ -225,6 +231,10 @@ class SalesInvoiceController extends Controller
         $original = $salesInvoice->getOriginal();
         $validated = $request->validated();
 
+        if (isset($validated['dsr_profile_id']) && ! $request->user()->can('dsr-sales.manage')) {
+            abort(403, 'You are not allowed to update DSR sales.');
+        }
+
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only keep invoices on your own branch/location.');
         }
@@ -236,6 +246,8 @@ class SalesInvoiceController extends Controller
             $salesInvoice->update([
                 'invoice_date' => $validated['invoice_date'],
                 'customer_id' => $validated['customer_id'],
+                'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
+                'sale_channel' => isset($validated['dsr_profile_id']) ? 'dsr' : 'warehouse',
                 'sales_order_id' => $validated['sales_order_id'] ?? null,
                 'location_id' => $validated['location_id'],
                 'tax_rate' => (float) ($validated['tax_rate'] ?? 0),

@@ -24,6 +24,8 @@ class SalesInvoice extends Model
         'invoice_no',
         'invoice_date',
         'customer_id',
+        'dsr_profile_id',
+        'sale_channel',
         'sales_order_id',
         'location_id',
         'branch_id',
@@ -62,6 +64,7 @@ class SalesInvoice extends Model
             'credit_amount' => 'decimal:2',
             'paid_amount' => 'decimal:2',
             'due_amount' => 'decimal:2',
+            'dsr_profile_id' => 'integer',
         ];
     }
 
@@ -112,6 +115,11 @@ class SalesInvoice extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function dsr(): BelongsTo
+    {
+        return $this->belongsTo(DsrProfile::class, 'dsr_profile_id');
     }
 
     public function salesOrder(): BelongsTo

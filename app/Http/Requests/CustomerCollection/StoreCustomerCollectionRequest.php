@@ -28,6 +28,8 @@ class StoreCustomerCollectionRequest extends FormRequest
         return [
             'collection_date' => ['required', 'date'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id'],
+            'collection_source' => ['nullable', 'string', Rule::in(['office', 'dsr'])],
             'amount' => [
                 'required',
                 'numeric',
@@ -93,6 +95,7 @@ class StoreCustomerCollectionRequest extends FormRequest
         return [
             'collection_date' => 'Collection Date',
             'customer_id' => 'Customer',
+            'dsr_profile_id' => 'DSR',
             'amount' => 'Amount',
             'method' => 'Payment Method',
             'reference_no' => 'Reference No',

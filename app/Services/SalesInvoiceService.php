@@ -139,13 +139,19 @@ class SalesInvoiceService
                 /** @var Unit $unit */
                 $unit = $item->unit;
 
-                StockService::sell(
-                    $unit,
-                    (int) $item->quantity,
-                    $locked,
-                    "Sales invoice {$locked->invoice_no} posted.",
-                    $locked->location_id !== null ? (int) $locked->location_id : null
-                );
+                if ($locked->dsr_profile_id === null) {
+                    StockService::sell(
+                        $unit,
+                        (int) $item->quantity,
+                        $locked,
+                        "Sales invoice {$locked->invoice_no} posted.",
+                        $locked->location_id !== null ? (int) $locked->location_id : null
+                    );
+                }
+            }
+
+            if ($locked->dsr_profile_id !== null) {
+                app(DsrOperationsService::class)->consumeForSale($locked);
             }
 
             $locked->update([
@@ -184,17 +190,21 @@ class SalesInvoiceService
             $locked->load('items.unit');
 
             if ($wasPosted) {
-                foreach ($locked->items->sortBy('unit_id') as $item) {
-                    /** @var Unit $unit */
-                    $unit = $item->unit;
+                if ($locked->dsr_profile_id === null) {
+                    foreach ($locked->items->sortBy('unit_id') as $item) {
+                        /** @var Unit $unit */
+                        $unit = $item->unit;
 
-                    StockService::restock(
-                        $unit,
-                        (int) $item->quantity,
-                        $locked,
-                        "Sales invoice {$locked->invoice_no} voided — stock restored.",
-                        $locked->location_id !== null ? (int) $locked->location_id : null
-                    );
+                        StockService::restock(
+                            $unit,
+                            (int) $item->quantity,
+                            $locked,
+                            "Sales invoice {$locked->invoice_no} voided — stock restored.",
+                            $locked->location_id !== null ? (int) $locked->location_id : null
+                        );
+                    }
+                } else {
+                    app(DsrOperationsService::class)->reverseSale($locked);
                 }
             }
 
@@ -206,7 +216,7 @@ class SalesInvoiceService
             ]);
 
             // Reverse cash from the branch cash till only if the invoice had been posted and collected cash.
-            if ($wasPosted && $locked->location_id !== null && $paidAmount > 0) {
+            if ($wasPosted && $locked->dsr_profile_id === null && $locked->location_id !== null && $paidAmount > 0) {
                 $branchTill = Account::query()
                     ->where('location_id', $locked->location_id)
                     ->where('type', AccountType::Cash)

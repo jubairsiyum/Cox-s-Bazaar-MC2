@@ -19,6 +19,7 @@ use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DsrController;
 use App\Http\Controllers\DayClosingController;
 use App\Http\Controllers\InventoryRequestController;
 use App\Http\Controllers\NotificationController;
@@ -91,6 +92,9 @@ Route::middleware('auth')->group(function () {
         Route::get('dashboard/metrics', [DashboardController::class, 'metrics'])
             ->middleware('throttle:60,1')
             ->name('dashboard.metrics');
+
+        Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
+        Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
 
         Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
         Route::patch('profile', [ProfileController::class, 'update'])->name('profile.update');

@@ -21,6 +21,8 @@ class CustomerCollection extends Model
     protected $fillable = [
         'collection_no',
         'customer_id',
+        'dsr_profile_id',
+        'collection_source',
         'collection_date',
         'amount',
         'method',
@@ -37,6 +39,7 @@ class CustomerCollection extends Model
             'collection_date' => 'datetime',
             'amount' => 'decimal:2',
             'method' => PaymentMethod::class,
+            'dsr_profile_id' => 'integer',
         ];
     }
 
@@ -66,6 +69,11 @@ class CustomerCollection extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function dsr(): BelongsTo
+    {
+        return $this->belongsTo(DsrProfile::class, 'dsr_profile_id');
     }
 
     public function location(): BelongsTo
