@@ -97,7 +97,7 @@ it('locks the day and blocks creating POS sales or posting invoices on closed da
         'status' => SalesInvoiceStatus::Draft,
     ]);
 
-    expect(fn () => SalesInvoiceService::post($invoice))
+    expect(fn() => SalesInvoiceService::post($invoice))
         ->toThrow(DayClosedException::class);
 });
 
