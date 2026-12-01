@@ -285,6 +285,28 @@ Alpine.data("errorScene", errorScene);
 Alpine.data("loginForm", loginForm);
 Alpine.data("authStage", authStage);
 
+// Field representative operation forms. These are registered globally because
+// compact DSR operation pages are separate Blade views from the full ledger.
+Alpine.data("dsrSaleForm", () => ({
+    items: [{ key: Date.now() }],
+    add() {
+        this.items.push({ key: Date.now() + this.items.length });
+    },
+    remove(index) {
+        this.items.splice(index, 1);
+    },
+}));
+
+Alpine.data("dsrCollectionForm", () => ({
+    allocations: [{ key: Date.now() }],
+    add() {
+        this.allocations.push({ key: Date.now() + this.allocations.length });
+    },
+    remove(index) {
+        this.allocations.splice(index, 1);
+    },
+}));
+
 // Start Alpine
 Alpine.start();
 
