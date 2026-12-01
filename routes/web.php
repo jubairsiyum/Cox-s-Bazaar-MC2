@@ -99,6 +99,7 @@ Route::middleware('auth')->group(function () {
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
         Route::post('dsrs/{dsr}/sales', [DsrController::class, 'sale'])->middleware('permission:dsr-sales.manage')->name('dsrs.sales.store');
         Route::post('dsrs/{dsr}/collections', [DsrController::class, 'collection'])->middleware('permission:dsr-sales.manage')->name('dsrs.collections.store');
+        Route::post('dsrs/{dsr}/customers/quick-create', [DsrController::class, 'quickCustomer'])->middleware('permission:dsr-sales.manage')->name('dsrs.customers.quick-create');
         Route::post('dsrs/{dsr}/deposits', [DsrController::class, 'deposit'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.store');
         Route::get('dsrs/{dsr}/settlement', [DsrController::class, 'settlement'])->middleware('permission:dsr.view')->name('dsrs.settlement');
         Route::post('dsr-settlements/{settlement}/approve', [DsrController::class, 'approveSettlement'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.approve');

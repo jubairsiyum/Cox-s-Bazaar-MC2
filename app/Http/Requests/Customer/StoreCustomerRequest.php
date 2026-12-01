@@ -42,6 +42,7 @@ class StoreCustomerRequest extends FormRequest
             'address' => ['nullable', 'string', 'max:1000'],
             'note' => ['nullable', 'string', 'max:2000'],
             'status' => ['nullable', 'in:active,inactive'],
+            'is_provisional' => ['nullable', 'boolean'],
             'custom_fields' => ['nullable', 'array'],
             'custom_fields.*.label' => ['nullable', 'string', 'max:100'],
             'custom_fields.*.value' => ['nullable', 'string', 'max:255'],

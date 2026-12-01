@@ -25,6 +25,7 @@ use App\Services\DsrOperationsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Illuminate\Validation\Rule;
 
 class DsrController extends Controller
 {
@@ -62,14 +63,15 @@ class DsrController extends Controller
     {
         $this->authorize('view', $dsr);
         $customerId = $request->integer('customer_id');
-        $invoices = $dsr->salesInvoices()->with(['customer', 'items.unit'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->where('status', SalesInvoiceStatus::Posted)->orderByDesc('invoice_date')->paginate(25, ['*'], 'sales_page');
-        $collections = $dsr->collections()->with('customer')->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->orderByDesc('collection_date')->paginate(25, ['*'], 'collection_page');
+        $invoices = $dsr->salesInvoices()->with(['customer', 'creator', 'items.unit'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->where('status', SalesInvoiceStatus::Posted)->orderByDesc('invoice_date')->paginate(25, ['*'], 'sales_page');
+        $collections = $dsr->collections()->with(['customer', 'creator'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->orderByDesc('collection_date')->paginate(25, ['*'], 'collection_page');
         return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'customers' => Customer::query()->active()->orderBy('name')->get(), 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => \App\Models\Location::query()->active()->orderBy('name')->get(), 'accounts' => Account::query()->active()->orderBy('name')->get()]);
     }
 
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
         abort_unless($dsr->isDsr(), 422, 'Only DSR users can receive hand stock from the warehouse.');
+        abort_unless($operations->canOperate($dsr), 422, 'This DSR user is inactive and cannot receive hand stock.');
         $validated = $request->validated();
         $operations->issue($dsr, Unit::query()->findOrFail((int) $validated['unit_id']), (int) $validated['quantity'], (float) $validated['unit_value'], $validated['location_id'] ?? null);
 
@@ -80,6 +82,11 @@ class DsrController extends Controller
     {
         $data = $request->validated();
         abort_unless($operations->canOperate($dsr), 422, 'This field representative is inactive and cannot record field transactions.');
+
+        $customer = Customer::query()->findOrFail((int) $data['customer_id']);
+        if ($customer->is_provisional && (float) ($data['paid_amount'] ?? 0) + 0.01 < collect($data['items'])->sum(fn (array $item): float => ((float) $item['quantity'] * (float) $item['unit_price']) - (float) ($item['discount'] ?? 0))) {
+            abort(422, 'A provisional retailer must pay in full for the first transaction. Admin verification is required before credit sales.');
+        }
 
         $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
             $invoice = SalesInvoice::create([
@@ -111,7 +118,7 @@ class DsrController extends Controller
     public function collection(StoreDsrCollectionRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
         $data = $request->validated();
-        abort_unless($operations->canHandleCash($dsr), 422, 'Only an active DSR can record retailer collections and hold field cash.');
+        abort_unless($operations->canCollect($dsr), 422, 'Only an active SR or DSR can record a retailer collection.');
         $allocated = round(collect($data['allocations'])->sum(fn (array $row): float => (float) $row['amount']), 2);
         abort_unless(abs($allocated - (float) $data['amount']) < 0.01, 422, 'Collection allocations must equal the collection amount.');
         foreach ($data['allocations'] as $allocation) {
@@ -131,6 +138,38 @@ class DsrController extends Controller
         });
         AuditService::created($collection, "DSR collection {$collection->collection_no} recorded.");
         return back()->with('success', "Collection {$collection->collection_no} recorded.");
+    }
+
+    public function quickCustomer(Request $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
+    {
+        abort_unless($operations->canOperate($dsr), 422, 'This representative is inactive and cannot add a retailer.');
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'mobile' => ['required', 'string', 'max:50'],
+            'address' => ['nullable', 'string', 'max:1000'],
+            'note' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'name.required' => 'Enter the retailer or shop name.',
+            'mobile.required' => 'Enter a mobile number so the office can verify this retailer.',
+        ]);
+
+        $existing = Customer::query()->where('mobile', $validated['mobile'])->first();
+        if ($existing !== null) {
+            return back()->withInput()->with('error', "A retailer with this mobile number already exists: {$existing->name} ({$existing->customer_id}). Select that retailer instead of creating a duplicate.");
+        }
+
+        $customer = Customer::create([
+            ...$validated,
+            'status' => 'active',
+            'is_provisional' => true,
+            'created_by' => $request->user()->id,
+        ]);
+
+        AuditService::created($customer, "Provisional retailer '{$customer->name}' created by {$dsr->dsr_no} during field operation.");
+
+        return redirect()->route('dsrs.ledger', ['dsr' => $dsr, 'customer_id' => $customer->id])
+            ->with('success', "Provisional retailer {$customer->customer_id} created. Complete verification from Customers before extending credit.");
     }
 
     public function deposit(StoreDsrDepositRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse

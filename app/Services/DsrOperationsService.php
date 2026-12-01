@@ -138,6 +138,11 @@ class DsrOperationsService
         return $this->canOperate($dsr) && $dsr->isDsr();
     }
 
+    public function canCollect(DsrProfile $profile): bool
+    {
+        return $this->canOperate($profile) && in_array($profile->representative_type, ['dsr', 'sr'], true);
+    }
+
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit
     {
         return DB::transaction(function () use ($dsr, $data, $userId): DsrCashDeposit {

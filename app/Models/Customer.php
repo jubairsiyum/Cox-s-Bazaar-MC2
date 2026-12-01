@@ -30,6 +30,7 @@ class Customer extends Model
         'note',
         'custom_fields',
         'status',
+        'is_provisional',
         'created_by',
     ];
 
@@ -40,6 +41,7 @@ class Customer extends Model
     {
         return [
             'custom_fields' => 'array',
+            'is_provisional' => 'boolean',
         ];
     }
 

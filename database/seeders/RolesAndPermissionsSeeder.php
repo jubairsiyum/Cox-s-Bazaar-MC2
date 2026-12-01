@@ -77,7 +77,7 @@ class RolesAndPermissionsSeeder extends Seeder
         $srRole->syncPermissions([
             'dashboard.view', 'products.view', 'customers.view', 'inventory.view',
             'sales-invoices.view', 'sales-invoices.manage', 'sales-invoices.post',
-            'customer-collections.manage',
+            'customer-collections.manage', 'dsr.view', 'dsr-sales.manage',
         ]);
 
         // ── Manager ───────────────────────────────────────────────

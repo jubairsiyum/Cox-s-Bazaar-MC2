@@ -267,7 +267,7 @@ class UserController extends Controller
 
         $profile ??= DsrProfile::create(['user_id' => $user->id, 'representative_type' => $representativeType, 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => $validated['custom_settlement_frequency'] ?? null]);
         $profile->update(['representative_type' => $representativeType, 'status' => $user->isActive() ? 'active' : 'inactive', 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => ($validated['settlement_frequency'] ?? null) === 'custom' ? ($validated['custom_settlement_frequency'] ?? null) : null]);
-        if ($user->isActive()) {
+        if ($user->isActive() && $representativeType === 'dsr') {
             $user->assignRole('DSR');
         } else {
             $user->removeRole('DSR');

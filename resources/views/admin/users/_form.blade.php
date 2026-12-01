@@ -50,7 +50,7 @@
     $initialEmail = (string) old('email', $user?->email ?? '');
     $initialPhone = (string) old('phone', $user?->phone ?? '');
     $dsrProfile = $isEdit ? $user->dsrProfile : null;
-    $isDsr = (bool) old('is_dsr', $selectedRoles && in_array('DSR', $selectedRoles, true));
+    $isDsr = (bool) old('is_dsr', collect($selectedRoles)->intersect(['DSR', 'SR'])->isNotEmpty());
     $dsrCustomerIds = old('customer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('customer_id')->all() ?? []);
 @endphp
 
