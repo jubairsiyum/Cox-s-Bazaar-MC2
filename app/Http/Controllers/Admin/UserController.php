@@ -11,6 +11,7 @@ use App\Models\Location;
 use App\Models\Customer;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
+use App\Models\Retailer;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
@@ -276,9 +277,10 @@ class UserController extends Controller
         // Retailer lists are optional route guidance. They are not ownership
         // restrictions because field representatives can change routes daily.
         $selectedRetailerIds = collect($validated['retailer_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
-        foreach ($selectedRetailerIds as $customerId) {
+        foreach ($selectedRetailerIds as $retailerId) {
+            $retailer = Retailer::query()->findOrFail($retailerId);
             DsrRetailer::updateOrCreate(
-                ['dsr_profile_id' => $profile->id, 'customer_id' => $customerId],
+                ['dsr_profile_id' => $profile->id, 'retailer_id' => $retailer->id],
                 ['assigned_from' => today(), 'assigned_until' => null, 'active' => true],
             );
         }
@@ -286,6 +288,6 @@ class UserController extends Controller
 
     private function retailerDirectory(): Collection
     {
-        return Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name', 'mobile', 'city', 'address', 'is_provisional']);
+        return Retailer::query()->active()->whereHas('customer', fn ($query) => $query->active())->with('customer')->orderBy('retailer_code')->get();
     }
 }

@@ -11,15 +11,21 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Customer extends Model
 {
     use HasFactory, SoftDeletes;
 
-    public function dsrAssignments(): HasMany
+    public function dsrAssignments(): HasManyThrough
     {
-        return $this->hasMany(DsrRetailer::class);
+        return $this->hasManyThrough(DsrRetailer::class, Retailer::class, 'customer_id', 'retailer_id');
+    }
+
+    public function retailer(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(Retailer::class);
     }
 
     protected $fillable = [
@@ -56,6 +62,22 @@ class Customer extends Model
         static::creating(function (Customer $customer) {
             if (empty($customer->customer_id)) {
                 $customer->customer_id = NumberingService::nextSequential('customer_prefix', 'CU', 4);
+            }
+        });
+
+        static::created(function (Customer $customer): void {
+            Retailer::firstOrCreate(
+                ['customer_id' => $customer->id],
+                [
+                    'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT),
+                    'status' => $customer->status === 'active' ? 'active' : 'inactive',
+                ],
+            );
+        });
+
+        static::updated(function (Customer $customer): void {
+            if ($customer->wasChanged('status')) {
+                $customer->retailer?->update(['status' => $customer->status === 'active' ? 'active' : 'inactive']);
             }
         });
     }

@@ -51,7 +51,7 @@
     $initialPhone = (string) old('phone', $user?->phone ?? '');
     $dsrProfile = $isEdit ? $user->dsrProfile : null;
     $isDsr = (bool) old('is_dsr', collect($selectedRoles)->intersect(['DSR', 'SR'])->isNotEmpty());
-    $dsrRetailerIds = old('retailer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('customer_id')->all() ?? []);
+    $dsrRetailerIds = old('retailer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('retailer_id')->all() ?? []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -364,7 +364,7 @@
                     @forelse(($retailers ?? collect()) as $retailer)
                         <label class="flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3 text-sm transition hover:border-brand-500/40">
                             <input type="checkbox" name="retailer_ids[]" value="{{ $retailer->id }}" @checked(in_array($retailer->id, $dsrRetailerIds)) class="mt-0.5">
-                            <span class="min-w-0"><span class="block truncate font-semibold text-ink">{{ $retailer->name }}</span><span class="mt-0.5 block truncate text-xs text-muted">{{ $retailer->customer_id }} · {{ $retailer->mobile ?: 'No mobile' }}</span><span class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $retailer->is_provisional ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success' }}">{{ $retailer->is_provisional ? 'Provisional' : 'Verified' }}</span></span>
+                            <span class="min-w-0"><span class="block truncate font-semibold text-ink">{{ $retailer->customer?->name }}</span><span class="mt-0.5 block truncate text-xs text-muted">{{ $retailer->retailer_code }} · {{ $retailer->customer?->mobile ?: 'No mobile' }}</span><span class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $retailer->customer?->is_provisional ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success' }}">{{ $retailer->customer?->is_provisional ? 'Provisional' : 'Verified' }}</span></span>
                         </label>
                     @empty
                         <div class="sm:col-span-2 lg:col-span-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No active retailers are available yet. Create or activate an accounting customer, then manage it from the Retailer Directory.</div>

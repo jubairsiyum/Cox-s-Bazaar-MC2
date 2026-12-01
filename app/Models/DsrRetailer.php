@@ -11,8 +11,8 @@ class DsrRetailer extends Model
     /** @use HasFactory<\Database\Factories\DsrRetailerFactory> */
     use HasFactory;
 
-    protected $fillable = ['dsr_profile_id', 'customer_id', 'assigned_from', 'assigned_until', 'active'];
+    protected $fillable = ['dsr_profile_id', 'retailer_id', 'assigned_from', 'assigned_until', 'active'];
     protected function casts(): array { return ['assigned_from' => 'date', 'assigned_until' => 'date', 'active' => 'boolean']; }
     public function dsr(): BelongsTo { return $this->belongsTo(DsrProfile::class, 'dsr_profile_id'); }
-    public function customer(): BelongsTo { return $this->belongsTo(Customer::class); }
+    public function retailer(): BelongsTo { return $this->belongsTo(Retailer::class); }
 }

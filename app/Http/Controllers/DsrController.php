@@ -16,6 +16,7 @@ use App\Models\SalesInvoiceItem;
 use App\Models\User;
 use App\Models\Customer;
 use App\Models\DsrRetailer;
+use App\Models\Retailer;
 use App\Models\Account;
 use App\Enums\SalesInvoiceStatus;
 use App\Services\CustomerCollectionService;
@@ -69,9 +70,9 @@ class DsrController extends Controller
     public function store(Request $request): RedirectResponse
     {
         abort_unless($request->user()->can('dsr.manage'), 403);
-        $data = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id'], 'settlement_frequency' => ['required', 'in:daily,weekly'], 'customer_ids' => ['nullable', 'array'], 'customer_ids.*' => ['integer', 'exists:customers,id']]);
+        $data = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id'], 'settlement_frequency' => ['required', 'in:daily,weekly'], 'retailer_ids' => ['nullable', 'array'], 'retailer_ids.*' => ['integer', 'exists:retailers,id']]);
         $dsr = DsrProfile::create(['user_id' => $data['user_id'], 'settlement_frequency' => $data['settlement_frequency']]);
-        foreach ($data['customer_ids'] ?? [] as $customerId) { DsrRetailer::create(['dsr_profile_id' => $dsr->id, 'customer_id' => $customerId, 'assigned_from' => today()]); }
+        foreach ($data['retailer_ids'] ?? [] as $retailerId) { $retailer = Retailer::query()->findOrFail($retailerId); DsrRetailer::create(['dsr_profile_id' => $dsr->id, 'retailer_id' => $retailer->id, 'assigned_from' => today()]); }
         return redirect()->route('dsrs.index')->with('success', "DSR {$dsr->dsr_no} created.");
     }
 

@@ -58,7 +58,7 @@ class UpdateUserRequest extends FormRequest
             'settlement_frequency' => ['nullable', 'required_if:is_dsr,1', Rule::in(['daily', 'weekly', 'custom'])],
             'custom_settlement_frequency' => ['nullable', 'required_if:settlement_frequency,custom', 'string', 'max:100'],
             'retailer_ids' => ['nullable', 'array'],
-            'retailer_ids.*' => ['integer', 'distinct', Rule::exists('customers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
+            'retailer_ids.*' => ['integer', 'distinct', Rule::exists('retailers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
         ];
     }
 
