@@ -8,12 +8,22 @@ $isFieldRepresentative = $authenticatedUser && (
   || $authenticatedUser->hasRole('SR')
   || $authenticatedUser->dsrProfile()->exists()
 );
+$fieldProfile = $isFieldRepresentative ? $authenticatedUser->dsrProfile : null;
+$fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile) : route('dsrs.index');
+$fieldSettlementPath = $fieldProfile && $fieldProfile->isDsr() ? route('dsrs.settlement', $fieldProfile) : null;
 
 if ($isFieldRepresentative) {
-  $menuGroups = [['title' => 'Menu', 'items' => MenuHelper::getFieldRepresentativeNavItems()]];
-  $menuGroups[0]['items'][3]['subItems'][0]['badge'] = $sidebarUnreadCount > 99
-    ? '99+'
-    : ($sidebarUnreadCount > 0 ? (string) $sidebarUnreadCount : null);
+  $menuGroups = [['title' => 'Menu', 'items' => MenuHelper::getFieldRepresentativeNavItems($fieldWorkspacePath, $fieldSettlementPath)]];
+  foreach ($menuGroups[0]['items'] as &$fieldItem) {
+    if (($fieldItem['name'] ?? '') !== 'Administration') {
+      continue;
+    }
+
+    $fieldItem['subItems'][0]['badge'] = $sidebarUnreadCount > 99
+      ? '99+'
+      : ($sidebarUnreadCount > 0 ? (string) $sidebarUnreadCount : null);
+  }
+  unset($fieldItem);
 }
 
 // Realign navigation for intuitive ERP UX:

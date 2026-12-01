@@ -156,14 +156,30 @@ class MenuHelper
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function getFieldRepresentativeNavItems(): array
+    public static function getFieldRepresentativeNavItems(?string $workspacePath = null, ?string $settlementPath = null): array
     {
+        $workspacePath ??= '/dsrs';
+
         return [
             [
                 'icon' => 'dashboard',
                 'name' => 'Dashboard',
                 'path' => '/dsrs',
                 'canany' => ['dsr.view', 'dsr-sales.manage'],
+            ],
+            [
+                'icon' => 'ecommerce',
+                'name' => 'Field Operations',
+                'canany' => ['dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage'],
+                'subItems' => array_values(array_filter([
+                    ['name' => 'My Workspace', 'path' => $workspacePath, 'can' => 'dsr.view'],
+                    ['name' => 'Record Sale', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'Record Collection', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'New Retailer', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'Hand Stock', 'path' => $workspacePath, 'can' => 'dsr-stock.manage'],
+                    ['name' => 'Cash Deposit', 'path' => $workspacePath, 'can' => 'dsr-settlements.manage'],
+                    $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr-settlements.manage'],
+                ])),
             ],
             [
                 'icon' => 'users',
