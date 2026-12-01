@@ -57,8 +57,8 @@ class UpdateUserRequest extends FormRequest
             'is_dsr' => ['nullable', 'boolean'],
             'settlement_frequency' => ['nullable', 'required_if:is_dsr,1', Rule::in(['daily', 'weekly', 'custom'])],
             'custom_settlement_frequency' => ['nullable', 'required_if:settlement_frequency,custom', 'string', 'max:100'],
-            'customer_ids' => ['nullable', 'array'],
-            'customer_ids.*' => ['integer', 'distinct', Rule::exists('customers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
+            'retailer_ids' => ['nullable', 'array'],
+            'retailer_ids.*' => ['integer', 'distinct', Rule::exists('customers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
         ];
     }
 
@@ -69,9 +69,9 @@ class UpdateUserRequest extends FormRequest
             'settlement_frequency.in' => 'Settlement frequency must be daily, weekly, or custom.',
             'custom_settlement_frequency.required_if' => 'Describe the custom settlement schedule, for example: Every 10 days or Month-end.',
             'custom_settlement_frequency.max' => 'The custom settlement schedule cannot exceed 100 characters.',
-            'customer_ids.array' => 'Assigned retailers must be selected from the retailer list.',
-            'customer_ids.*.distinct' => 'A retailer cannot be selected more than once.',
-            'customer_ids.*.exists' => 'One of the selected retailers no longer exists or is inactive.',
+            'retailer_ids.array' => 'Assigned retailers must be selected from the retailer list.',
+            'retailer_ids.*.distinct' => 'A retailer cannot be selected more than once.',
+            'retailer_ids.*.exists' => 'One of the selected retailers no longer exists or is inactive.',
             'status.dsr' => 'A DSR user must have an active account status.',
         ];
     }

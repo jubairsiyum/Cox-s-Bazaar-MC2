@@ -64,7 +64,7 @@ class UserController extends Controller
             'users' => $users,
             'roles' => Role::orderBy('name')->get(),
             'locations' => $this->scopedLocations($request),
-            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
+            'retailers' => $this->retailerDirectory(),
             'canFilterBranch' => $canFilterBranch,
         ]);
     }
@@ -79,7 +79,7 @@ class UserController extends Controller
         return view('admin.users.create', [
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
-            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
+            'retailers' => $this->retailerDirectory(),
         ]);
     }
 
@@ -130,7 +130,7 @@ class UserController extends Controller
             'user' => $user->load('roles'),
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
-            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
+            'retailers' => $this->retailerDirectory(),
         ]);
     }
 
@@ -275,12 +275,17 @@ class UserController extends Controller
 
         // Retailer lists are optional route guidance. They are not ownership
         // restrictions because field representatives can change routes daily.
-        $selectedCustomerIds = collect($validated['customer_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
-        foreach ($selectedCustomerIds as $customerId) {
+        $selectedRetailerIds = collect($validated['retailer_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
+        foreach ($selectedRetailerIds as $customerId) {
             DsrRetailer::updateOrCreate(
                 ['dsr_profile_id' => $profile->id, 'customer_id' => $customerId],
                 ['assigned_from' => today(), 'assigned_until' => null, 'active' => true],
             );
         }
+    }
+
+    private function retailerDirectory(): Collection
+    {
+        return Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name', 'mobile', 'city', 'address', 'is_provisional']);
     }
 }

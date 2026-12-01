@@ -51,7 +51,7 @@
     $initialPhone = (string) old('phone', $user?->phone ?? '');
     $dsrProfile = $isEdit ? $user->dsrProfile : null;
     $isDsr = (bool) old('is_dsr', collect($selectedRoles)->intersect(['DSR', 'SR'])->isNotEmpty());
-    $dsrCustomerIds = old('customer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('customer_id')->all() ?? []);
+    $dsrRetailerIds = old('retailer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('customer_id')->all() ?? []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -355,11 +355,26 @@
                 <input name="custom_settlement_frequency" value="{{ old('custom_settlement_frequency', $dsrProfile?->custom_settlement_frequency ?? '') }}" placeholder="e.g. Every 10 days or Month-end" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
                 <span class="mt-1 block text-xs normal-case font-normal text-muted">Describe when the representative must settle collected cash and outstanding stock.</span>
             </label>
-            <div><p class="text-xs font-semibold uppercase tracking-wider mb-2">Suggested route retailers <span class="normal-case font-normal text-muted">(optional)</span></p><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">@foreach(($customers ?? collect()) as $customer)<label class="text-sm"><input type="checkbox" name="customer_ids[]" value="{{ $customer->id }}" @checked(in_array($customer->id, $dsrCustomerIds))> {{ $customer->name }} <span class="text-muted">({{ $customer->customer_id }})</span></label>@endforeach</div></div>
+            <div class="rounded-2xl border border-line bg-canvas p-4">
+                <div class="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                    <div><p class="text-sm font-bold text-ink">Suggested route retailers <span class="font-normal text-muted">(optional)</span></p><p class="mt-1 text-xs text-muted">Choose route suggestions from the Retailer Directory. These do not restrict where the representative may sell.</p></div>
+                    <a href="{{ route('retailers.index') }}" target="_blank" class="text-xs font-semibold text-brand-500 hover:text-brand-600">Open Retailer Directory ↗</a>
+                </div>
+                <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    @forelse(($retailers ?? collect()) as $retailer)
+                        <label class="flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3 text-sm transition hover:border-brand-500/40">
+                            <input type="checkbox" name="retailer_ids[]" value="{{ $retailer->id }}" @checked(in_array($retailer->id, $dsrRetailerIds)) class="mt-0.5">
+                            <span class="min-w-0"><span class="block truncate font-semibold text-ink">{{ $retailer->name }}</span><span class="mt-0.5 block truncate text-xs text-muted">{{ $retailer->customer_id }} · {{ $retailer->mobile ?: 'No mobile' }}</span><span class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $retailer->is_provisional ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success' }}">{{ $retailer->is_provisional ? 'Provisional' : 'Verified' }}</span></span>
+                        </label>
+                    @empty
+                        <div class="sm:col-span-2 lg:col-span-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No active retailers are available yet. Create or activate an accounting customer, then manage it from the Retailer Directory.</div>
+                    @endforelse
+                </div>
+            </div>
         </div>
         @error('is_dsr')<p class="text-xs text-danger">{{ $message }}</p>@enderror
         @error('settlement_frequency')<p class="text-xs text-danger">{{ $message }}</p>@enderror
-        @error('customer_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
+        @error('retailer_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
     </div>
 
     {{-- Form Footer Actions --}}

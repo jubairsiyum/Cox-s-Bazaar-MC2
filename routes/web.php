@@ -28,6 +28,7 @@ use App\Http\Controllers\PlaceholderController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductRequestController;
+use App\Http\Controllers\RetailerController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\PurchaseReturnController;
@@ -287,6 +288,7 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
+        Route::get('retailers', [RetailerController::class, 'index'])->name('retailers.index');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/pdf-view', [CustomerController::class, 'pdfView'])->name('customers.pdf-view');
         Route::get('customers/print-view', [CustomerController::class, 'printView'])->name('customers.print-view');

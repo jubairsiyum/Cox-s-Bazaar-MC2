@@ -50,6 +50,13 @@ class MenuHelper
                         ],
                     ],
                     [
+                        'name' => 'Retailers',
+                        'can' => 'customers.view',
+                        'subItems' => [
+                            ['name' => 'Retailer Directory', 'path' => '/retailers', 'can' => 'customers.view'],
+                        ],
+                    ],
+                    [
                         'name' => 'Suppliers',
                         'canany' => ['suppliers.view', 'suppliers.manage'],
                         'subItems' => [
