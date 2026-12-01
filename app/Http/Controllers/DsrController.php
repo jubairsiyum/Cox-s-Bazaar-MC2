@@ -97,6 +97,40 @@ class DsrController extends Controller
         return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => Customer::query()->active()->orderBy('name')->get(), 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => \App\Models\Location::query()->active()->orderBy('name')->get(), 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits]);
     }
 
+    public function operation(Request $request, DsrProfile $dsr): View
+    {
+        $this->authorize('view', $dsr);
+        $section = (string) $request->route('section');
+        abort_unless(in_array($section, ['sales', 'collections', 'retailer', 'stock', 'deposit'], true), 404);
+
+        $data = [
+            'dsr' => $dsr,
+            'section' => $section,
+            'customers' => Customer::query()->active()->orderBy('name')->get(),
+            'units' => Unit::query()->with('product')->orderBy('id')->get(),
+            'locations' => \App\Models\Location::query()->active()->orderBy('name')->get(),
+        ];
+
+        if (in_array($section, ['sales', 'collections'], true)) {
+            $data['invoices'] = $dsr->salesInvoices()->with(['customer', 'creator'])->where('status', SalesInvoiceStatus::Posted)->latest('invoice_date')->limit(25)->get();
+            $data['collectionInvoices'] = SalesInvoice::query()->with('customer')->whereNotNull('dsr_profile_id')->where('status', SalesInvoiceStatus::Posted)->where('due_amount', '>', 0)->latest('invoice_date')->limit(100)->get();
+        }
+
+        if ($section === 'stock') {
+            abort_unless($dsr->isDsr(), 403, 'Only DSR users have hand-stock operations.');
+            $data['stock'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->selectRaw('unit_id, SUM(quantity) as quantity')->groupBy('unit_id')->havingRaw('SUM(quantity) > 0')->get();
+            $data['stockMovements'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->latest('movement_date')->limit(20)->get();
+        }
+
+        if ($section === 'deposit') {
+            abort_unless($dsr->isDsr(), 403, 'Only DSR users have cash deposit operations.');
+            $data['accounts'] = Account::query()->active()->orderBy('name')->get();
+            $data['recentDeposits'] = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(15)->get();
+        }
+
+        return view('dsr.operation', $data);
+    }
+
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
         abort_unless($dsr->isDsr(), 422, 'Only DSR users can receive hand stock from the warehouse.');

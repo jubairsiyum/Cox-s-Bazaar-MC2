@@ -96,6 +96,11 @@ Route::middleware('auth')->group(function () {
         Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
         Route::get('dsrs/{dsr}/ledger', [DsrController::class, 'ledger'])->middleware('permission:dsr.view')->name('dsrs.ledger');
+        Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');
+        Route::get('dsrs/{dsr}/collections', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'collections')->name('dsrs.collections');
+        Route::get('dsrs/{dsr}/retailers/create', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'retailer')->name('dsrs.retailers.create');
+        Route::get('dsrs/{dsr}/stock', [DsrController::class, 'operation'])->middleware('permission:dsr-stock.manage')->defaults('section', 'stock')->name('dsrs.stock');
+        Route::get('dsrs/{dsr}/deposits', [DsrController::class, 'operation'])->middleware('permission:dsr-settlements.manage')->defaults('section', 'deposit')->name('dsrs.deposits');
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
         Route::post('dsrs/{dsr}/sales', [DsrController::class, 'sale'])->middleware('permission:dsr-sales.manage')->name('dsrs.sales.store');
         Route::post('dsrs/{dsr}/collections', [DsrController::class, 'collection'])->middleware('permission:dsr-sales.manage')->name('dsrs.collections.store');

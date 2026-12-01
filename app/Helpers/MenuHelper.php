@@ -156,7 +156,7 @@ class MenuHelper
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function getFieldRepresentativeNavItems(?string $workspacePath = null, ?string $settlementPath = null): array
+    public static function getFieldRepresentativeNavItems(?string $workspacePath = null, ?string $settlementPath = null, array $operationPaths = []): array
     {
         $workspacePath ??= '/dsrs';
 
@@ -173,11 +173,11 @@ class MenuHelper
                 'canany' => ['dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage'],
                 'subItems' => array_values(array_filter([
                     ['name' => 'My Workspace', 'path' => $workspacePath, 'can' => 'dsr.view'],
-                    ['name' => 'Record Sale', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
-                    ['name' => 'Record Collection', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
-                    ['name' => 'New Retailer', 'path' => $workspacePath, 'can' => 'dsr-sales.manage'],
-                    ['name' => 'Hand Stock', 'path' => $workspacePath, 'can' => 'dsr-stock.manage'],
-                    ['name' => 'Cash Deposit', 'path' => $workspacePath, 'can' => 'dsr-settlements.manage'],
+                    ['name' => 'Record Sale', 'path' => $operationPaths['sales'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'Record Collection', 'path' => $operationPaths['collections'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'New Retailer', 'path' => $operationPaths['retailer'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
+                    ['name' => 'Hand Stock', 'path' => $operationPaths['stock'] ?? $workspacePath, 'can' => 'dsr-stock.manage'],
+                    ['name' => 'Cash Deposit', 'path' => $operationPaths['deposit'] ?? $workspacePath, 'can' => 'dsr-settlements.manage'],
                     $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr-settlements.manage'],
                 ])),
             ],
