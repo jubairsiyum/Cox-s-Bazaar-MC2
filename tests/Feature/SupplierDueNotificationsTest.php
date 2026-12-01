@@ -68,7 +68,7 @@ function dueNotifyPlaceOrder(Supplier $supplier, Location $location, float $paid
         'tax_rate' => 0,
         'paid_amount' => $paid,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 
@@ -221,7 +221,7 @@ it('notifies the supplier when an order edit raises the amount due, and stays si
         'tax_rate' => 0,
         'paid_amount' => 0,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => $quantity, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => $quantity, 'unit_price' => 200],
         ],
     ];
 

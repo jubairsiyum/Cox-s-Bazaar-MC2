@@ -7,7 +7,8 @@
 <div x-data="transferForm({
         items: @js($items),
         shipping: {{ (float) old('shipping_charges', $isEdit ? $stockTransfer->shipping_charges : 0) }},
-        editable: {{ $itemsEditable ? 'true' : 'false' }}
+        editable: {{ $itemsEditable ? 'true' : 'false' }},
+        transferId: {{ $isEdit ? (int) $stockTransfer->id : 'null' }}
     })" class="space-y-6">
 
     {{-- Validation Summary --}}
@@ -136,7 +137,7 @@
                     <h2 class="text-base font-bold text-ink">Products & Line Items</h2>
                     <p class="text-xs text-muted mt-0.5">
                         @if($itemsEditable)
-                            Search products by name, code, or barcode to include in this transfer.
+                            Search a model or type an IMEI, then pick the exact units to include in this transfer.
                         @else
                             Line items are frozen once stock has been dispatched from the source location.
                         @endif
@@ -150,38 +151,99 @@
         </div>
 
         @if($itemsEditable)
-            {{-- Interactive Product Search --}}
-            <div class="relative max-w-2xl mx-auto mb-5" @click.outside="searchResults = []">
-                <div class="relative flex items-center">
-                    <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-muted">
-                        <x-icon name="search" class="size-4" />
-                    </span>
-                    <input type="text"
-                           x-model="searchQuery"
-                           @input.debounce.300ms="searchProducts()"
-                           @keydown.escape="searchResults = []"
-                           placeholder="Search products to transfer..."
-                           class="w-full rounded-2xl border border-line bg-canvas/50 pl-11 pr-10 py-3 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
-                    <span x-show="searching" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
-                        <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
-                    </span>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 max-w-5xl mx-auto mb-5">
+                {{-- Model / IMEI search: grouped in-stock units of the source location --}}
+                <div class="lg:col-span-7">
+                    <label for="unit-search" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Search product (e.g. iPhone 13) or type IMEI
+                    </label>
+                    <div class="relative flex items-center">
+                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-muted">
+                            <x-icon name="search" class="size-4" />
+                        </span>
+                        <input type="text" id="unit-search"
+                               x-model="unitSearch"
+                               @input.debounce.300ms="searchUnits()"
+                               @keydown.escape="clearUnitSearch()"
+                               autocomplete="off"
+                               placeholder="Search a model or an IMEI..."
+                               class="w-full rounded-2xl border border-line bg-canvas/50 pl-11 pr-10 py-3 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                        <span x-show="unitSearching" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
+                            <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
+                        </span>
+                    </div>
+                    <p x-show="unitSearchError" x-cloak x-text="unitSearchError" class="mt-1.5 text-xs font-medium text-danger"></p>
+                    <p x-show="pickError" x-cloak x-text="pickError" class="mt-1.5 text-xs font-medium text-danger"></p>
+
+                    <div x-show="unitGroups.length > 0" x-cloak class="mt-3 rounded-2xl border border-line bg-surface shadow-card max-h-96 overflow-auto p-2 space-y-2">
+                        <template x-for="group in unitGroups" :key="group.product_id">
+                            <div class="rounded-xl border border-line overflow-hidden">
+                                <div class="flex flex-wrap items-center justify-between gap-2 bg-canvas/40 px-3.5 py-2.5">
+                                    <button type="button" @click="toggleGroup(group.product_id)"
+                                            class="min-w-0 flex-1 text-left cursor-pointer">
+                                        <span class="block text-sm font-semibold text-ink truncate" x-text="groupTitle(group)"></span>
+                                        <span class="block text-[11px] text-muted tabular-nums"
+                                              x-text="`${group.available_count} in stock here · ${isGroupOpen(group.product_id) ? 'Hide IMEIs' : 'Show IMEIs'}`"></span>
+                                    </button>
+                                    <button type="button" @click="selectAllInGroup(group)"
+                                            class="shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-brand-500 hover:bg-soft transition-colors cursor-pointer">
+                                        Select all of this model
+                                    </button>
+                                </div>
+
+                                <div x-show="isGroupOpen(group.product_id)" x-cloak class="divide-y divide-line">
+                                    <template x-for="unit in group.units" :key="unit.id">
+                                        <label class="flex items-center gap-3 px-3.5 py-2 cursor-pointer hover:bg-soft/50 transition-colors"
+                                               :class="isInTransfer(unit.id) ? 'opacity-60' : ''">
+                                            <input type="checkbox" class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/20"
+                                                   :disabled="isInTransfer(unit.id)"
+                                                   :checked="isInTransfer(unit.id) || isPending(unit.id)"
+                                                   @change="togglePending(group, unit, $event.target.checked)">
+                                            <span class="min-w-0 flex-1 text-xs tabular-nums text-ink">
+                                                <span class="block font-semibold" x-text="'IMEI 1: ' + (unit.imei_1 || '—')"></span>
+                                                <span class="block text-muted" x-text="'IMEI 2: ' + (unit.imei_2 || '—')"></span>
+                                            </span>
+                                            <span class="shrink-0 text-[11px] text-muted" x-text="unit.location_name"></span>
+                                            <span x-show="isInTransfer(unit.id)" x-cloak class="shrink-0 text-[11px] font-bold text-success">Added</span>
+                                        </label>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+
+                        <div class="flex items-center justify-between gap-3 px-1.5 pt-1">
+                            <span class="text-xs text-muted tabular-nums" x-text="`${pending.length} selected`"></span>
+                            <button type="button" @click="addPending()" :disabled="pending.length === 0"
+                                    class="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 px-3.5 py-2 text-xs font-semibold text-on-brand shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                                Add selected
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
-                {{-- Search Results Dropdown --}}
-                <div x-show="searchResults.length > 0" x-cloak
-                     class="absolute z-30 mt-2 w-full rounded-2xl border border-line bg-surface shadow-card max-h-64 overflow-auto p-1.5">
-                    <template x-for="product in searchResults" :key="product.id">
-                        <button type="button" @click="addProduct(product)"
-                                class="w-full flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left hover:bg-soft transition-colors cursor-pointer">
-                            <div class="min-w-0">
-                                <span class="block text-sm font-semibold text-ink truncate" x-text="product.product_name"></span>
-                                <span class="block text-[11px] text-muted" x-text="`Unit: ${product.unit} · Cost: ৳${formatMoney(product.purchase_price)}`"></span>
-                            </div>
-                            <span class="shrink-0 inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums"
-                                  :class="product.quantity > 0 ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20'"
-                                  x-text="`Stock: ${product.quantity}`"></span>
-                        </button>
-                    </template>
+                {{-- Exact IMEI entry: type it, or scan with a barcode reader (it sends Enter) --}}
+                <div class="lg:col-span-5">
+                    <label for="imei-input" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Enter IMEI
+                    </label>
+                    <div class="relative flex items-center">
+                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-muted">
+                            <x-icon name="search" class="size-4" />
+                        </span>
+                        <input type="text" id="imei-input"
+                               x-model="imeiInput"
+                               @input="imeiError = ''"
+                               @keydown.enter.prevent="lookupImei()"
+                               inputmode="numeric"
+                               autocomplete="off"
+                               placeholder="Type or scan an IMEI, then press Enter"
+                               class="w-full rounded-2xl border border-line bg-canvas/50 pl-11 pr-10 py-3 text-sm font-semibold text-ink tabular-nums placeholder:text-muted placeholder:font-normal shadow-2xs focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                        <span x-show="imeiLooking" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
+                            <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
+                        </span>
+                    </div>
+                    <p x-show="imeiError" x-cloak x-text="imeiError" class="mt-1.5 text-xs font-medium text-danger"></p>
+                    <p class="mt-1.5 text-[11px] text-muted">The unit is added to the transfer straight away. Duplicates are refused.</p>
                 </div>
             </div>
         @endif
@@ -219,14 +281,35 @@
                                             </template>
                                         </div>
                                         <input type="hidden" :name="`items[${index}][unit_id]`" :value="item.unit_id">
+                                        <template x-if="item.product_units.length > 0">
+                                            <div class="mt-2 flex flex-wrap gap-1.5">
+                                                <template x-for="productUnit in item.product_units" :key="productUnit.id">
+                                                    <span class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink tabular-nums">
+                                                        <input type="hidden" :name="`items[${index}][product_unit_ids][]`" :value="productUnit.id">
+                                                        <span x-text="imeiLabel(productUnit)"></span>
+                                                        <button type="button" @click="removeUnit(index, productUnit.id)"
+                                                                class="inline-flex size-4 items-center justify-center rounded text-danger hover:bg-danger/10 cursor-pointer"
+                                                                title="Remove this unit">
+                                                            <x-svg.trash-bin class="size-3" />
+                                                        </button>
+                                                    </span>
+                                                </template>
+                                            </div>
+                                        </template>
                                     </td>
                                     <td class="py-3.5 px-4">
-                                        <input type="number" min="1" step="1"
-                                               :max="item.stock ?? null"
-                                               :name="`items[${index}][quantity]`"
-                                               x-model="item.quantity"
-                                               :class="item.error ? 'border-danger' : 'border-line'"
-                                               class="w-28 rounded-xl border bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                        <template x-if="item.product_units.length > 0">
+                                            <span class="inline-flex items-center rounded-xl bg-soft px-3 py-2 text-sm font-bold text-ink tabular-nums border border-line"
+                                                  x-text="item.product_units.length"></span>
+                                        </template>
+                                        <template x-if="item.product_units.length === 0">
+                                            <input type="number" min="1" step="1"
+                                                   :max="item.stock ?? null"
+                                                   :name="`items[${index}][quantity]`"
+                                                   x-model="item.quantity"
+                                                   :class="item.error ? 'border-danger' : 'border-line'"
+                                                   class="w-28 rounded-xl border bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                        </template>
                                         <p x-show="item.error" x-cloak x-text="item.error" class="mt-1 max-w-xs text-xs font-medium text-danger"></p>
                                     </td>
                                     <td class="py-3.5 px-4">
@@ -236,7 +319,7 @@
                                                class="w-36 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                                     </td>
                                     <td class="py-3.5 px-4 text-end text-sm font-bold text-ink tabular-nums money whitespace-nowrap"
-                                        x-text="'৳' + formatMoney((parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0))"></td>
+                                        x-text="'৳' + formatMoney(lineSubtotal(item))"></td>
                                     <td class="py-3.5 px-4 text-center">
                                         <button type="button" @click="removeItem(index)"
                                                 class="inline-flex size-8 items-center justify-center rounded-xl text-danger hover:bg-danger/10 transition-colors cursor-pointer"
@@ -252,11 +335,18 @@
                                     <td class="py-3.5 px-4">
                                         <div class="text-sm font-semibold text-ink" x-text="item.product_name"></div>
                                         <span class="mt-0.5 inline-block rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium text-muted border border-line" x-text="item.unit || 'Unit'"></span>
+                                        <template x-if="item.product_units.length > 0">
+                                            <div class="mt-2 flex flex-wrap gap-1.5">
+                                                <template x-for="productUnit in item.product_units" :key="productUnit.id">
+                                                    <span class="inline-flex items-center rounded-lg border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink tabular-nums" x-text="imeiLabel(productUnit)"></span>
+                                                </template>
+                                            </div>
+                                        </template>
                                     </td>
-                                    <td class="py-3.5 px-4 text-sm font-bold text-ink tabular-nums" x-text="item.quantity"></td>
+                                    <td class="py-3.5 px-4 text-sm font-bold text-ink tabular-nums" x-text="lineQuantity(item)"></td>
                                     <td class="py-3.5 px-4 text-sm text-muted tabular-nums money" x-text="'৳' + formatMoney(item.unit_price)"></td>
                                     <td class="py-3.5 px-4 text-end text-sm font-bold text-ink tabular-nums money"
-                                        x-text="'৳' + formatMoney((parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0))"></td>
+                                        x-text="'৳' + formatMoney(lineSubtotal(item))"></td>
                                 </tr>
                             </template>
                         @endif
@@ -264,7 +354,7 @@
                         <tr x-show="items.length === 0">
                             <td colspan="{{ $itemsEditable ? 5 : 4 }}" class="py-10 px-6 text-center text-xs text-muted">
                                 @if($itemsEditable)
-                                    No products added yet. Use the search box above to add products to this transfer.
+                                    No units added yet. Search a model or enter an IMEI above to add units to this transfer.
                                 @else
                                     No products on this transfer.
                                 @endif
@@ -360,58 +450,264 @@
 <script>
 function transferForm(state) {
     return {
-        items: state.items || [],
+        items: (state.items || []).map(item => ({ ...item, product_units: item.product_units || [] })),
         editable: state.editable !== false,
-        searchQuery: '',
-        searchResults: [],
-        searching: false,
+        transferId: state.transferId,
         shippingCharges: parseFloat(state.shipping) || 0,
+        unitSearch: '',
+        unitGroups: [],
+        unitSearching: false,
+        unitSearchError: '',
+        openGroups: {},
+        pending: [],
+        pickError: '',
+        imeiInput: '',
+        imeiLooking: false,
+        imeiError: '',
 
         formatMoney(val) {
             const num = parseFloat(val) || 0;
             return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         },
 
-        async searchProducts() {
-            const query = this.searchQuery.trim();
+        sourceLocationId() {
+            return document.getElementById('from_location_id')?.value || '';
+        },
+
+        requestParams(extra) {
+            const params = new URLSearchParams({ from_location_id: this.sourceLocationId(), ...extra });
+
+            if (this.transferId) {
+                params.set('stock_transfer_id', this.transferId);
+            }
+
+            return params.toString();
+        },
+
+        clearUnitSearch() {
+            this.unitSearch = '';
+            this.unitGroups = [];
+            this.unitSearchError = '';
+        },
+
+        async searchUnits() {
+            const query = this.unitSearch.trim();
+            this.unitSearchError = '';
 
             if (query.length === 0) {
-                this.searchResults = [];
+                this.unitGroups = [];
                 return;
             }
 
-            this.searching = true;
+            if (this.sourceLocationId() === '') {
+                this.unitGroups = [];
+                this.unitSearchError = 'Select the Location (From) first.';
+                return;
+            }
+
+            this.unitSearching = true;
             try {
-                const response = await fetch(@js(route('stock-transfers.search-units')) + '?q=' + encodeURIComponent(query), {
+                const response = await fetch(@js(route('stock-transfers.product-units.search')) + '?' + this.requestParams({ q: query }), {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const data = await response.json();
-                this.searchResults = data.items || [];
+
+                if (!response.ok) {
+                    this.unitGroups = [];
+                    this.unitSearchError = data.message || 'Search failed. Try again.';
+                    return;
+                }
+
+                this.unitGroups = data.groups || [];
+                this.openGroups = Object.fromEntries(this.unitGroups.map(group => [group.product_id, true]));
             } catch (error) {
-                this.searchResults = [];
+                this.unitGroups = [];
+                this.unitSearchError = 'Search failed. Try again.';
             } finally {
-                this.searching = false;
+                this.unitSearching = false;
             }
         },
 
-        addProduct(product) {
-            const existing = this.items.find(item => item.unit_id === product.id);
+        async lookupImei() {
+            const imei = this.imeiInput.trim();
+            this.imeiError = '';
 
-            if (existing) {
-                existing.quantity = (parseInt(existing.quantity, 10) || 0) + 1;
-            } else {
-                this.items.push({
-                    unit_id: product.id,
-                    product_name: product.product_name,
-                    unit: product.unit,
-                    stock: product.quantity,
-                    quantity: 1,
-                    unit_price: parseFloat(product.purchase_price) || 0
-                });
+            if (imei === '') {
+                return;
             }
 
-            this.searchQuery = '';
-            this.searchResults = [];
+            if (this.sourceLocationId() === '') {
+                this.imeiError = 'Select the Location (From) first.';
+                return;
+            }
+
+            this.imeiLooking = true;
+            try {
+                const response = await fetch(@js(route('stock-transfers.product-units.lookup')) + '?' + this.requestParams({ imei }), {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await response.json();
+
+                if (!response.ok || !data.success) {
+                    this.imeiError = data.message || 'No unit found for this IMEI.';
+                    return;
+                }
+
+                const error = this.addUnit(data.unit);
+
+                if (error) {
+                    this.imeiError = error;
+                    return;
+                }
+
+                this.imeiInput = '';
+            } catch (error) {
+                this.imeiError = 'Lookup failed. Try again.';
+            } finally {
+                this.imeiLooking = false;
+            }
+        },
+
+        groupTitle(group) {
+            return group.variant ? `${group.product_name} (${group.variant})` : group.product_name;
+        },
+
+        isGroupOpen(productId) {
+            return !!this.openGroups[productId];
+        },
+
+        toggleGroup(productId) {
+            this.openGroups = { ...this.openGroups, [productId]: !this.openGroups[productId] };
+        },
+
+        isInTransfer(unitId) {
+            return this.items.some(item => item.product_units.some(unit => unit.id === unitId));
+        },
+
+        isPending(unitId) {
+            return this.pending.some(unit => unit.id === unitId);
+        },
+
+        unitPayload(group, unit) {
+            return {
+                ...unit,
+                unit_id: group.unit_id,
+                product_name: group.product_name,
+                variant: group.variant,
+                unit: group.unit,
+                purchase_price: group.purchase_price
+            };
+        },
+
+        togglePending(group, unit, checked) {
+            if (!checked) {
+                this.pending = this.pending.filter(item => item.id !== unit.id);
+                return;
+            }
+
+            if (!this.isPending(unit.id) && !this.isInTransfer(unit.id)) {
+                this.pending.push(this.unitPayload(group, unit));
+            }
+        },
+
+        addPending() {
+            this.pickError = '';
+
+            const errors = [];
+            this.pending.forEach(unit => {
+                const error = this.addUnit(unit);
+
+                if (error) {
+                    errors.push(error);
+                }
+            });
+
+            this.pending = [];
+            this.pickError = errors[0] || '';
+        },
+
+        selectAllInGroup(group) {
+            this.pickError = '';
+
+            const errors = [];
+            group.units.forEach(unit => {
+                if (this.isInTransfer(unit.id)) {
+                    return;
+                }
+
+                const error = this.addUnit(this.unitPayload(group, unit));
+
+                if (error) {
+                    errors.push(error);
+                }
+            });
+
+            this.pending = this.pending.filter(item => !this.isInTransfer(item.id));
+            this.pickError = errors[0] || '';
+        },
+
+        addUnit(unit) {
+            if (this.isInTransfer(unit.id)) {
+                return 'This unit is already on the transfer.';
+            }
+
+            const line = this.items.find(item => item.unit_id === unit.unit_id);
+
+            if (line && line.product_units.length === 0) {
+                return `${unit.product_name} is already on this transfer as a quantity line. Remove that line first.`;
+            }
+
+            const productUnit = { id: unit.id, imei_1: unit.imei_1, imei_2: unit.imei_2 };
+
+            if (line) {
+                line.product_units.push(productUnit);
+
+                return '';
+            }
+
+            this.items.push({
+                unit_id: unit.unit_id,
+                product_name: unit.variant ? `${unit.product_name} (${unit.variant})` : unit.product_name,
+                unit: unit.unit || 'Pcs',
+                stock: null,
+                quantity: 1,
+                unit_price: parseFloat(unit.purchase_price) || 0,
+                product_units: [productUnit],
+                error: null
+            });
+
+            return '';
+        },
+
+        removeUnit(index, unitId) {
+            const item = this.items[index];
+            item.product_units = item.product_units.filter(unit => unit.id !== unitId);
+
+            if (item.product_units.length === 0) {
+                this.items.splice(index, 1);
+            }
+        },
+
+        imeiLabel(unit) {
+            const parts = [];
+
+            if (unit.imei_1) {
+                parts.push(`IMEI 1: ${unit.imei_1}`);
+            }
+
+            if (unit.imei_2) {
+                parts.push(`IMEI 2: ${unit.imei_2}`);
+            }
+
+            return parts.length > 0 ? parts.join(' / ') : `Unit #${unit.id}`;
+        },
+
+        lineQuantity(item) {
+            return item.product_units.length > 0 ? item.product_units.length : (parseInt(item.quantity, 10) || 0);
+        },
+
+        lineSubtotal(item) {
+            return this.lineQuantity(item) * (parseFloat(item.unit_price) || 0);
         },
 
         removeItem(index) {
@@ -419,9 +715,7 @@ function transferForm(state) {
         },
 
         get itemsTotal() {
-            return this.items.reduce((sum, item) => {
-                return sum + (parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0);
-            }, 0);
+            return this.items.reduce((sum, item) => sum + this.lineSubtotal(item), 0);
         },
 
         get totalAmount() {

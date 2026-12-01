@@ -37,7 +37,7 @@ function purchaseOrderPayload(Unit $unit, array $overrides = []): array
         'tax_rate' => 5,
         'paid_amount' => 50,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ], $overrides);
 }
@@ -85,7 +85,7 @@ it('shows the new purchase order form', function () {
 
     $this->get(route('purchase-orders.create'))
         ->assertOk()
-        ->assertSee('Search Products', false)
+        ->assertSee('Products to Order', false)
         ->assertSee('Purchase Tax', false)
         ->assertSee('Amount Paid', false)
         ->assertSee('Attach Document', false)
@@ -223,7 +223,7 @@ it('creates a purchase with a clerk-chosen receiving status and posts stock only
         'purchase_status' => 'received',
         'paid_amount' => 50,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 

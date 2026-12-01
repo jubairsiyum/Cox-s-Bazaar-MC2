@@ -177,10 +177,10 @@
                     <x-icon name="box" class="size-5" />
                 </div>
                 <div>
-                    <h2 class="text-base sm:text-lg font-bold text-ink">Search Products</h2>
+                    <h2 class="text-base sm:text-lg font-bold text-ink">Products to Order</h2>
                     <p class="text-xs text-muted">
                         @if($itemsEditable)
-                            Search inventory units to add line items and adjust order quantities or unit costs.
+                            Type the brand, model and variant of each product. A product that is not in the catalog yet is created when the order is received.
                         @else
                             Line items are locked because this purchase order has already been received.
                         @endif
@@ -193,102 +193,81 @@
                       x-text="items.length + (items.length === 1 ? ' line item' : ' line items')"></span>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-soft px-3 py-1 text-xs font-semibold text-ink border border-line tabular-nums"
                       x-text="totalQuantity + (totalQuantity === 1 ? ' unit' : ' units')"></span>
+                @if($itemsEditable)
+                    <button type="button" @click="addItem()"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors cursor-pointer">
+                        <x-icon name="box" class="size-3.5" />
+                        <span>Add Product</span>
+                    </button>
+                @endif
             </div>
         </div>
-
-        @if($itemsEditable)
-            {{-- Unit Autocomplete Search Bar --}}
-            <div class="px-5 sm:px-6 py-4 bg-canvas/40 border-b border-line">
-                <div class="relative max-w-2xl" @click.outside="searchResults = []">
-                    <div class="relative flex items-center">
-                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-muted">
-                            <x-icon name="search" class="size-4" />
-                        </span>
-                        <input type="text"
-                               x-model="searchQuery"
-                               @input.debounce.250ms="searchProducts()"
-                               @keydown.escape="searchResults = []"
-                               placeholder="Search Products by name, SKU, or unit to add to this order..."
-                               autocomplete="off"
-                               class="w-full rounded-2xl border border-line bg-surface pl-10 pr-10 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
-                        <div x-show="searching" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
-                            <span class="size-4 rounded-full border-2 border-brand-500/30 border-t-brand-500 animate-spin"></span>
-                        </div>
-                        <button type="button"
-                                x-show="!searching && searchQuery.length > 0" x-cloak
-                                @click="searchQuery = ''; searchResults = []"
-                                class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-muted hover:text-ink cursor-pointer"
-                                title="Clear search">
-                            <x-svg.x class="size-4" />
-                        </button>
-                    </div>
-
-                    {{-- Autocomplete Dropdown --}}
-                    <div x-show="searchResults.length > 0" x-cloak
-                         x-transition:enter="transition ease-out duration-150"
-                         x-transition:enter-start="opacity-0 scale-98 -translate-y-1"
-                         x-transition:enter-end="opacity-100 scale-100 translate-y-0"
-                         class="absolute z-30 mt-2 w-full rounded-2xl border border-line bg-surface p-1.5 shadow-card max-h-72 overflow-y-auto custom-scrollbar">
-                        <div class="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted border-b border-line mb-1">
-                            Matching Inventory Units
-                        </div>
-                        <template x-for="product in searchResults" :key="product.id">
-                            <button type="button" @click="addProduct(product)"
-                                    class="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-soft transition-colors cursor-pointer group">
-                                <div class="min-w-0">
-                                    <div class="text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors truncate"
-                                         x-text="product.product_name"></div>
-                                    <div class="mt-0.5 flex items-center gap-2 text-xs text-muted">
-                                        <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium text-ink border border-line"
-                                              x-text="product.unit"></span>
-                                        <span x-text="'Stock: ' + product.quantity"></span>
-                                    </div>
-                                </div>
-                                <div class="shrink-0 text-right">
-                                    <div class="text-sm font-bold text-ink tabular-nums" x-text="formatMoney(product.purchase_price)"></div>
-                                    <div class="text-[11px] font-semibold text-brand-500">+ Add item</div>
-                                </div>
-                            </button>
-                        </template>
-                    </div>
-                </div>
-            </div>
-        @endif
 
         {{-- Line Items Table --}}
         <div class="max-w-full overflow-x-auto">
             <table class="w-full text-left border-collapse">
                 <thead>
-                    <tr class="border-b border-line bg-canvas/40 text-xs font-semibold uppercase tracking-wider text-muted">
-                        <th class="py-3.5 px-5 w-12">#</th>
-                        <th class="py-3.5 px-5">Product</th>
-                        <th class="py-3.5 px-5 w-36">Quantity</th>
-                        <th class="py-3.5 px-5 w-44">Unit Price (৳)</th>
-                        <th class="py-3.5 px-5 text-right w-40">Subtotal</th>
-                        @if($itemsEditable)
+                    @if($itemsEditable)
+                        <tr class="border-b border-line bg-canvas/40 text-xs font-semibold uppercase tracking-wider text-muted">
+                            <th class="py-3.5 px-5 w-12">#</th>
+                            <th class="py-3.5 px-5">Brand</th>
+                            <th class="py-3.5 px-5">Model</th>
+                            <th class="py-3.5 px-5 w-36">Storage</th>
+                            <th class="py-3.5 px-5 w-36">Color</th>
+                            <th class="py-3.5 px-5 w-28">Quantity</th>
+                            <th class="py-3.5 px-5 w-40">Unit Price (৳)</th>
+                            <th class="py-3.5 px-5 text-right w-36">Subtotal</th>
                             <th class="py-3.5 px-5 text-center w-16">
                                 <span class="sr-only">Remove</span>
                                 <x-svg.trash-bin class="size-4 inline-block text-muted" />
                             </th>
-                        @endif
-                    </tr>
+                        </tr>
+                    @else
+                        <tr class="border-b border-line bg-canvas/40 text-xs font-semibold uppercase tracking-wider text-muted">
+                            <th class="py-3.5 px-5 w-12">#</th>
+                            <th class="py-3.5 px-5">Product</th>
+                            <th class="py-3.5 px-5 w-36">Quantity</th>
+                            <th class="py-3.5 px-5 w-44">Unit Price (৳)</th>
+                            <th class="py-3.5 px-5 text-right w-40">Subtotal</th>
+                        </tr>
+                    @endif
                 </thead>
                 <tbody class="divide-y divide-line bg-surface">
                     @if($itemsEditable)
-                        <template x-for="(item, index) in items" :key="item.unit_id + '-' + index">
+                        <template x-for="(item, index) in items" :key="index">
                             <tr class="hover:bg-soft/40 transition-colors">
                                 <td class="py-3.5 px-5 text-xs font-semibold text-muted tabular-nums" x-text="index + 1"></td>
                                 <td class="py-3.5 px-5">
-                                    <div class="text-sm font-semibold text-ink" x-text="item.product_name"></div>
-                                    <div class="mt-0.5 inline-flex items-center rounded-md bg-soft px-2 py-0.5 text-[11px] font-medium text-muted border border-line"
-                                         x-text="item.unit"></div>
-                                    <input type="hidden" :name="`items[${index}][unit_id]`" :value="item.unit_id">
+                                    <input type="text" list="purchase-brand-options" autocomplete="off" maxlength="100"
+                                           placeholder="e.g. Samsung"
+                                           :name="`items[${index}][brand_name]`"
+                                           x-model="item.brand_name"
+                                           class="w-40 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                    <input type="hidden" :name="`items[${index}][unit_id]`" :value="item.unit_id || ''">
+                                </td>
+                                <td class="py-3.5 px-5">
+                                    <input type="text" maxlength="100" placeholder="e.g. Galaxy S24"
+                                           :name="`items[${index}][model]`"
+                                           x-model="item.model"
+                                           class="w-44 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                </td>
+                                <td class="py-3.5 px-5">
+                                    <input type="text" maxlength="100" placeholder="e.g. 256GB"
+                                           :name="`items[${index}][storage]`"
+                                           x-model="item.storage"
+                                           class="w-32 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                </td>
+                                <td class="py-3.5 px-5">
+                                    <input type="text" maxlength="100" placeholder="e.g. Black"
+                                           :name="`items[${index}][color]`"
+                                           x-model="item.color"
+                                           class="w-32 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                                 </td>
                                 <td class="py-3.5 px-5">
                                     <input type="number" min="1" step="1"
                                            :name="`items[${index}][quantity]`"
                                            x-model.number="item.quantity"
-                                           class="w-28 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                           class="w-24 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                                 </td>
                                 <td class="py-3.5 px-5">
                                     <div class="relative flex items-center">
@@ -311,13 +290,12 @@
                             </tr>
                         </template>
                     @else
-                        <template x-for="(item, index) in items" :key="item.unit_id + '-' + index">
+                        <template x-for="(item, index) in items" :key="index">
                             <tr class="hover:bg-soft/40 transition-colors">
                                 <td class="py-3.5 px-5 text-xs font-semibold text-muted tabular-nums" x-text="index + 1"></td>
                                 <td class="py-3.5 px-5">
-                                    <div class="text-sm font-semibold text-ink" x-text="item.product_name"></div>
-                                    <div class="mt-0.5 inline-flex items-center rounded-md bg-soft px-2 py-0.5 text-[11px] font-medium text-muted border border-line"
-                                         x-text="item.unit"></div>
+                                    <div class="text-sm font-semibold text-ink" x-text="productLabel(item)"></div>
+                                    <div class="mt-0.5 text-[11px] font-medium text-muted" x-show="variantLabel(item)" x-text="variantLabel(item)"></div>
                                 </td>
                                 <td class="py-3.5 px-5 text-sm font-semibold text-ink tabular-nums" x-text="item.quantity"></td>
                                 <td class="py-3.5 px-5 text-sm font-medium text-ink tabular-nums" x-text="formatMoney(item.unit_price)"></td>
@@ -330,6 +308,14 @@
             </table>
         </div>
 
+        @if($itemsEditable)
+            <datalist id="purchase-brand-options">
+                @foreach($brands ?? [] as $brand)
+                    <option value="{{ $brand->name }}"></option>
+                @endforeach
+            </datalist>
+        @endif
+
         {{-- Empty State --}}
         <div x-show="items.length === 0" x-cloak class="py-12 px-6 text-center bg-canvas/20">
             <div class="max-w-sm mx-auto flex flex-col items-center">
@@ -339,7 +325,7 @@
                 <p class="text-sm font-bold text-ink">No products added yet</p>
                 <p class="text-xs text-muted mt-1 leading-relaxed">
                     @if($itemsEditable)
-                        Use the product search bar above to find and add inventory units to this purchase order.
+                        Use "Add Product" above to add a line with the brand, model and variant you are ordering.
                     @else
                         No products on this purchase order.
                     @endif
@@ -479,7 +465,7 @@
                 @if($isEdit)
                     Saving updates the purchase invoice record and recalculates supplier balances where applicable.
                 @else
-                    A "Received" purchase takes effect immediately; "Pending" / "Ordered" purchases post stock once they are marked Received.
+                    A "Received" purchase takes effect immediately and its products are added to stock as pending IMEI units. "Pending" / "Ordered" purchases do so once they are marked Received.
                 @endif
             </p>
             <div class="flex items-center justify-end gap-2.5">
@@ -501,9 +487,6 @@
 function purchaseOrderForm(state) {
     return {
         items: state.items || [],
-        searchQuery: '',
-        searchResults: [],
-        searching: false,
         taxRate: parseFloat(state.taxRate) || 0,
         paidAmount: parseFloat(state.paidAmount) || 0,
 
@@ -514,47 +497,24 @@ function purchaseOrderForm(state) {
             return '৳' + (parseFloat(value) || 0).toFixed(2);
         },
 
-        async searchProducts() {
-            const query = this.searchQuery.trim();
-
-            if (query.length === 0) {
-                this.searchResults = [];
-                this.searching = false;
-                return;
-            }
-
-            this.searching = true;
-
-            try {
-                const response = await fetch(@js(route('purchase-orders.search-units')) + '?q=' + encodeURIComponent(query), {
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-                });
-                const data = await response.json();
-                this.searchResults = data.items || [];
-            } catch (error) {
-                this.searchResults = [];
-            } finally {
-                this.searching = false;
-            }
+        addItem() {
+            this.items.push({
+                unit_id: null,
+                brand_name: '',
+                model: '',
+                storage: '',
+                color: '',
+                quantity: 1,
+                unit_price: 0
+            });
         },
 
-        addProduct(product) {
-            const existing = this.items.find(item => item.unit_id === product.id);
+        productLabel(item) {
+            return [item.brand_name, item.model].filter(Boolean).join(' ');
+        },
 
-            if (existing) {
-                existing.quantity = (parseInt(existing.quantity, 10) || 0) + 1;
-            } else {
-                this.items.push({
-                    unit_id: product.id,
-                    product_name: product.product_name,
-                    unit: product.unit,
-                    quantity: 1,
-                    unit_price: parseFloat(product.purchase_price) || 0
-                });
-            }
-
-            this.searchQuery = '';
-            this.searchResults = [];
+        variantLabel(item) {
+            return [item.storage, item.color].filter(Boolean).join(' / ');
         },
 
         removeItem(index) {

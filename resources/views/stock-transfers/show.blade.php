@@ -453,6 +453,10 @@
                                 : $item->receivedQty();
                             $inTransitItemQty = max(0, $sentQty - $recQty);
                             $remQty = max(0, $reqQty - $sentQty);
+                            $imeiText = $item->productUnits->map(fn ($productUnit) => collect([
+                                $productUnit->imei_1 ? 'IMEI 1: '.$productUnit->imei_1 : null,
+                                $productUnit->imei_2 ? 'IMEI 2: '.$productUnit->imei_2 : null,
+                            ])->filter()->implode(' / '))->filter()->implode(', ');
                         @endphp
                         <tr class="hover:bg-soft/40 transition-colors">
                             <td class="py-4 px-4 text-xs font-semibold text-muted text-center tabular-nums">{{ $index + 1 }}</td>
@@ -462,6 +466,9 @@
                                     <span class="mt-0.5 inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium text-muted border border-line">
                                         {{ $item->unit->unit }}
                                     </span>
+                                @endif
+                                @if($imeiText !== '')
+                                    <div class="mt-1 text-[11px] font-medium text-muted tabular-nums">{{ $imeiText }}</div>
                                 @endif
                             </td>
                             <td class="py-4 px-4 text-end text-sm font-bold text-ink tabular-nums">{{ number_format($isParentRequest ? $reqQty : $item->quantity) }}</td>
@@ -599,6 +606,9 @@
                                 @foreach($dispatch->items as $dItem)
                                     <span class="inline-flex items-center gap-1 rounded-lg bg-canvas px-2.5 py-1 border border-line text-ink font-medium">
                                         <span>{{ $dItem->unit?->displayName() ?? 'Product' }}</span>
+                                        @if($dItem->productUnits->isNotEmpty())
+                                            <span class="text-[11px] text-muted tabular-nums">{{ $dItem->productUnits->flatMap(fn ($productUnit) => array_filter([$productUnit->imei_1, $productUnit->imei_2]))->implode(', ') }}</span>
+                                        @endif
                                         <strong class="text-brand-500 tabular-nums">× {{ number_format($dItem->quantity) }}</strong>
                                     </span>
                                 @endforeach

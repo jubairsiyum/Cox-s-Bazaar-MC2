@@ -308,6 +308,13 @@
             </div>
         </div>
 
+        @if($order->purchase_status->hasReceived() && $order->items->whereNotNull('product_id')->isNotEmpty())
+            <div class="px-5 sm:px-6 py-3 border-b border-line bg-success/5 text-xs text-muted">
+                <span class="font-semibold text-success">Received:</span>
+                the products were added to stock as pending IMEI units. Enter the IMEI of each unit from the Products section to complete them.
+            </div>
+        @endif
+
         <div class="max-w-full overflow-x-auto">
             <table class="w-full text-left border-collapse">
                 <thead>
@@ -324,7 +331,7 @@
                         <tr class="hover:bg-soft/40 transition-colors">
                             <td class="py-3.5 px-5 text-xs font-semibold text-muted tabular-nums">{{ $index + 1 }}</td>
                             <td class="py-3.5 px-5">
-                                <div class="text-sm font-semibold text-ink">{{ $item->unit?->displayName() ?? 'Unknown product' }}</div>
+                                <div class="text-sm font-semibold text-ink">{{ $item->displayName() }}</div>
                                 @if($item->unit?->unit)
                                     <div class="mt-0.5 inline-flex items-center rounded-md bg-soft px-2 py-0.5 text-[11px] font-medium text-muted border border-line">
                                         {{ $item->unit->unit }}

@@ -8,7 +8,6 @@ use App\Enums\ApprovalStatus;
 use App\Enums\PurchaseStatus;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
-use App\Models\Unit;
 
 /**
  * Keeps the stock ledger and the supplier payable in sync with a purchase
@@ -33,22 +32,10 @@ class PurchaseOrderService
             return;
         }
 
-        $order->load('items');
-
-        foreach ($order->items->groupBy('unit_id') as $items) {
-            /** @var Unit $unit */
-            $unit = Unit::query()->findOrFail($items->first()->unit_id);
-            $quantity = (int) $items->sum('quantity');
-
-            if ($quantity < 1) {
-                continue;
-            }
-
-            if ($receivedNow) {
-                StockService::restock($unit, $quantity, $order, self::note($order, 'received'), $order->location_id !== null ? (int) $order->location_id : null);
-            } else {
-                StockService::purchaseReturn($unit, $quantity, $order, self::note($order, 'receipt reversed'), $order->location_id !== null ? (int) $order->location_id : null);
-            }
+        if ($receivedNow) {
+            PurchaseReceiptService::receive($order);
+        } else {
+            PurchaseReceiptService::reverse($order);
         }
     }
 
@@ -148,13 +135,5 @@ class PurchaseOrderService
         $supplier->update([
             'purchase_due' => round(max(0, (float) $supplier->purchase_due + $delta), 2),
         ]);
-    }
-
-    /**
-     * Human-readable ledger note for a purchase movement.
-     */
-    private static function note(PurchaseOrder $order, string $event): string
-    {
-        return "Purchase order {$order->reference_no} {$event}.";
     }
 }

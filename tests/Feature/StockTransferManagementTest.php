@@ -58,7 +58,7 @@ it('shows the add stock transfer form', function () {
     $this->get(route('stock-transfers.create'))
         ->assertOk()
         ->assertSee('Location (From)', false)
-        ->assertSee('Search products to transfer', false)
+        ->assertSee('Search product (e.g. iPhone 13) or type IMEI', false)
         ->assertSee('Shipping Charges');
 });
 

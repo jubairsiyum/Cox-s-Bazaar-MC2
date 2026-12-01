@@ -31,7 +31,7 @@ function receiveButtonPlacedOrder(Supplier $supplier, Location $location, Unit $
         'tax_rate' => 0,
         'paid_amount' => 0,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 
@@ -100,7 +100,7 @@ it('hides the Mark Received button for received and cancelled orders', function 
         'purchase_status' => 'cancelled',
         'paid_amount' => 0,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 
@@ -210,7 +210,7 @@ it('refuses to receive a cancelled order', function () {
         'purchase_status' => 'cancelled',
         'paid_amount' => 0,
         'items' => [
-            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 200],
+            ['unit_id' => $unit->id, 'brand_name' => 'Samsung', 'model' => 'Galaxy S24', 'quantity' => 5, 'unit_price' => 200],
         ],
     ])->assertRedirect(route('purchase-invoices.index'));
 

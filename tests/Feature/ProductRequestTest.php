@@ -243,6 +243,7 @@ it('rejects a duplicate product name and barcode when a request is submitted', f
 
     Product::factory()->create([
         'name' => 'Galaxy Z Fold',
+        'model' => 'SM-F946',
         'storage' => '256GB',
         'color' => 'Blue',
         'barcode' => '356789012300001',
@@ -250,7 +251,7 @@ it('rejects a duplicate product name and barcode when a request is submitted', f
 
     $this->actingAs($manager)
         ->post(route('products.requests.store'), productRequestPayload())
-        ->assertSessionHasErrors('name');
+        ->assertSessionHasErrors('model');
 
     $this->actingAs($manager)
         ->post(route('products.requests.store'), productRequestPayload([
@@ -401,6 +402,7 @@ it('blocks approval when the product became a duplicate after the request was su
         'location_id' => $location->id,
         'requested_by' => $manager->id,
         'name' => 'Galaxy Z Fold',
+        'model' => 'SM-F946',
         'storage' => '256GB',
         'color' => 'Blue',
         'barcode' => '356789012300001',
@@ -408,6 +410,7 @@ it('blocks approval when the product became a duplicate after the request was su
 
     Product::factory()->create([
         'name' => 'Galaxy Z Fold',
+        'model' => 'SM-F946',
         'storage' => '256GB',
         'color' => 'Blue',
         'barcode' => null,
