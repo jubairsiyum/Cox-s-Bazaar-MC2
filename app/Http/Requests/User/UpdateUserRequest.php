@@ -54,6 +54,25 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
+            'is_dsr' => ['nullable', 'boolean'],
+            'settlement_frequency' => ['nullable', 'required_if:is_dsr,1', Rule::in(['daily', 'weekly', 'custom'])],
+            'custom_settlement_frequency' => ['nullable', 'required_if:settlement_frequency,custom', 'string', 'max:100'],
+            'customer_ids' => ['nullable', 'array'],
+            'customer_ids.*' => ['integer', 'distinct', Rule::exists('customers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'settlement_frequency.required_if' => 'Choose a settlement frequency when DSR user is enabled.',
+            'settlement_frequency.in' => 'Settlement frequency must be daily, weekly, or custom.',
+            'custom_settlement_frequency.required_if' => 'Describe the custom settlement schedule, for example: Every 10 days or Month-end.',
+            'custom_settlement_frequency.max' => 'The custom settlement schedule cannot exceed 100 characters.',
+            'customer_ids.array' => 'Assigned retailers must be selected from the retailer list.',
+            'customer_ids.*.distinct' => 'A retailer cannot be selected more than once.',
+            'customer_ids.*.exists' => 'One of the selected retailers no longer exists or is inactive.',
+            'status.dsr' => 'A DSR user must have an active account status.',
         ];
     }
 
@@ -79,5 +98,32 @@ class UpdateUserRequest extends FormRequest
                 $validator->errors()->add('roles', 'You cannot modify your own roles.');
             }
         });
+
+        $validator->after(function (Validator $validator): void {
+            $roles = collect($this->input('roles', []));
+            $isFieldRepresentative = $roles->intersect(['DSR', 'SR'])->isNotEmpty();
+
+            if (! $isFieldRepresentative) {
+                return;
+            }
+
+            if ($this->input('status') !== \App\Enums\UserStatus::Active->value) {
+                $validator->errors()->add('status', 'An SR or DSR user must have an active account status.');
+            }
+
+            if (blank($this->input('branch_id'))) {
+                $validator->errors()->add('branch_id', 'Assign an operating branch or warehouse to every SR or DSR user.');
+            }
+
+            if ($roles->contains('DSR') && blank($this->input('settlement_frequency'))) {
+                $validator->errors()->add('settlement_frequency', 'Choose a settlement frequency for a DSR user.');
+            }
+        });
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $roles = collect($this->input('roles', []));
+        $this->merge(['is_dsr' => $roles->contains('DSR')]);
     }
 }

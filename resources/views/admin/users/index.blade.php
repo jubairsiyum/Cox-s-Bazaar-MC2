@@ -50,6 +50,7 @@
                         <th>User</th>
                         <th>Phone</th>
                         <th>Roles</th>
+                        <th>DSR Profile</th>
                         <th>Branch</th>
                         <th>Status</th>
                         <th>Last Login</th>
@@ -83,6 +84,14 @@
                                     @endforelse
                                 </div>
                             </td>
+                            <td data-label="DSR Profile">
+                                @if($user->dsrProfile)
+                                    <span class="badge badge-primary">{{ $user->dsrProfile->dsr_no }}</span>
+                                    <div class="cell-sub">{{ ucfirst($user->dsrProfile->status) }}</div>
+                                @else
+                                    —
+                                @endif
+                            </td>
                             <td data-label="Branch">{{ $user->branch?->name ?: '—' }}</td>
                             <td data-label="Status"><x-status-badge :status="$user->status->value" /></td>
                             <td data-label="Last Login">{{ $user->last_login_at ? $user->last_login_at->diffForHumans() : 'Never' }}</td>
@@ -110,7 +119,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" data-label=""><x-empty-state message="No users found." /></td>
+                            <td colspan="8" data-label=""><x-empty-state message="No users found." /></td>
                         </tr>
                     @endforelse
                 </tbody>

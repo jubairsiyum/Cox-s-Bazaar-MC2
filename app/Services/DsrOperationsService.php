@@ -11,6 +11,12 @@ use App\Models\DsrStockMovement;
 use App\Models\Location;
 use App\Models\SalesInvoice;
 use App\Models\Unit;
+use App\Models\DsrCashDeposit;
+use App\Models\DsrSettlement;
+use App\Models\AccountTransaction;
+use App\Models\Account;
+use App\Enums\AccountEntryStatus;
+use App\Enums\AccountTransactionType;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -119,5 +125,69 @@ class DsrOperationsService
             ->where('dsr_profile_id', $dsrId)
             ->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')
             ->value('value'), 2);
+    }
+
+    public function canOperate(DsrProfile $dsr): bool
+    {
+        return $dsr->status === 'active'
+            && $dsr->user?->isActive();
+    }
+
+    public function canHandleCash(DsrProfile $dsr): bool
+    {
+        return $this->canOperate($dsr) && $dsr->isDsr();
+    }
+
+    public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit
+    {
+        return DB::transaction(function () use ($dsr, $data, $userId): DsrCashDeposit {
+            return DsrCashDeposit::create([
+                ...$data,
+                'dsr_profile_id' => $dsr->id,
+                'status' => 'pending',
+                'created_by' => $userId,
+            ]);
+        });
+    }
+
+    public function approveDeposit(DsrCashDeposit $deposit, int $userId): void
+    {
+        DB::transaction(function () use ($deposit, $userId): void {
+            $locked = DsrCashDeposit::query()->lockForUpdate()->findOrFail($deposit->id);
+            if ($locked->status !== 'pending') {
+                return;
+            }
+
+            $transaction = AccountTransaction::create([
+                'account_id' => $locked->account_id,
+                'type' => AccountTransactionType::Income,
+                'category' => 'DSR Deposit',
+                'amount' => $locked->amount,
+                'transaction_date' => $locked->deposit_date,
+                'method' => 'cash',
+                'reference_no' => $locked->reference_no,
+                'note' => $locked->note ?? "Deposit from DSR {$locked->dsr?->dsr_no}",
+                'status' => AccountEntryStatus::Completed,
+                'created_by' => $locked->created_by,
+                'approved_by' => $userId,
+                'approved_at' => now(),
+            ]);
+
+            app(AccountBalanceService::class)->applyTransaction($transaction);
+            $locked->update(['status' => 'approved', 'approved_by' => $userId, 'approved_at' => now()]);
+        });
+    }
+
+    public function buildSettlement(DsrProfile $dsr, string $from, string $to): DsrSettlement
+    {
+        $issued = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->where('type', 'issue')->whereBetween('movement_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum(DB::raw('quantity * unit_value'));
+        $sold = SalesInvoice::query()->where('dsr_profile_id', $dsr->id)->where('status', SalesInvoiceStatus::Posted)->whereBetween('invoice_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('grand_total');
+        $collected = $dsr->collections()->whereBetween('collection_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
+        $deposited = $dsr->cashDeposits()->where('status', 'approved')->whereBetween('deposit_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
+
+        return DsrSettlement::updateOrCreate(
+            ['dsr_profile_id' => $dsr->id, 'period_from' => $from, 'period_to' => $to],
+            ['issued_value' => $issued, 'sold_value' => $sold, 'collected_value' => $collected, 'deposited_value' => $deposited, 'cash_held_value' => max(0, (float) $collected - (float) $deposited), 'status' => 'draft']
+        );
     }
 }

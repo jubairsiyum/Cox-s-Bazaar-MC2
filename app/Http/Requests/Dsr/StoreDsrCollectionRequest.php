@@ -12,7 +12,7 @@ class StoreDsrCollectionRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return false;
+        return $this->user()?->can('dsr-sales.manage') ?? false;
     }
 
     /**
@@ -23,7 +23,16 @@ class StoreDsrCollectionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            //
+            'collection_date' => ['required', 'date'],
+            'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'method' => ['required', 'string'],
+            'location_id' => ['required', 'integer', 'exists:locations,id'],
+            'reference_no' => ['nullable', 'string', 'max:100'],
+            'note' => ['nullable', 'string', 'max:1000'],
+            'allocations' => ['required', 'array', 'min:1'],
+            'allocations.*.sales_invoice_id' => ['required', 'integer', 'exists:sales_invoices,id', 'distinct'],
+            'allocations.*.amount' => ['required', 'numeric', 'min:0.01'],
         ];
     }
 }

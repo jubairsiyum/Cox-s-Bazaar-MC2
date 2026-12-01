@@ -94,7 +94,15 @@ Route::middleware('auth')->group(function () {
             ->name('dashboard.metrics');
 
         Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
+        Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
+        Route::get('dsrs/{dsr}/ledger', [DsrController::class, 'ledger'])->middleware('permission:dsr.view')->name('dsrs.ledger');
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
+        Route::post('dsrs/{dsr}/sales', [DsrController::class, 'sale'])->middleware('permission:dsr-sales.manage')->name('dsrs.sales.store');
+        Route::post('dsrs/{dsr}/collections', [DsrController::class, 'collection'])->middleware('permission:dsr-sales.manage')->name('dsrs.collections.store');
+        Route::post('dsrs/{dsr}/deposits', [DsrController::class, 'deposit'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.store');
+        Route::get('dsrs/{dsr}/settlement', [DsrController::class, 'settlement'])->middleware('permission:dsr.view')->name('dsrs.settlement');
+        Route::post('dsr-settlements/{settlement}/approve', [DsrController::class, 'approveSettlement'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.approve');
+        Route::post('dsr-deposits/{deposit}/approve', [DsrController::class, 'approveDeposit'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.approve');
 
         Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
         Route::patch('profile', [ProfileController::class, 'update'])->name('profile.update');

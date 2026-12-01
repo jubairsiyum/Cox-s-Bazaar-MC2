@@ -41,8 +41,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage',
-            'dsr.view', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
-            'dsr.view', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
+            'dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
             // POS
             'pos.access',
             // Finance
@@ -67,6 +66,19 @@ class RolesAndPermissionsSeeder extends Seeder
         // ── Super Admin: has all permissions via Gate bypass ──────
         $superAdmin = Role::firstOrCreate(['name' => 'Super Admin', 'guard_name' => 'web']);
         $superAdmin->syncPermissions(Permission::all());
+
+        $dsrRole = Role::firstOrCreate(['name' => 'DSR', 'guard_name' => 'web']);
+        $dsrRole->syncPermissions([
+            'dashboard.view', 'products.view', 'customers.view', 'inventory.view',
+            'dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage',
+        ]);
+
+        $srRole = Role::firstOrCreate(['name' => 'SR', 'guard_name' => 'web']);
+        $srRole->syncPermissions([
+            'dashboard.view', 'products.view', 'customers.view', 'inventory.view',
+            'sales-invoices.view', 'sales-invoices.manage', 'sales-invoices.post',
+            'customer-collections.manage',
+        ]);
 
         // ── Manager ───────────────────────────────────────────────
         $manager = Role::firstOrCreate(['name' => 'Manager', 'guard_name' => 'web']);

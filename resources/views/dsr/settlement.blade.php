@@ -1,0 +1,5 @@
+@extends('layouts.app')
+@section('content')
+<div class="p-6 max-w-4xl space-y-6"><h1 class="text-2xl font-semibold">{{ $dsr->dsr_no }} — Settlement</h1><form class="flex gap-2"><input type="date" name="from" value="{{ $from }}"><input type="date" name="to" value="{{ $to }}"><button class="btn">Recalculate</button></form><div class="grid gap-4 md:grid-cols-3">@foreach(['issued_value'=>'Issued value','sold_value'=>'Sales value','collected_value'=>'Retailer collections','deposited_value'=>'Office deposits','cash_held_value'=>'Cash held by DSR'] as $field => $label)<div class="rounded border p-4"><div>{{ $label }}</div><strong>@bdt($settlement->{$field})</strong></div>@endforeach</div><p class="text-muted">This statement is calculated from stock issues, posted invoices, DSR collections, and approved deposits. It does not reset retailer dues or hand stock.</p></div>
+@can('dsr-settlements.manage') @if($settlement->status === 'draft')<form method="POST" action="{{ route('dsrs.settlements.approve', $settlement) }}">@csrf<button class="btn btn-primary">Approve settlement</button></form>@endif @endcan
+@endsection

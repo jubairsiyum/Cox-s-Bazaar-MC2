@@ -12,7 +12,7 @@ class StoreDsrDepositRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return false;
+        return $this->user()?->can('dsr-settlements.manage') ?? false;
     }
 
     /**
@@ -23,7 +23,11 @@ class StoreDsrDepositRequest extends FormRequest
     public function rules(): array
     {
         return [
-            //
+            'account_id' => ['required', 'integer', 'exists:accounts,id'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'deposit_date' => ['required', 'date'],
+            'reference_no' => ['required', 'string', 'max:100', 'unique:dsr_cash_deposits,reference_no'],
+            'note' => ['nullable', 'string', 'max:1000'],
         ];
     }
 }

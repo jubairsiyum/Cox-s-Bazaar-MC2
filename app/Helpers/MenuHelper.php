@@ -96,6 +96,15 @@ class MenuHelper
                 ],
             ],
             [
+                'icon' => 'users',
+                'name' => 'Field Sales Operations',
+                'canany' => ['dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage'],
+                'subItems' => [
+                    ['name' => 'DSR Operations', 'path' => '/dsrs', 'canany' => ['dsr.view', 'dsr.manage']],
+                    ['name' => 'Create SR / DSR User', 'path' => '/users/create', 'canany' => ['users.create', 'dsr.manage']],
+                ],
+            ],
+            [
                 'icon' => 'layout',
                 'name' => 'POS Terminal',
                 'path' => '/pos',

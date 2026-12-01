@@ -32,6 +32,14 @@
             'scope' => 'Branch',
             'desc' => 'Cash & bank accounts, expenses, payments & financial reports.',
         ],
+        'DSR' => [
+            'scope' => 'Field Sales',
+            'desc' => 'Carries assigned hand stock, sells to retailers, collects dues, and submits deposits.',
+        ],
+        'SR' => [
+            'scope' => 'Field Sales',
+            'desc' => 'Field sales representative for flexible retailer visits and sales activity without DSR cash custody.',
+        ],
         'Super Admin' => [
             'scope' => 'All Branches',
             'desc' => 'Unrestricted access across all branches, users & system settings.',
@@ -41,6 +49,9 @@
     $initialName = (string) old('name', $user?->name ?? '');
     $initialEmail = (string) old('email', $user?->email ?? '');
     $initialPhone = (string) old('phone', $user?->phone ?? '');
+    $dsrProfile = $isEdit ? $user->dsrProfile : null;
+    $isDsr = (bool) old('is_dsr', $selectedRoles && in_array('DSR', $selectedRoles, true));
+    $dsrCustomerIds = old('customer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('customer_id')->all() ?? []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -66,7 +77,9 @@
         branchId: @js($initialBranchId),
         name: @js($initialName),
         email: @js($initialEmail),
-        phone: @js($initialPhone),
+         phone: @js($initialPhone),
+         isDsr: @js($isDsr),
+         settlementFrequency: @js(old('settlement_frequency', $dsrProfile?->settlement_frequency ?? 'weekly')),
         showPassword: false,
         showConfirm: false,
         branchScopedRoles: ['Outlet Manager', 'Manager', 'Sales Staff', 'Storekeeper', 'Accountant'],
@@ -320,6 +333,33 @@
             @enderror
         </div>
 
+    </div>
+
+    <div class="rounded-3xl border border-line bg-surface p-6 sm:p-7 shadow-card space-y-5">
+        <div class="flex items-center justify-between gap-4">
+            <div>
+                <h2 class="text-base font-bold text-ink">Field Representative Setup</h2>
+                <p class="text-xs text-muted">DSR and SR are operational user roles. Retailer selections are optional route guidance; representatives may visit different retailers on different days.</p>
+            </div>
+            <label class="inline-flex items-center gap-2 text-sm font-semibold"><input type="checkbox" x-model="isDsr"> Configure field representative settings</label>
+        </div>
+        <div x-show="isDsr" x-cloak class="space-y-4">
+            <label class="block text-xs font-semibold uppercase tracking-wider">Settlement frequency
+                <select name="settlement_frequency" x-model="settlementFrequency" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
+                    <option value="weekly">Weekly</option>
+                    <option value="daily">Daily</option>
+                    <option value="custom">Custom</option>
+                </select>
+            </label>
+            <label x-show="settlementFrequency === 'custom'" x-cloak class="block text-xs font-semibold uppercase tracking-wider">Custom settlement schedule
+                <input name="custom_settlement_frequency" value="{{ old('custom_settlement_frequency', $dsrProfile?->custom_settlement_frequency ?? '') }}" placeholder="e.g. Every 10 days or Month-end" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
+                <span class="mt-1 block text-xs normal-case font-normal text-muted">Describe when the representative must settle collected cash and outstanding stock.</span>
+            </label>
+            <div><p class="text-xs font-semibold uppercase tracking-wider mb-2">Suggested route retailers <span class="normal-case font-normal text-muted">(optional)</span></p><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">@foreach(($customers ?? collect()) as $customer)<label class="text-sm"><input type="checkbox" name="customer_ids[]" value="{{ $customer->id }}" @checked(in_array($customer->id, $dsrCustomerIds))> {{ $customer->name }} <span class="text-muted">({{ $customer->customer_id }})</span></label>@endforeach</div></div>
+        </div>
+        @error('is_dsr')<p class="text-xs text-danger">{{ $message }}</p>@enderror
+        @error('settlement_frequency')<p class="text-xs text-danger">{{ $message }}</p>@enderror
+        @error('customer_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
     </div>
 
     {{-- Form Footer Actions --}}

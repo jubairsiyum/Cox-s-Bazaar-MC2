@@ -8,6 +8,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
 use App\Models\Location;
+use App\Models\Customer;
+use App\Models\DsrProfile;
+use App\Models\DsrRetailer;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
@@ -16,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
@@ -33,7 +37,7 @@ class UserController extends Controller
         $canFilterBranch = BranchScope::isUnrestricted($request->user());
 
         $users = BranchScope::scopeQuery(User::query()->withTrashed(), $request->user(), 'branch_id')
-            ->with('roles', 'branch')
+            ->with('roles', 'branch', 'dsrProfile')
             ->when($request->filled('search'), function ($query) use ($request) {
                 $term = $request->string('search')->toString();
 
@@ -60,6 +64,7 @@ class UserController extends Controller
             'users' => $users,
             'roles' => Role::orderBy('name')->get(),
             'locations' => $this->scopedLocations($request),
+            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
             'canFilterBranch' => $canFilterBranch,
         ]);
     }
@@ -74,6 +79,7 @@ class UserController extends Controller
         return view('admin.users.create', [
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
+            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
         ]);
     }
 
@@ -90,19 +96,23 @@ class UserController extends Controller
             $validated['branch_id'] = BranchScope::locationId($request->user());
         }
 
-        $user = User::create([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'phone' => $validated['phone'] ?? null,
-            'password' => Hash::make($validated['password']),
-            'email_verified_at' => now(),
-            'status' => $validated['status'],
-            'branch_id' => $validated['branch_id'] ?? null,
-        ]);
+        $user = DB::transaction(function () use ($validated, $request): User {
+            $user = User::create([
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'phone' => $validated['phone'] ?? null,
+                'password' => Hash::make($validated['password']),
+                'email_verified_at' => now(),
+                'status' => $validated['status'],
+                'branch_id' => $validated['branch_id'] ?? null,
+            ]);
 
-        if (! empty($validated['roles'])) {
-            $user->syncRoles($validated['roles']);
-        }
+            if (! empty($validated['roles'])) {
+                $user->syncRoles($validated['roles']);
+            }
+            $this->syncDsrProfile($user, $validated);
+            return $user;
+        });
 
         AuditService::created($user, 'User account created.');
 
@@ -120,6 +130,7 @@ class UserController extends Controller
             'user' => $user->load('roles'),
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
+            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'customer_id', 'name']),
         ]);
     }
 
@@ -151,11 +162,14 @@ class UserController extends Controller
             $user->password = Hash::make($validated['password']);
         }
 
-        $user->save();
+        DB::transaction(function () use ($user, $validated): void {
+            $user->save();
 
-        if (array_key_exists('roles', $validated)) {
-            $user->syncRoles($validated['roles'] ?? []);
-        }
+            if (array_key_exists('roles', $validated)) {
+                $user->syncRoles($validated['roles'] ?? []);
+            }
+            $this->syncDsrProfile($user, $validated);
+        });
 
         AuditService::updated($user, $original, 'User account updated.');
 
@@ -173,7 +187,15 @@ class UserController extends Controller
 
         $this->authorize('toggleStatus', $user);
 
-        $user->isActive() ? $user->deactivate() : $user->activate();
+        DB::transaction(function () use ($user): void {
+            $user->isActive() ? $user->deactivate() : $user->activate();
+
+            $profile = $user->dsrProfile;
+            if ($profile !== null) {
+                $profile->update(['status' => $user->isActive() ? 'active' : 'inactive']);
+                $user->isActive() ? $user->assignRole('DSR') : $user->removeRole('DSR');
+            }
+        });
 
         $action = $user->isActive() ? 'activated' : 'deactivated';
 
@@ -223,5 +245,42 @@ class UserController extends Controller
             ->when(! ($request->user()?->isSuperAdmin() ?? false), fn ($query) => $query->where('name', '!=', 'Super Admin'))
             ->orderBy('name')
             ->get();
+    }
+
+    /** @param array<string, mixed> $validated */
+    private function syncDsrProfile(User $user, array $validated): void
+    {
+        $roles = collect($validated['roles'] ?? []);
+        $representativeType = $roles->contains('DSR') ? 'dsr' : ($roles->contains('SR') ? 'sr' : null);
+        $enabled = $representativeType !== null;
+        $profile = DsrProfile::query()->where('user_id', $user->id)->first();
+
+        if (! $enabled) {
+            if ($profile !== null) {
+                $profile->update(['status' => 'inactive']);
+                $profile->retailers()->where('active', true)->update(['active' => false, 'assigned_until' => today()]);
+                $user->removeRole('DSR');
+            }
+
+            return;
+        }
+
+        $profile ??= DsrProfile::create(['user_id' => $user->id, 'representative_type' => $representativeType, 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => $validated['custom_settlement_frequency'] ?? null]);
+        $profile->update(['representative_type' => $representativeType, 'status' => $user->isActive() ? 'active' : 'inactive', 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => ($validated['settlement_frequency'] ?? null) === 'custom' ? ($validated['custom_settlement_frequency'] ?? null) : null]);
+        if ($user->isActive()) {
+            $user->assignRole('DSR');
+        } else {
+            $user->removeRole('DSR');
+        }
+
+        // Retailer lists are optional route guidance. They are not ownership
+        // restrictions because field representatives can change routes daily.
+        $selectedCustomerIds = collect($validated['customer_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
+        foreach ($selectedCustomerIds as $customerId) {
+            DsrRetailer::updateOrCreate(
+                ['dsr_profile_id' => $profile->id, 'customer_id' => $customerId],
+                ['assigned_from' => today(), 'assigned_until' => null, 'active' => true],
+            );
+        }
     }
 }
