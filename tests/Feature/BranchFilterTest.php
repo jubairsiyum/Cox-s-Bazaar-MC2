@@ -152,7 +152,7 @@ it('offers outlet locations in every branch filter', function () {
         route('sales-orders.index'),
         route('sales-returns.index'),
         route('collections.index'),
-        route('purchase-dues.index'),
+        route('supplier-dues.index'),
         route('stocks.index'),
         route('stock-adjustments.index'),
         route('stock-transfers.index'),

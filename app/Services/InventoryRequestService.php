@@ -4,15 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Enums\ApprovalStatus;
 use App\Enums\ProductRequestDeliveryStatus;
 use App\Enums\ProductRequestStatus;
-use App\Enums\PurchaseStatus;
 use App\Enums\StockTransferStatus;
-use App\Enums\SupplierOrderStatus;
 use App\Models\ProductRequest;
-use App\Models\PurchaseOrder;
-use App\Models\PurchaseOrderItem;
 use App\Models\StockTransfer;
 use App\Models\StockTransferItem;
 use App\Models\User;
@@ -21,10 +16,9 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 
 /**
- * Aggregates every inventory-related request type visible to the user:
+ * Aggregates the inventory-related request types visible to the user:
  *  - Branch Stock Requests (StockTransfer where is_request = true)
  *  - New Product Requests (ProductRequest)
- *  - Supplier Restock Orders (PurchaseOrder)
  */
 class InventoryRequestService
 {
@@ -33,8 +27,6 @@ class InventoryRequestService
     public const TYPE_STOCK = 'stock';
 
     public const TYPE_PRODUCT = 'product';
-
-    public const TYPE_SUPPLIER = 'supplier';
 
     public const STATUS_ALL = '';
 
@@ -61,7 +53,7 @@ class InventoryRequestService
      */
     public static function openBadgeCountFor(?User $user): int
     {
-        if ($user === null || $user->isSupplierPortalUser()) {
+        if ($user === null) {
             return 0;
         }
 
@@ -91,10 +83,6 @@ class InventoryRequestService
                 ->count();
         }
 
-        if (self::canViewSupplierOrders($user)) {
-            $count += self::supplierOpenQuery(self::supplierBaseQuery($user))->count();
-        }
-
         return $count;
     }
 
@@ -112,17 +100,12 @@ class InventoryRequestService
             || $user->can('products.manage');
     }
 
-    public static function canViewSupplierOrders(User $user): bool
-    {
-        return $user->isSuperAdmin();
-    }
-
     /**
      * Summary counts per request type and lifecycle bucket, honoring branch scope
      * and optional branch filter.
      *
      * @return array{
-     *   types: array{all: int, stock: int, product: int, supplier: int},
+     *   types: array{all: int, stock: int, product: int},
      *   statuses: array{all: int, open: int, in_transit: int, completed: int, rejected: int},
      *   kpis: array{needs_action: int, in_transit: int, completed: int, rejected: int}
      * }
@@ -131,20 +114,17 @@ class InventoryRequestService
     {
         $stockCounts = $this->stockCounts($user, $branchFilterId);
         $productCounts = $this->productCounts($user, $branchFilterId);
-        $supplierCounts = $this->supplierCounts($user, $branchFilterId);
 
         $typeCounts = [
-            self::TYPE_ALL => $stockCounts['all'] + $productCounts['all'] + $supplierCounts['all'],
+            self::TYPE_ALL => $stockCounts['all'] + $productCounts['all'],
             self::TYPE_STOCK => $stockCounts['all'],
             self::TYPE_PRODUCT => $productCounts['all'],
-            self::TYPE_SUPPLIER => $supplierCounts['all'],
         ];
 
         $selectedBuckets = match ($activeType) {
             self::TYPE_STOCK => [$stockCounts],
             self::TYPE_PRODUCT => [$productCounts],
-            self::TYPE_SUPPLIER => [$supplierCounts],
-            default => [$stockCounts, $productCounts, $supplierCounts],
+            default => [$stockCounts, $productCounts],
         };
 
         $statuses = [
@@ -202,10 +182,6 @@ class InventoryRequestService
             $items = $items->concat($this->fetchProductEntries($user, $status, $search, $branchFilterId));
         }
 
-        if ($type === self::TYPE_ALL || $type === self::TYPE_SUPPLIER) {
-            $items = $items->concat($this->fetchSupplierEntries($user, $status, $search, $branchFilterId));
-        }
-
         $sorted = $items
             ->sortByDesc(fn (array $entry): int => $entry['sort_timestamp'])
             ->values();
@@ -247,21 +223,6 @@ class InventoryRequestService
         }
 
         return $query;
-    }
-
-    protected static function supplierBaseQuery(User $user): Builder
-    {
-        return LocationScope::scopeQuery(PurchaseOrder::query(), $user, 'location_id');
-    }
-
-    protected static function supplierOpenQuery(Builder $query): Builder
-    {
-        return (clone $query)
-            ->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-            ->whereIn('purchase_status', [
-                PurchaseStatus::Pending->value,
-                PurchaseStatus::Ordered->value,
-            ]);
     }
 
     /**
@@ -353,49 +314,6 @@ class InventoryRequestService
             ->count();
 
         $rejected = (clone $query)->where('status', ProductRequestStatus::Rejected->value)->count();
-
-        return [
-            'all' => $all,
-            'open' => $open,
-            'in_transit' => $inTransit,
-            'completed' => $completed,
-            'rejected' => $rejected,
-        ];
-    }
-
-    /**
-     * @return array{all: int, open: int, in_transit: int, completed: int, rejected: int}
-     */
-    protected function supplierCounts(User $user, ?int $branchFilterId): array
-    {
-        if (! self::canViewSupplierOrders($user)) {
-            return ['all' => 0, 'open' => 0, 'in_transit' => 0, 'completed' => 0, 'rejected' => 0];
-        }
-
-        $query = self::supplierBaseQuery($user);
-        if ($branchFilterId !== null && BranchScope::isUnrestricted($user)) {
-            $query->where('location_id', $branchFilterId);
-        }
-
-        $all = (clone $query)->count();
-        $open = self::supplierOpenQuery($query)->count();
-        $inTransit = (clone $query)
-            ->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-            ->where('purchase_status', PurchaseStatus::Ordered->value)
-            ->where('supplier_status', SupplierOrderStatus::Accepted->value)
-            ->count();
-
-        $completed = (clone $query)
-            ->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-            ->where('purchase_status', PurchaseStatus::Received->value)
-            ->count();
-
-        $rejected = (clone $query)
-            ->where(function (Builder $q): void {
-                $q->where('purchase_status', PurchaseStatus::Cancelled->value)
-                    ->orWhere('approval_status', ApprovalStatus::Rejected->value);
-            })
-            ->count();
 
         return [
             'all' => $all,
@@ -589,99 +507,6 @@ class InventoryRequestService
                 'show_url' => route('products.requests.show', $productRequest),
                 'in_transit_url' => null,
                 'model' => $productRequest,
-            ];
-        });
-    }
-
-    /**
-     * @return Collection<int, array<string, mixed>>
-     */
-    protected function fetchSupplierEntries(User $user, string $status, ?string $search, ?int $branchFilterId): Collection
-    {
-        if (! self::canViewSupplierOrders($user)) {
-            return collect();
-        }
-
-        $query = self::supplierBaseQuery($user)
-            ->with(['supplier', 'location', 'creator', 'items.unit.product']);
-
-        if ($branchFilterId !== null && BranchScope::isUnrestricted($user)) {
-            $query->where('location_id', $branchFilterId);
-        }
-
-        if ($search !== null && $search !== '') {
-            $query->where(function (Builder $q) use ($search): void {
-                $q->where('reference_no', 'like', "%{$search}%")
-                    ->orWhereHas('supplier', fn (Builder $s) => $s->where('name', 'like', "%{$search}%"))
-                    ->orWhereHas('location', fn (Builder $l) => $l->where('name', 'like', "%{$search}%"))
-                    ->orWhereHas('creator', fn (Builder $u) => $u->where('name', 'like', "%{$search}%"))
-                    ->orWhereHas('items.unit.product', fn (Builder $p) => $p->where('name', 'like', "%{$search}%"));
-            });
-        }
-
-        $query->when($status === self::STATUS_OPEN, function (Builder $q): void {
-            $q->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-                ->whereIn('purchase_status', [
-                    PurchaseStatus::Pending->value,
-                    PurchaseStatus::Ordered->value,
-                ]);
-        })->when($status === self::STATUS_IN_TRANSIT, function (Builder $q): void {
-            $q->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-                ->where('purchase_status', PurchaseStatus::Ordered->value)
-                ->where('supplier_status', SupplierOrderStatus::Accepted->value);
-        })->when($status === self::STATUS_COMPLETED, function (Builder $q): void {
-            $q->where('approval_status', '!=', ApprovalStatus::Rejected->value)
-                ->where('purchase_status', PurchaseStatus::Received->value);
-        })->when($status === self::STATUS_REJECTED, function (Builder $q): void {
-            $q->where(function (Builder $inner): void {
-                $inner->where('purchase_status', PurchaseStatus::Cancelled->value)
-                    ->orWhere('approval_status', ApprovalStatus::Rejected->value);
-            });
-        });
-
-        return $query->latest('id')->get()->map(function (PurchaseOrder $order): array {
-            [$badgeValue, $badgeLabel] = $order->managerDisplayStatus();
-
-            $itemLabels = $order->items
-                ->map(fn (PurchaseOrderItem $item): string => trim(($item->unit?->product?->name ?? 'Item').' × '.(int) $item->quantity))
-                ->values();
-
-            $headline = $itemLabels->take(2)->implode(', ');
-            if ($itemLabels->count() > 2) {
-                $headline .= ' +'.($itemLabels->count() - 2).' more';
-            }
-            if ($headline === '') {
-                $headline = 'Supplier Order '.$order->reference_no;
-            }
-
-            $totalQty = (int) $order->items->sum('quantity');
-            $readyToReceive = $order->purchase_status === PurchaseStatus::Ordered
-                && $order->supplier_status === SupplierOrderStatus::Accepted;
-
-            return [
-                'type' => self::TYPE_SUPPLIER,
-                'type_label' => 'Supplier Order',
-                'reference' => $order->reference_no,
-                'title' => $headline,
-                'subtitle' => ($order->supplier?->name ?? 'Supplier').' → '.($order->location?->name ?? 'Warehouse'),
-                'branch_name' => $order->location?->name ?? 'Main Warehouse',
-                'source_name' => $order->supplier?->name ?? 'Supplier',
-                'requester_name' => $order->creator?->name ?? '—',
-                'date_label' => ($order->order_date ?? $order->created_at)?->format('d M Y, h:i A') ?? '—',
-                'sort_timestamp' => ($order->order_date ?? $order->created_at)?->getTimestamp() ?? 0,
-                'status_value' => $badgeValue,
-                'status_label' => $badgeLabel,
-                'secondary_badge_value' => $readyToReceive ? 'in-transit' : null,
-                'secondary_badge_label' => $readyToReceive ? 'Accepted by Supplier' : null,
-                'metrics' => [
-                    'quantity' => $totalQty,
-                    'items_count' => $order->items->count(),
-                    'amount' => (float) $order->grand_total,
-                    'ready_to_receive' => $readyToReceive,
-                ],
-                'show_url' => route('purchase-invoices.show', $order),
-                'in_transit_url' => null,
-                'model' => $order,
             ];
         });
     }

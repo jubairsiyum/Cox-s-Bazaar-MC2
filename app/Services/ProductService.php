@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\ProductUnitStatus;
 use App\Models\Location;
 use App\Models\Product;
 use Illuminate\Support\Facades\Validator;
@@ -45,6 +46,16 @@ class ProductService
 
         if ($quantity > 0) {
             StockService::restock($stockRow, $quantity, $product, 'Opening stock', $locationId);
+
+            // Opening stock arrives without IMEIs yet: one pending unit per piece,
+            // so the physical units always match the stock quantity.
+            for ($i = 0; $i < $quantity; $i++) {
+                $product->productUnits()->create([
+                    'location_id' => $locationId,
+                    'status' => ProductUnitStatus::PendingImei,
+                    'created_by' => $attributes['created_by'] ?? null,
+                ]);
+            }
         }
 
         AuditService::created($product, "Product '{$product->name}' ({$product->product_id}) created.");
@@ -53,15 +64,16 @@ class ProductService
     }
 
     /**
-     * The same uniqueness rules the product form applies (variant name and
-     * barcode/IMEI), checked against the current catalog. Null when clear.
+     * The same uniqueness rules the product form applies (brand, model and
+     * variant identity, plus barcode), checked against the current catalog.
+     * Null when clear.
      */
-    public static function duplicateMessage(string $name, ?string $storage, ?string $color, ?string $barcode): ?string
+    public static function duplicateMessage(?int $brandId, string $model, ?string $storage, ?string $color, ?string $barcode): ?string
     {
         $validator = Validator::make(
-            ['name' => $name, 'barcode' => $barcode],
+            ['model' => $model, 'barcode' => $barcode],
             [
-                'name' => [Product::uniqueVariantRule($storage, $color)],
+                'model' => [Product::uniqueIdentityRule($brandId, $storage, $color)],
                 'barcode' => ['nullable', Rule::unique('products', 'barcode')->whereNull('deleted_at')],
             ],
         );

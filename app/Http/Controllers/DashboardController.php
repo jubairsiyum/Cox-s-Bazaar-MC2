@@ -18,15 +18,10 @@ class DashboardController extends Controller
     ) {}
 
     /**
-     * Display the application dashboard. Supplier logins land on their own
-     * supplier profile instead: the dashboard is not theirs.
+     * Display the application dashboard.
      */
     public function index(Request $request): View|RedirectResponse
     {
-        if ($request->user()->isSupplierPortalUser()) {
-            return redirect()->route('suppliers.my-profile');
-        }
-
         $requestedLocationId = $request->filled('location_id') ? (int) $request->input('location_id') : null;
 
         return view('dashboard.index', $this->metrics->forUser($request->user(), $requestedLocationId));
@@ -38,10 +33,6 @@ class DashboardController extends Controller
     public function metrics(Request $request): JsonResponse
     {
         $user = $request->user();
-
-        if ($user->isSupplierPortalUser()) {
-            abort(403, 'Suppliers do not have access to dashboard metrics.');
-        }
 
         $validated = $request->validate([
             'location_id' => ['nullable', 'integer', 'exists:locations,id'],

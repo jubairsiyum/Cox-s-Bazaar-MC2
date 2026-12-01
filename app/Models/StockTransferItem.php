@@ -7,6 +7,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class StockTransferItem extends Model
 {
@@ -72,5 +73,14 @@ class StockTransferItem extends Model
     public function unit(): BelongsTo
     {
         return $this->belongsTo(Unit::class);
+    }
+
+    /**
+     * The exact IMEI-identified units this line carries.
+     */
+    public function productUnits(): BelongsToMany
+    {
+        return $this->belongsToMany(ProductUnit::class, 'stock_transfer_product_units', 'stock_transfer_item_id', 'product_unit_id')
+            ->withTimestamps();
     }
 }

@@ -14,8 +14,6 @@ use App\Models\Supplier;
 use App\Models\SupplierOpeningPayment;
 use App\Services\AuditService;
 use App\Services\DuplicateCheckService;
-use App\Services\SupplierNotifier;
-use App\Services\SupplierScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -37,7 +35,7 @@ class SupplierController extends Controller
             $perPage = 10;
         }
 
-        $query = SupplierScope::scopeQuery(Supplier::query(), $request->user(), 'id')
+        $query = Supplier::query()
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
             ->latest('id');
@@ -220,9 +218,6 @@ class SupplierController extends Controller
 
         $newDue = max(0, (float) $supplier->purchase_due - $amount);
         $supplier->update(['purchase_due' => $newDue]);
-
-        SupplierNotifier::openingPaymentRecorded($payment, $request->user());
-
         AuditService::log('paid', $payment, [], $validated, "Recorded payment of {$amount} for supplier '{$supplier->name}'.");
 
         return back()->with('success', 'Payment of '.Money::format($amount).' recorded successfully.');
@@ -254,9 +249,6 @@ class SupplierController extends Controller
 
         $newDue = max(0, (float) $supplier->purchase_return_due - $amount);
         $supplier->update(['purchase_return_due' => $newDue]);
-
-        SupplierNotifier::openingPaymentRecorded($payment, $request->user());
-
         AuditService::log('paid', $payment, [], $validated, "Recorded return payment of {$amount} for supplier '{$supplier->name}'.");
 
         return back()->with('success', 'Return payment of '.Money::format($amount).' recorded successfully.');
@@ -407,7 +399,7 @@ class SupplierController extends Controller
             $columns = $defaultColumns;
         }
 
-        $suppliers = SupplierScope::scopeQuery(Supplier::query(), $request->user(), 'id')
+        $suppliers = Supplier::query()
             ->when($search !== '', fn ($q) => $q->search($search))
             ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->latest('id')
@@ -466,7 +458,7 @@ class SupplierController extends Controller
             $columns = $defaultColumns;
         }
 
-        $suppliers = SupplierScope::scopeQuery(Supplier::query(), $request->user(), 'id')
+        $suppliers = Supplier::query()
             ->when($search !== '', fn ($q) => $q->search($search))
             ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->latest('id')

@@ -13,7 +13,7 @@ use Illuminate\View\View;
 
 /**
  * Unified Inventory Requests hub aggregating branch stock requests, new
- * catalog product requests, and warehouse/branch supplier restock orders.
+ * and catalog product requests.
  */
 class InventoryRequestController extends Controller
 {
@@ -22,12 +22,11 @@ class InventoryRequestController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        abort_if($user === null || $user->isSupplierPortalUser(), 403);
+        abort_if($user === null, 403);
 
         abort_unless(
             InventoryRequestService::canViewStockRequests($user)
-            || InventoryRequestService::canViewProductRequests($user)
-            || InventoryRequestService::canViewSupplierOrders($user),
+            || InventoryRequestService::canViewProductRequests($user),
             403
         );
 
@@ -37,9 +36,6 @@ class InventoryRequestController extends Controller
         }
         if (InventoryRequestService::canViewProductRequests($user)) {
             $allowedTypes[] = InventoryRequestService::TYPE_PRODUCT;
-        }
-        if (InventoryRequestService::canViewSupplierOrders($user)) {
-            $allowedTypes[] = InventoryRequestService::TYPE_SUPPLIER;
         }
 
         $type = $request->string('type')->toString();
@@ -87,7 +83,6 @@ class InventoryRequestController extends Controller
         );
 
         $isHqOrWarehouse = InventoryRequestService::isHqOrWarehouse($user);
-        $warehouseId = BranchScope::locationId($user) ?? Location::mainWarehouse()?->id;
 
         return view('requests.index', [
             'requests' => $requests,
@@ -101,9 +96,7 @@ class InventoryRequestController extends Controller
                 : collect(),
             'canViewStock' => InventoryRequestService::canViewStockRequests($user),
             'canViewProduct' => InventoryRequestService::canViewProductRequests($user),
-            'canViewSupplier' => InventoryRequestService::canViewSupplierOrders($user),
             'isHqOrWarehouse' => $isHqOrWarehouse,
-            'warehouseId' => $warehouseId,
             'lowStockSuggestions' => LowStockSuggestionService::forUser($user, 4),
         ]);
     }

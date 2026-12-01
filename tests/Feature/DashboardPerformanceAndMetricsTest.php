@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Enums\SalesInvoiceStatus;
 use App\Models\Location;
 use App\Models\SalesInvoice;
-use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\DashboardMetricsService;
@@ -71,19 +70,6 @@ it('forbids outlet managers from querying another branch metrics', function () {
 
     $this->actingAs($manager)
         ->getJson(route('dashboard.metrics', ['location_id' => $otherBranch->id]))
-        ->assertForbidden();
-});
-
-it('forbids supplier portal users from accessing dashboard metrics', function () {
-    $supplierUser = User::factory()->create([
-        'status' => 'active',
-        'email_verified_at' => now(),
-    ]);
-    $supplierUser->assignRole('Supplier');
-    Supplier::factory()->create(['user_id' => $supplierUser->id]);
-
-    $this->actingAs($supplierUser)
-        ->getJson(route('dashboard.metrics'))
         ->assertForbidden();
 });
 

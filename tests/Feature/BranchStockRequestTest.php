@@ -681,7 +681,7 @@ it('lets Super Admin adjust and dispatch available products as In Transit, keeps
 
 it('prefills purchase order form when Super Admin clicks restock from supplier', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
-    $product = Product::factory()->create(['name' => 'Restock Target Phone', 'purchase_price' => 45000]);
+    $product = Product::factory()->create(['name' => 'Restock Target Phone', 'model' => 'Restock Target Model', 'purchase_price' => 45000]);
     $unit = Unit::factory()->for($product)->create(['quantity' => 0, 'unit' => 'Pcs']);
 
     $this->actingAs(actingAsSuperAdmin())
@@ -691,6 +691,6 @@ it('prefills purchase order form when Super Admin clicks restock from supplier',
             'location_id' => $warehouse->id,
         ]))
         ->assertOk()
-        ->assertSee('Restock Target Phone')
+        ->assertSee('Restock Target Model')
         ->assertSee('<option value="'.$warehouse->id.'" selected>', false);
 });

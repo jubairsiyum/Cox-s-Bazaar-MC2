@@ -8,7 +8,6 @@ use App\Helpers\Money;
 use App\Models\PurchaseReturn;
 use App\Models\User;
 use App\Services\LocationScope;
-use App\Services\SupplierScope;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -59,7 +58,7 @@ class PurchaseReturnExport implements FromCollection, WithHeadings, WithMapping
 
         // Strict branch isolation: exports honour the user's scope too.
         if ($this->user !== null) {
-            $query = SupplierScope::scopeQuery(LocationScope::scopeQuery($query, $this->user), $this->user);
+            $query = LocationScope::scopeQuery($query, $this->user);
         }
 
         return $query

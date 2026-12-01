@@ -2,8 +2,6 @@
 
 namespace App\Helpers;
 
-use App\Services\SupplierProfileData;
-
 class MenuHelper
 {
     /**
@@ -77,11 +75,11 @@ class MenuHelper
             [
                 'icon' => 'forms',
                 'name' => 'Purchasing',
-                'canany' => ['purchase-orders.manage', 'purchase-invoices.view', 'purchase-invoices.manage', 'purchase-invoices.post', 'purchase-returns.manage'],
+                'canany' => ['purchase-orders.manage', 'purchase-invoices.view', 'purchase-invoices.manage', 'purchase-invoices.post', 'supplier-dues.view', 'supplier-dues.manage', 'purchase-returns.manage'],
                 'subItems' => [
                     ['name' => 'Purchase Orders', 'path' => '/purchase-orders', 'can' => 'purchase-orders.manage'],
                     ['name' => 'Purchase Invoices', 'path' => '/purchase-invoices', 'canany' => ['purchase-invoices.view', 'purchase-invoices.manage', 'purchase-invoices.post']],
-                    ['name' => 'Purchase Dues', 'path' => '/purchase-dues', 'canany' => ['purchase-invoices.view', 'purchase-invoices.manage', 'supplier-payments.view', 'supplier-payments.manage']],
+                    ['name' => 'Supplier Due', 'path' => '/supplier-dues', 'canany' => ['supplier-dues.view', 'supplier-dues.manage']],
                     ['name' => 'Purchase Returns', 'path' => '/purchase-returns', 'can' => 'purchase-returns.manage'],
                 ],
             ],
@@ -138,37 +136,6 @@ class MenuHelper
                     ['name' => 'Roles & Permissions', 'path' => '/roles', 'can' => 'roles.view'],
                     ['name' => 'Audit Logs', 'path' => '/audit-logs', 'can' => 'audit-logs.view'],
                     ['name' => 'Settings', 'path' => '/settings', 'can' => 'settings.manage'],
-                ],
-            ],
-        ];
-    }
-
-    /**
-     * Get the minimal sidebar for supplier portal logins: one item per profile section, then notifications.
-     */
-    public static function getSupplierPortalGroups(?string $notificationBadge = null): array
-    {
-        $sectionItems = [];
-
-        foreach (SupplierProfileData::SECTIONS as $sectionKey => $section) {
-            $sectionItems[] = [
-                'icon' => 'supplier-'.$sectionKey,
-                'name' => $section['label'],
-                'path' => '/my-supplier-profile/'.$sectionKey,
-            ];
-        }
-
-        return [
-            [
-                'title' => 'Menu',
-                'items' => [
-                    ...$sectionItems,
-                    [
-                        'icon' => 'bell',
-                        'name' => 'Notifications',
-                        'path' => '/notifications',
-                        'badge' => $notificationBadge,
-                    ],
                 ],
             ],
         ];

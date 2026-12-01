@@ -430,7 +430,7 @@
                                         {{ $initials }}
                                     </span>
                                     <div class="min-w-0">
-                                        <a href="{{ route('suppliers.profile', $supplier) }}" class="block text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors truncate max-w-56" title="{{ $supplier->name }}">
+                                        <a href="{{ route('supplier-dues.index', ['supplier_id' => $supplier->id]) }}" class="block text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors truncate max-w-56" title="{{ $supplier->name }}">
                                             {{ $supplier->name }}
                                         </a>
                                         <span class="block text-[11px] text-muted truncate max-w-56">

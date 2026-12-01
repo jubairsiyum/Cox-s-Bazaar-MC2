@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Edit Purchase Order ' . $order->reference_no . ' — ' . config('app.name', "Cox's Bazaar Mobile Center"))
+@section('title', 'Edit Purchase Receipt ' . $order->reference_no . ' — ' . config('app.name', "Cox's Bazaar Mobile Center"))
 @section('page_title', 'Purchase Invoices')
 
 @section('content')
@@ -22,14 +22,14 @@
             </nav>
 
             <div class="flex items-center gap-3 flex-wrap">
-                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Edit Purchase Invoice</h1>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Edit Purchase Receipt</h1>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
                     {{ $order->reference_no }}
                 </span>
                 @include('purchase-invoices.partials.consolidated-status', ['order' => $order])
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
-                Update order details, payment status, or attached documents. Line items are frozen once a purchase has taken effect.
+                Update the receipt details, tax, or attached document. Products are locked once a receipt has been saved.
             </p>
         </div>
 
@@ -47,20 +47,6 @@
         </div>
     </div>
 
-    @if(! $itemsEditable)
-        <div class="rounded-3xl border border-warning/30 bg-warning/10 p-4 sm:p-5 flex items-start gap-3.5 shadow-2xs">
-            <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/15 text-warning ring-1 ring-warning/25">
-                <x-icon name="alert-triangle" class="size-5" />
-            </div>
-            <div>
-                <h2 class="text-sm font-bold text-ink">Line Items Frozen (Order Received)</h2>
-                <p class="text-xs sm:text-sm text-muted mt-0.5 leading-relaxed">
-                    This order has been received, so its line items are frozen. You can still update the supplier, status, payment, and document details below.
-                </p>
-            </div>
-        </div>
-    @endif
-
     <form method="POST" action="{{ route('purchase-invoices.update', $order) }}" enctype="multipart/form-data">
         @csrf
         @method('PATCH')
@@ -69,9 +55,9 @@
             'order' => $order,
             'suppliers' => $suppliers,
             'locations' => $locations,
-            'statuses' => $statuses,
             'items' => $items,
-            'itemsEditable' => $itemsEditable,
+            'brands' => $brands,
+            'itemsEditable' => false,
         ])
     </form>
 </div>

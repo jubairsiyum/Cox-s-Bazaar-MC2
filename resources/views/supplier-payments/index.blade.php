@@ -6,6 +6,8 @@
 @section('content')
 @php
     $currentSearch = (string) request('search', '');
+    $canManagePayments = auth()->user()?->can('supplier-payments.manage') || auth()->user()?->can('finance.manage');
+    $inputClasses = 'w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20';
 @endphp
 
 <div class="space-y-6">
@@ -31,11 +33,11 @@
                     {{ number_format($payments->total()) }} {{ Str::plural('payment', $payments->total()) }}
                 </span>
             </div>
-            <p class="text-xs sm:text-sm text-muted mt-1">Every payment settling supplier purchase dues — paid from a cash or bank account — in one finance register.</p>
+            <p class="text-xs sm:text-sm text-muted mt-1">Every payment made to suppliers, clearing one or more supplier invoices, paid from a cash or bank account.</p>
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
-            @if(request()->hasAny(['search', 'supplier_id', 'account_id', 'status', 'date_from', 'date_to']))
+            @if(request()->hasAny(['search', 'supplier_id', 'account_id', 'date_from', 'date_to']))
                 <a href="{{ route('supplier-payments.index') }}"
                    class="btn-scale inline-flex items-center gap-1.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-muted hover:text-ink hover:bg-soft transition-colors shadow-2xs"
                    title="Reset filters">
@@ -44,7 +46,7 @@
                 </a>
             @endif
 
-            @if(auth()->user()?->can('supplier-payments.manage') || auth()->user()?->can('finance.manage'))
+            @if($canManagePayments)
                 <a href="{{ route('supplier-payments.create') }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
                     <x-icon name="plus" class="size-4" />
@@ -54,8 +56,8 @@
         </div>
     </div>
 
-    {{-- 4-Card Supplier Payment KPI Strip --}}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    {{-- KPI Strip --}}
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
             <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
@@ -67,7 +69,7 @@
                 </div>
             </div>
             <div class="mt-3 text-xs text-muted">
-                <strong class="text-ink font-semibold tabular-nums">{{ number_format($monthCount) }}</strong> {{ Str::plural('payment', $monthCount) }} settled in {{ now()->format('F Y') }}
+                <strong class="text-ink font-semibold tabular-nums">{{ number_format($monthCount) }}</strong> {{ Str::plural('payment', $monthCount) }} made in {{ now()->format('F Y') }}
             </div>
         </div>
 
@@ -81,20 +83,7 @@
                     <x-icon name="wallet" class="size-5" />
                 </div>
             </div>
-            <div class="mt-3 text-xs text-muted">Total purchase due still payable to all suppliers</div>
-        </div>
-
-        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-3">
-                <div>
-                    <span class="text-[11px] font-semibold text-muted uppercase tracking-wider">Pending Requests</span>
-                    <p class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mt-1.5 tabular-nums">{{ number_format($pendingRequests) }}</p>
-                </div>
-                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
-                    <x-icon name="alert-triangle" class="size-5" />
-                </div>
-            </div>
-            <div class="mt-3 text-xs text-muted">Due payment requests awaiting manager approval</div>
+            <div class="mt-3 text-xs text-muted">Total still payable across all supplier invoices</div>
         </div>
 
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
@@ -128,23 +117,22 @@
 
         {{-- Filter Toolbar --}}
         <div class="px-5 sm:px-6 py-4 border-b border-line bg-canvas/40">
-            <form method="GET" action="{{ route('supplier-payments.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 items-end">
-                <div class="relative">
-                    <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Search</label>
+            <form method="GET" action="{{ route('supplier-payments.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 items-end">
+                <div>
+                    <label for="search" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Search</label>
                     <div class="relative flex items-center">
                         <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-muted">
                             <x-icon name="search" class="size-4" />
                         </span>
-                        <input type="text" name="search" value="{{ $currentSearch }}"
+                        <input type="text" id="search" name="search" value="{{ $currentSearch }}"
                                placeholder="Supplier, invoice no, note..."
                                class="w-full rounded-xl border border-line bg-surface pl-10 pr-3 py-2 text-xs font-normal text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 transition-colors">
                     </div>
                 </div>
 
                 <div>
-                    <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Supplier</label>
-                    <select name="supplier_id" onchange="this.form.submit()"
-                            class="w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 cursor-pointer">
+                    <label for="supplier_id" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Supplier</label>
+                    <select id="supplier_id" name="supplier_id" onchange="this.form.submit()" class="{{ $inputClasses }} cursor-pointer">
                         <option value="">All suppliers</option>
                         @foreach($suppliers as $supplier)
                             <option value="{{ $supplier->id }}" @selected(request('supplier_id') == $supplier->id)>{{ $supplier->name }}</option>
@@ -153,9 +141,8 @@
                 </div>
 
                 <div>
-                    <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Paid From</label>
-                    <select name="account_id" onchange="this.form.submit()"
-                            class="w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 cursor-pointer">
+                    <label for="account_id" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Paid From</label>
+                    <select id="account_id" name="account_id" onchange="this.form.submit()" class="{{ $inputClasses }} cursor-pointer">
                         <option value="">All accounts</option>
                         @foreach($accounts as $account)
                             <option value="{{ $account->id }}" @selected(request('account_id') == $account->id)>{{ $account->name }}</option>
@@ -164,27 +151,14 @@
                 </div>
 
                 <div>
-                    <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Status</label>
-                    <select name="status" onchange="this.form.submit()"
-                            class="w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 cursor-pointer">
-                        <option value="">All statuses</option>
-                        @foreach(\App\Enums\ApprovalStatus::options() as $value => $label)
-                            <option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">From</label>
-                    <input type="date" name="date_from" value="{{ request('date_from') }}"
-                           class="w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                    <label for="date_from" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">From</label>
+                    <input type="date" id="date_from" name="date_from" value="{{ request('date_from') }}" class="{{ $inputClasses }}">
                 </div>
 
                 <div class="flex items-center gap-2">
                     <div class="flex-1">
-                        <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">To</label>
-                        <input type="date" name="date_to" value="{{ request('date_to') }}"
-                               class="w-full rounded-xl border border-line bg-surface py-2 px-2.5 text-xs font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                        <label for="date_to" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">To</label>
+                        <input type="date" id="date_to" name="date_to" value="{{ request('date_to') }}" class="{{ $inputClasses }}">
                     </div>
                     <button type="submit"
                             class="btn-scale rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
@@ -201,10 +175,9 @@
                     <tr class="border-b border-line bg-canvas/40 text-xs font-semibold text-muted tracking-wider uppercase">
                         <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Date</th>
                         <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Supplier</th>
-                        <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Purchase Invoice</th>
+                        <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Invoices Cleared</th>
                         <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Paid From</th>
                         <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Amount</th>
-                        <th scope="col" class="py-3.5 px-5 text-center font-bold text-ink whitespace-nowrap">Status</th>
                         <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Action</th>
                     </tr>
                 </thead>
@@ -215,10 +188,19 @@
                                 {{ ($payment->payment_date ?? $payment->created_at)->format('d M Y') }}
                             </td>
                             <td class="py-4 px-5 text-start">
-                                <span class="block text-sm font-semibold text-ink">{{ $payment->purchaseOrder?->supplier?->name ?? '—' }}</span>
+                                <span class="block text-sm font-semibold text-ink">{{ $payment->supplier?->name ?? '—' }}</span>
                                 <span class="block text-xs text-muted">by {{ $payment->creator?->name ?? 'Unknown' }}</span>
                             </td>
-                            <td class="py-4 px-5 text-start text-sm text-muted tabular-nums">{{ $payment->purchaseOrder?->reference_no ?? '—' }}</td>
+                            <td class="py-4 px-5 text-start text-sm tabular-nums">
+                                @forelse($payment->allocations as $allocation)
+                                    @if($allocation->supplierInvoice)
+                                        <a href="{{ route('supplier-dues.show', $allocation->supplierInvoice) }}"
+                                           class="block font-semibold text-brand-500 hover:underline">{{ $allocation->supplierInvoice->invoice_no }}</a>
+                                    @endif
+                                @empty
+                                    <span class="text-muted">—</span>
+                                @endforelse
+                            </td>
                             <td class="py-4 px-5 text-start text-sm text-muted">
                                 {{ $payment->account?->name ?? '—' }}
                                 @if($payment->method)
@@ -226,9 +208,6 @@
                                 @endif
                             </td>
                             <td class="py-4 px-5 text-end text-sm font-bold tabular-nums whitespace-nowrap text-ink">{{ \App\Helpers\Money::format($payment->amount) }}</td>
-                            <td class="py-4 px-5 text-center">
-                                <x-status-badge :status="$payment->status->value" :label="$payment->status->label()" />
-                            </td>
                             <td class="py-4 px-5 text-end whitespace-nowrap">
                                 <div class="inline-flex items-center justify-end gap-2">
                                     <a href="{{ route('supplier-payments.show', $payment) }}"
@@ -236,10 +215,10 @@
                                         <x-svg.eye class="size-3.5 text-muted" />
                                         <span>View</span>
                                     </a>
-                                    @if(auth()->user()?->can('supplier-payments.manage') || auth()->user()?->can('finance.manage'))
+                                    @if($canManagePayments)
                                         <x-confirm-delete
                                             :action="route('supplier-payments.destroy', $payment)"
-                                            :message="'Delete the payment of ' . \App\Helpers\Money::format($payment->amount) . ' against ' . ($payment->purchaseOrder?->reference_no ?? 'this purchase') . '? Applied payments restore all due balances.'"
+                                            :message="'Delete the payment of ' . \App\Helpers\Money::format($payment->amount) . ' to ' . ($payment->supplier?->name ?? 'this supplier') . '? The cleared supplier invoices will be reopened.'"
                                             confirm-text="Delete Payment"
                                             label="Delete" />
                                     @endif
@@ -248,7 +227,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-8 px-6 text-center">
+                            <td colspan="6" class="py-8 px-6 text-center">
                                 <x-empty-state message="No supplier payments found." />
                             </td>
                         </tr>
@@ -261,91 +240,6 @@
         <div class="border-t border-line px-5 sm:px-6 py-4 bg-surface">
             {{ $payments->links() }}
         </div>
-    </div>
-
-    {{-- Supplier Payment Requests (payment-request messaging from supplier profiles) --}}
-    <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
-        <div class="flex items-center gap-3 px-5 sm:px-6 py-5 border-b border-line">
-            <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
-                <x-icon name="chat" class="size-5" />
-            </div>
-            <div>
-                <h2 class="text-base sm:text-lg font-bold text-ink">Supplier Payment Requests</h2>
-                <p class="text-xs text-muted">Requests suppliers sent to branches — take action here to clear the due.</p>
-            </div>
-        </div>
-
-        @if($paymentRequests->isEmpty())
-            <div class="px-5 sm:px-6 py-8">
-                <x-empty-state message="No supplier payment requests." />
-            </div>
-        @else
-            <div class="table-wrap max-w-full overflow-x-auto">
-                <table class="data-table w-full text-left border-collapse">
-                    <thead>
-                        <tr class="border-b border-line text-[11px] font-bold uppercase tracking-wider text-muted">
-                            <th class="py-3.5 px-5">Supplier</th>
-                            <th class="py-3.5 px-5">Branch</th>
-                            <th class="py-3.5 px-5">Purchase</th>
-                            <th class="py-3.5 px-5">Message</th>
-                            <th class="py-3.5 px-5 text-end">Amount</th>
-                            <th class="py-3.5 px-5">Status</th>
-                            <th class="py-3.5 px-5 text-end">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($paymentRequests as $paymentRequest)
-                            <tr class="border-b border-line/70 hover:bg-soft/40 transition-colors">
-                                <td class="py-3.5 px-5">
-                                    <a href="{{ route('suppliers.profile', $paymentRequest->supplier) }}" class="text-sm font-semibold text-ink hover:text-brand-500 transition-colors">
-                                        {{ $paymentRequest->supplier?->name ?? 'Unknown supplier' }}
-                                    </a>
-                                </td>
-                                <td class="py-3.5 px-5 text-xs text-muted">{{ $paymentRequest->location?->name ?? '—' }}</td>
-                                <td class="py-3.5 px-5 text-xs tabular-nums">
-                                    @if($paymentRequest->purchaseOrder)
-                                        <a href="{{ route('purchase-invoices.show', $paymentRequest->purchaseOrder) }}" class="text-brand-500 hover:underline">
-                                            {{ $paymentRequest->purchaseOrder->reference_no }}
-                                        </a>
-                                    @else
-                                        —
-                                    @endif
-                                </td>
-                                <td class="py-3.5 px-5 text-xs text-muted max-w-64 truncate" title="{{ $paymentRequest->message }}">{{ $paymentRequest->message }}</td>
-                                <td class="py-3.5 px-5 text-end text-sm font-semibold text-ink tabular-nums">{{ $paymentRequest->amount !== null ? \App\Helpers\Money::format($paymentRequest->amount) : '—' }}</td>
-                                <td class="py-3.5 px-5">
-                                    @php
-                                        $requestStatusKey = match ($paymentRequest->status->value) {
-                                            'open' => 'due',
-                                            'actioned' => 'paid',
-                                            default => 'cancelled',
-                                        };
-                                    @endphp
-                                    <x-status-badge :status="$requestStatusKey" :label="$paymentRequest->status->label()" />
-                                </td>
-                                <td class="py-3.5 px-5 text-end whitespace-nowrap">
-                                    @if($paymentRequest->status === \App\Enums\SupplierPaymentRequestStatus::Open)
-                                        <a href="{{ route('supplier-payments.create', array_filter([
-                                            'supplier_id' => $paymentRequest->supplier_id,
-                                            'purchase_order_id' => $paymentRequest->purchase_order_id,
-                                            'amount' => $paymentRequest->amount,
-                                            'payment_request_id' => $paymentRequest->id,
-                                        ])) }}"
-                                           class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-brand-500 px-3.5 py-2 text-[11px] font-semibold text-on-brand hover:bg-brand-600 transition-colors">
-                                            <x-icon name="payments" class="size-3.5" />
-                                            <span>Record Payment</span>
-                                        </a>
-                                    @elseif($paymentRequest->payment)
-                                        <a href="{{ route('supplier-payments.show', $paymentRequest->payment) }}"
-                                           class="text-xs font-semibold text-brand-500 hover:underline">View Payment</a>
-                                    @endif
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-        @endif
     </div>
 </div>
 @endsection

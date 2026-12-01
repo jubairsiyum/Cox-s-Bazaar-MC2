@@ -2,25 +2,18 @@
 
 declare(strict_types=1);
 
-use App\Enums\ApprovalStatus;
 use App\Enums\LocationType;
 use App\Enums\ProductRequestDeliveryStatus;
 use App\Enums\ProductRequestStatus;
-use App\Enums\PurchaseStatus;
 use App\Enums\StockTransferStatus;
-use App\Enums\SupplierOrderStatus;
-use App\Enums\SupplierPaymentRequestStatus;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductRequest;
-use App\Models\PurchaseOrder;
-use App\Models\PurchaseOrderItem;
 use App\Models\StockTransfer;
 use App\Models\StockTransferItem;
 use App\Models\Supplier;
-use App\Models\SupplierPaymentRequest;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\StockService;
@@ -74,16 +67,14 @@ it('shows tailored request CTAs for branch managers vs SA and Main Warehouse', f
         ->assertSee('Low Stock Accessory')
         ->assertSee('1 left');
 
-    // Super Admin: stock/product requests route to Supplier
+    // Super Admin sees every branch's requests on the hub and raises new products from it.
     $this->actingAs($admin)
         ->get(route('requests.index'))
         ->assertOk()
         ->assertSee('href="/requests"', false)
         ->assertSee('Pixel 9 Pro')
-        ->assertSee('Request Stock from Supplier')
-        ->assertSee('New Product from Supplier')
-        ->assertSee('Supplier Orders')
-        ->assertSee(route('purchase-orders.create', ['location_id' => $warehouse->id]));
+        ->assertSee('New Product Request')
+        ->assertDontSee('Supplier Orders');
 
     // Non-Super-Admin Manager (even at Warehouse) does NOT order from suppliers on Inventory Requests
     $this->actingAs($warehouseManager)
@@ -96,7 +87,7 @@ it('shows tailored request CTAs for branch managers vs SA and Main Warehouse', f
         ->assertDontSee('Supplier Orders');
 });
 
-it('aggregates all inventory requests including supplier orders while excluding child dispatches and payment requests', function () {
+it('aggregates the stock and product requests while excluding child dispatches', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
     $branch = Location::factory()->create(['type' => LocationType::BrandShop, 'name' => 'Cox Outlet']);
 
@@ -145,78 +136,38 @@ it('aggregates all inventory requests including supplier orders while excluding 
         'requested_by' => $requester->id,
     ]);
 
-    $supplier = Supplier::factory()->create(['name' => 'Prime Telecom Distributors']);
-    $supplierOrder = PurchaseOrder::factory()->create([
-        'reference_no' => 'PO-INV-REQ-1',
-        'supplier_id' => $supplier->id,
-        'location_id' => $warehouse->id,
-        'purchase_status' => PurchaseStatus::Ordered,
-        'supplier_status' => SupplierOrderStatus::Accepted,
-        'approval_status' => ApprovalStatus::Approved,
-        'created_by' => $admin->id,
-    ]);
-    PurchaseOrderItem::factory()->create([
-        'purchase_order_id' => $supplierOrder->id,
-        'unit_id' => $unit->id,
-        'quantity' => 10,
-    ]);
-
-    // Financial supplier payment requests do NOT belong in Inventory Requests
-    SupplierPaymentRequest::factory()->create([
-        'supplier_id' => $supplier->id,
-        'location_id' => $branch->id,
-        'status' => SupplierPaymentRequestStatus::Open,
-        'amount' => 15000,
-        'message' => 'Finance Settlement Only',
-    ]);
-
-    // Default All Requests view shows stock, product, and supplier orders — not child dispatch or finance payment request
+    // Default All Requests view shows stock and product requests, not child dispatches
     $this->actingAs($admin)
         ->get(route('requests.index'))
         ->assertOk()
         ->assertSee('TRF-REQ-ROOT')
         ->assertDontSee('TRF-CHILD-DISPATCH')
         ->assertSee('Delivery In Transit')
-        ->assertSee('Galaxy Watch Ultra')
-        ->assertSee('PO-INV-REQ-1')
-        ->assertSee('Prime Telecom Distributors')
-        ->assertDontSee('Finance Settlement Only');
+        ->assertSee('Galaxy Watch Ultra');
 
     // Type filter: Stock only
     $this->actingAs($admin)
         ->get(route('requests.index', ['type' => 'stock']))
         ->assertOk()
         ->assertSee('TRF-REQ-ROOT')
-        ->assertDontSee('Galaxy Watch Ultra')
-        ->assertDontSee('PO-INV-REQ-1');
+        ->assertDontSee('Galaxy Watch Ultra');
 
     // Type filter: New Product only
     $this->actingAs($admin)
         ->get(route('requests.index', ['type' => 'product']))
         ->assertOk()
         ->assertSee('Galaxy Watch Ultra')
-        ->assertDontSee('TRF-REQ-ROOT')
-        ->assertDontSee('PO-INV-REQ-1');
+        ->assertDontSee('TRF-REQ-ROOT');
 
-    // Type filter: Supplier Orders only
-    $this->actingAs($admin)
-        ->get(route('requests.index', ['type' => 'supplier']))
-        ->assertOk()
-        ->assertSee('PO-INV-REQ-1')
-        ->assertSee('Mark Received')
-        ->assertDontSee('TRF-REQ-ROOT')
-        ->assertDontSee('Galaxy Watch Ultra');
-
-    // Status filter: In Transit includes accepted supplier order & stock request with in-transit child dispatch
+    // Status filter: In Transit includes the stock request with an in-transit child dispatch
     $this->actingAs($admin)
         ->get(route('requests.index', ['status' => 'in_transit']))
         ->assertOk()
         ->assertSee('TRF-REQ-ROOT')
-        ->assertSee('PO-INV-REQ-1')
         ->assertDontSee('Galaxy Watch Ultra');
 });
 
-it('lets Super Admin save a new product and jump directly to ordering initial stock from a supplier', function () {
+it('lets Super Admin save a new product whose IMEI units become its stock at the Main Warehouse', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
     $brand = Brand::factory()->create();
     $category = Category::factory()->create();
@@ -228,26 +179,25 @@ it('lets Super Admin save a new product and jump directly to ordering initial st
         ->post(route('products.store'), [
             'name' => 'Samsung S26 Ultra',
             'brand_id' => $brand->id,
+            'model' => 'SM-S948B',
             'category_id' => $category->id,
             'purchase_price' => '110000',
             'sale_price' => '135000',
-            'quantity' => 8,
             'unit' => 'Pcs',
             'status' => 'active',
-            'after_action' => 'supplier_order',
+            'variants' => [
+                ['storage' => null, 'color' => null, 'imei_1' => '350111222333444', 'imei_2' => '350111222333445'],
+                ['storage' => null, 'color' => null, 'imei_1' => '350111222333446', 'imei_2' => ''],
+            ],
         ]);
 
     $product = Product::query()->where('name', 'Samsung S26 Ultra')->firstOrFail();
-    $unit = $product->stockRow;
 
-    expect($unit)->not->toBeNull()
-        ->and((int) $unit->quantity)->toBe(0);
+    expect((int) $product->stockRow->quantity)->toBe(2)
+        ->and($product->location_id)->toBe($warehouse->id)
+        ->and(StockService::quantityAt($product->stockRow, $warehouse->id))->toBe(2);
 
-    $response->assertRedirect(route('purchase-orders.create', [
-        'unit_id' => $unit->id,
-        'qty' => 8,
-        'location_id' => $warehouse->id,
-    ]));
+    $response->assertRedirect(route('products.index'));
 });
 
 it('isolates requests to the outlet manager branch and blocks URL branch tampering', function () {

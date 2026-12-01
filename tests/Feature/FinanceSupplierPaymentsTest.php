@@ -3,15 +3,15 @@
 declare(strict_types=1);
 
 use App\Enums\ApprovalStatus;
-use App\Enums\PurchaseStatus;
-use App\Enums\SupplierOrderStatus;
-use App\Enums\SupplierPaymentRequestStatus;
 use App\Models\Account;
+use App\Models\Location;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\PurchasePayment;
 use App\Models\Supplier;
-use App\Models\SupplierPaymentRequest;
+use App\Models\SupplierInvoice;
 use App\Models\User;
+use App\Services\SupplierInvoiceService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 
@@ -21,93 +21,90 @@ beforeEach(function () {
 });
 
 /**
- * A purchase invoice with money still outstanding plus the paying account.
- *
- * @param  array<string, mixed>  $paymentAttributes
- * @return array{0: Supplier, 1: PurchaseOrder, 2: Account}
+ * A supplier invoice of the given amount for a product received at the given
+ * location, with nothing paid yet. The supplier's purchase due rises by it.
  */
-function financeDuePurchase(array $paymentAttributes = []): array
+function financeSupplierInvoice(Supplier $supplier, float $amount, Location $location): SupplierInvoice
 {
-    $supplier = Supplier::factory()->create([
-        'name' => 'Bismillah Phone Distributors',
-        'opening_balance' => 0,
-        'purchase_due' => 5000,
-        'purchase_return_due' => 0,
-    ]);
-
-    $order = PurchaseOrder::factory()->create(array_merge([
+    $order = PurchaseOrder::factory()->received()->create([
         'supplier_id' => $supplier->id,
-        'purchase_status' => 'received',
-        'approval_status' => 'approved',
-        'subtotal' => 5000,
-        'tax_amount' => 0,
-        'grand_total' => 5000,
-        'paid_amount' => 2000,
-    ], $paymentAttributes));
-
-    $account = Account::factory()->cash()->withBalance(2000)->create([
-        'name' => 'Counter Cash Box',
-        'location_id' => $order->location_id,
+        'location_id' => $location->id,
+    ]);
+    $line = PurchaseOrderItem::factory()->create([
+        'purchase_order_id' => $order->id,
+        'quantity' => 1,
+        'unit_price' => $amount,
+        'subtotal' => $amount,
     ]);
 
-    return [$supplier, $order, $account];
+    return SupplierInvoiceService::generate($supplier, $line->newCollection([$line]), now()->toDateString(), null, null);
 }
 
-it('records a payment that settles the purchase due and debits the account', function () {
-    actingAsSuperAdmin();
+it('records a payment that clears an invoice and debits the account', function () {
+    $admin = actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['name' => 'Bismillah Phone Distributors', 'purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(2000)->create(['name' => 'Counter Cash Box', 'location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $account->id,
         'method' => 'cash',
-    ])->assertRedirect(route('supplier-payments.index'));
+        'allocations' => [$invoice->id => '1000'],
+    ])->assertRedirect();
 
     $payment = PurchasePayment::query()->firstOrFail();
 
     expect($payment->status)->toBe(ApprovalStatus::Approved)
         ->and((int) $payment->account_id)->toBe($account->id)
-        ->and((float) $order->fresh()->paid_amount)->toBe(3000.0)
+        ->and((float) $payment->amount)->toBe(1000.0)
+        ->and((int) $payment->created_by)->toBe($admin->id)
+        ->and((float) $invoice->fresh()->paid_amount)->toBe(1000.0)
+        ->and((float) $invoice->fresh()->due_amount)->toBe(4000.0)
         ->and((float) $supplier->fresh()->purchase_due)->toBe(4000.0)
         ->and((float) $account->fresh()->current_balance)->toBe(1000.0);
 });
 
-it('caps the payment amount at the remaining due of the purchase', function () {
+it('caps the payment on an invoice at its remaining due', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(9000)->create(['location_id' => $location->id]);
 
     $this->from(route('supplier-payments.create', ['supplier_id' => $supplier->id]))
         ->post(route('supplier-payments.store'), [
             'supplier_id' => $supplier->id,
-            'purchase_order_id' => $order->id,
-            'amount' => '5000',
             'payment_date' => now()->toDateString(),
             'account_id' => $account->id,
+            'allocations' => [$invoice->id => '5001'],
         ])
-        ->assertSessionHasErrors('amount');
+        ->assertSessionHas('error');
 
     expect(PurchasePayment::query()->count())->toBe(0)
+        ->and((float) $invoice->fresh()->paid_amount)->toBe(0.0)
         ->and((float) $supplier->fresh()->purchase_due)->toBe(5000.0);
 });
 
-it('rejects payments against another supplier\'s purchase invoice', function () {
+it("rejects payments against another supplier's invoice", function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
-    $otherSupplier = Supplier::factory()->create(['opening_balance' => 0, 'purchase_due' => 0, 'purchase_return_due' => 0]);
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $otherSupplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(9000)->create(['location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $otherSupplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '100',
         'payment_date' => now()->toDateString(),
         'account_id' => $account->id,
-    ])->assertSessionHasErrors('purchase_order_id');
+        'allocations' => [$invoice->id => '100'],
+    ])->assertSessionHas('error', 'Every selected invoice must belong to the chosen supplier.');
 
     expect(PurchasePayment::query()->count())->toBe(0);
 });
@@ -115,43 +112,46 @@ it('rejects payments against another supplier\'s purchase invoice', function () 
 it('blocks payments from an account without sufficient balance', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order] = financeDuePurchase();
-    $poorAccount = Account::factory()->cash()->withBalance(50)->create();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $poorAccount = Account::factory()->cash()->withBalance(50)->create(['location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $poorAccount->id,
+        'allocations' => [$invoice->id => '1000'],
     ])->assertSessionHas('error');
 
     expect(PurchasePayment::query()->count())->toBe(0)
         ->and((float) $poorAccount->fresh()->current_balance)->toBe(50.0)
+        ->and((float) $invoice->fresh()->paid_amount)->toBe(0.0)
         ->and((float) $supplier->fresh()->purchase_due)->toBe(5000.0);
 });
 
 it('filters the payment register by supplier and paying account', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['name' => 'Bismillah Phone Distributors', 'purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
 
-    $otherAccount = Account::factory()->bank()->withBalance(9000)->create(['name' => 'City Bank Main']);
+    $account = Account::factory()->cash()->withBalance(2000)->create(['location_id' => $location->id]);
+    $otherAccount = Account::factory()->bank()->withBalance(9000)->create(['name' => 'City Bank Main', 'location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $account->id,
+        'allocations' => [$invoice->id => '1000'],
     ]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $otherAccount->id,
+        'allocations' => [$invoice->id => '1000'],
     ]);
 
     $counterPayment = PurchasePayment::query()->orderBy('id')->firstOrFail();
@@ -171,17 +171,19 @@ it('filters the payment register by supplier and paying account', function () {
         ->assertSee('No supplier payments found');
 });
 
-it('reverses a payment, restoring the purchase due, supplier due and account balance', function () {
+it('reverses a payment, restoring the invoice due, supplier due and account balance', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['name' => 'Bismillah Phone Distributors', 'purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(2000)->create(['location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $account->id,
+        'allocations' => [$invoice->id => '1000'],
     ]);
 
     $payment = PurchasePayment::query()->firstOrFail();
@@ -194,16 +196,19 @@ it('reverses a payment, restoring the purchase due, supplier due and account bal
         ->assertSessionHas('success');
 
     expect(PurchasePayment::query()->count())->toBe(0)
-        ->and((float) $order->fresh()->paid_amount)->toBe(2000.0)
+        ->and((float) $invoice->fresh()->paid_amount)->toBe(0.0)
         ->and((float) $supplier->fresh()->purchase_due)->toBe(5000.0)
         ->and((float) $account->fresh()->current_balance)->toBe(2000.0);
 });
 
 it('gates recording and reversing supplier payments by permission', function () {
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(2000)->create(['location_id' => $location->id]);
+
     $viewer = User::factory()->create(['status' => 'active']);
     $viewer->givePermissionTo('supplier-payments.view');
-
-    [$supplier, $order, $account] = financeDuePurchase();
 
     $this->actingAs($viewer)
         ->get(route('supplier-payments.index'))
@@ -212,25 +217,23 @@ it('gates recording and reversing supplier payments by permission', function () 
     $this->actingAs($viewer)
         ->post(route('supplier-payments.store'), [
             'supplier_id' => $supplier->id,
-            'purchase_order_id' => $order->id,
-            'amount' => '100',
             'payment_date' => now()->toDateString(),
             'account_id' => $account->id,
+            'allocations' => [$invoice->id => '100'],
         ])
         ->assertForbidden();
 
-    $manager = User::factory()->create(['status' => 'active', 'branch_id' => $order->location_id]);
+    $manager = User::factory()->create(['status' => 'active', 'branch_id' => $location->id]);
     $manager->givePermissionTo('supplier-payments.manage');
 
     $this->actingAs($manager)
         ->post(route('supplier-payments.store'), [
             'supplier_id' => $supplier->id,
-            'purchase_order_id' => $order->id,
-            'amount' => '100',
             'payment_date' => now()->toDateString(),
             'account_id' => $account->id,
+            'allocations' => [$invoice->id => '100'],
         ])
-        ->assertRedirect(route('supplier-payments.index'));
+        ->assertRedirect();
 
     $payment = PurchasePayment::query()->firstOrFail();
 
@@ -243,74 +246,48 @@ it('gates recording and reversing supplier payments by permission', function () 
         ->assertSessionHas('success');
 });
 
-it('keeps the purchase dues screens working alongside finance payments', function () {
+it('keeps the supplier invoice list showing the remaining due after a finance payment', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order, $account] = financeDuePurchase();
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 5000, $location);
+    $account = Account::factory()->cash()->withBalance(9000)->create(['location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '1000',
         'payment_date' => now()->toDateString(),
         'account_id' => $account->id,
+        'allocations' => [$invoice->id => '1000'],
     ]);
 
-    // The Purchase Dues list still shows the invoice's remaining due.
-    $this->get(route('purchase-dues.index'))
+    $this->get(route('supplier-dues.index'))
         ->assertOk()
-        ->assertSee($order->reference_no)
-        ->assertSee('2,000.00');
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('4,000.00');
 });
 
-it('keeps the purchase Ordered when a finance payment settles it in full', function () {
+it('keeps the receipt invoiced when a payment settles its invoice', function () {
     actingAsSuperAdmin();
 
-    [$supplier, $order] = financeDuePurchase(['purchase_status' => 'ordered', 'supplier_status' => 'accepted']);
-    $richAccount = Account::factory()->cash()->withBalance(9000)->create(['name' => 'Main Cash Box']);
+    $location = Location::factory()->create();
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $invoice = financeSupplierInvoice($supplier, 3000, $location);
+    $account = Account::factory()->cash()->withBalance(9000)->create(['location_id' => $location->id]);
 
     $this->post(route('supplier-payments.store'), [
         'supplier_id' => $supplier->id,
-        'purchase_order_id' => $order->id,
-        'amount' => '3000',
         'payment_date' => now()->toDateString(),
-        'account_id' => $richAccount->id,
+        'account_id' => $account->id,
         'method' => 'bank',
-    ])->assertRedirect(route('supplier-payments.index'));
+        'allocations' => [$invoice->id => '3000'],
+    ])->assertRedirect();
 
-    $order->refresh();
+    // Settling the invoice does not change the receipt itself: it stays a
+    // received purchase, and its lines remain on the invoice.
+    $receipt = $invoice->items()->firstOrFail()->purchaseOrder->fresh();
 
-    // Settling the invoice does not receive the goods: the branch side stays
-    // Ordered and the supplier side Accepted until the goods are received.
-    expect((float) $order->paid_amount)->toBe(5000.0)
-        ->and($order->purchase_status)->toBe(PurchaseStatus::Ordered)
-        ->and($order->supplier_status)->toBe(SupplierOrderStatus::Accepted)
-        ->and($order->managerDisplayStatus()[1])->toBe('Ordered')
-        ->and($order->supplierDisplayStatus()[1])->toBe('Accepted');
-});
-
-it('lists supplier payment requests with their state and a pre-filled action link', function () {
-    actingAsSuperAdmin();
-
-    [$supplier, $order] = financeDuePurchase();
-
-    $paymentRequest = SupplierPaymentRequest::factory()->forOrder($order)->create([
-        'message' => 'Please settle the invoice this week.',
-        'amount' => 500,
-    ]);
-
-    $this->get(route('supplier-payments.index'))
-        ->assertOk()
-        ->assertSee('Supplier Payment Requests')
-        ->assertSee('Please settle the invoice this week.')
-        ->assertSee('>Open</span>', false)
-        ->assertSee('payment_request_id='.$paymentRequest->id, false);
-
-    // Actioned requests link to the payment that settled them instead.
-    $paymentRequest->update(['status' => SupplierPaymentRequestStatus::Actioned]);
-
-    $this->get(route('supplier-payments.index'))
-        ->assertOk()
-        ->assertSee('>Actioned</span>', false)
-        ->assertDontSee('payment_request_id='.$paymentRequest->id, false);
+    expect($invoice->fresh()->payment_status->value)->toBe('paid')
+        ->and($receipt->purchase_status->value)->toBe('received')
+        ->and($receipt->invoicingDisplayStatus()[0])->toBe('invoiced');
 });

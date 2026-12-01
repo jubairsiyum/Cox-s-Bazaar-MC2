@@ -383,6 +383,15 @@
                         </select>
                     </form>
 
+                    {{-- Print stock invoice (units added within a date and time range) --}}
+                    <button type="button" @click="printModalOpen = true"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors cursor-pointer">
+                        <svg class="size-3.5 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                        </svg>
+                        <span>Print</span>
+                    </button>
+
                     {{-- Column Visibility Dropdown (Table view only) --}}
                     <div x-show="viewMode === 'table'" class="relative inline-block text-left" @click.outside="columnsDropdownOpen = false">
                         <button type="button" @click.stop="columnsDropdownOpen = !columnsDropdownOpen"
@@ -476,9 +485,9 @@
                                     @endif
                                     <div class="min-w-0">
                                         <div class="flex items-center gap-1.5 flex-wrap">
-                                            <span class="text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors">
+                                            <a href="{{ route('products.show', $product) }}" class="text-sm font-semibold text-ink group-hover:text-brand-500 hover:text-brand-500 transition-colors">
                                                 {{ $product->name }}
-                                            </span>
+                                            </a>
                                             @if($product->storage)
                                                 <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink border border-line">
                                                     {{ $product->storage }}
@@ -895,6 +904,76 @@
             </form>
         </div>
     </div>
+    {{-- Print Stock Invoice Modal --}}
+    <div x-show="printModalOpen" x-cloak
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-overlay backdrop-blur-xs overflow-y-auto"
+         @keydown.escape.window="printModalOpen = false">
+        <div class="w-full max-w-lg rounded-3xl border border-line bg-surface shadow-2xl p-6 sm:p-7 relative"
+             @click.stop
+             x-show="printModalOpen"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 scale-95 -translate-y-2"
+             x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+             x-transition:leave="transition ease-in duration-150"
+             x-transition:leave-start="opacity-100 scale-100 translate-y-0"
+             x-transition:leave-end="opacity-0 scale-95 -translate-y-2">
+            <div class="flex items-start justify-between gap-4">
+                <div>
+                    <h3 class="text-lg font-bold text-ink">Print Stock Invoice</h3>
+                    <p class="mt-1 text-xs sm:text-sm text-muted leading-relaxed">
+                        Lists the IMEI units added to stock within the period, with brand, model, variant and the date and time added.
+                    </p>
+                </div>
+                <button type="button" @click="printModalOpen = false" title="Close"
+                        class="btn-scale shrink-0 rounded-xl border border-line bg-surface p-2 text-muted hover:bg-soft hover:text-ink transition-colors cursor-pointer">
+                    <x-svg.x class="size-3.5" />
+                </button>
+            </div>
+
+            <form method="GET" action="{{ route('products.stock-invoice') }}" target="_blank" class="mt-6 space-y-5">
+                @if($selectedLocationId !== null)
+                    <input type="hidden" name="location_id" value="{{ $selectedLocationId }}">
+                @endif
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label for="print-from" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-2">From</label>
+                        <input type="datetime-local" id="print-from" name="from" required
+                               value="{{ now()->startOfDay()->format('Y-m-d\TH:i') }}"
+                               class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                    </div>
+                    <div>
+                        <label for="print-to" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-2">To</label>
+                        <input type="datetime-local" id="print-to" name="to" required
+                               value="{{ now()->format('Y-m-d\TH:i') }}"
+                               class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                    </div>
+                </div>
+
+                <div>
+                    <label for="print-product" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-2">Product</label>
+                    <select id="print-product" name="product_id"
+                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                        <option value="">All products</option>
+                        @foreach($printProducts as $printProduct)
+                            <option value="{{ $printProduct->id }}">{{ $printProduct->displayName() }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-4 border-t border-line">
+                    <button type="button" @click="printModalOpen = false"
+                            class="btn-scale rounded-xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
+                        Cancel
+                    </button>
+                    <button type="submit"
+                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-5 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                        <span>Print Invoice</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 
 <script>
@@ -904,6 +983,8 @@ function productsPage() {
 
         deleteModalOpen: false,
         deleteTarget: null,
+
+        printModalOpen: false,
 
         columnsDropdownOpen: false,
         columns: {

@@ -5,8 +5,10 @@ declare(strict_types=1);
 use App\Models\Account;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\SupplierInvoiceService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 
@@ -26,13 +28,18 @@ function branchManagerAt(Location $location): User
 it('lists company-wide accounts in the supplier payment form for a branch user', function () {
     $branch = Location::factory()->create();
     $shared = Account::factory()->create(['name' => 'Shared Cash Till', 'location_id' => null, 'status' => 'active']);
-    $supplier = Supplier::factory()->create();
-    PurchaseOrder::factory()->create([
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $order = PurchaseOrder::factory()->received()->create([
         'supplier_id' => $supplier->id,
         'location_id' => $branch->id,
-        'grand_total' => 1000,
-        'paid_amount' => 0,
     ]);
+    $line = PurchaseOrderItem::factory()->create([
+        'purchase_order_id' => $order->id,
+        'quantity' => 1,
+        'unit_price' => 1000,
+        'subtotal' => 1000,
+    ]);
+    SupplierInvoiceService::generate($supplier, $line->newCollection([$line]), now()->toDateString(), null, null);
 
     $this->actingAs(branchManagerAt($branch))
         ->get(route('supplier-payments.create', ['supplier_id' => $supplier->id]))

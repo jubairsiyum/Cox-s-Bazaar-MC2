@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Requests\User;
 
 use App\Enums\UserStatus;
-use App\Models\Supplier;
 use App\Models\User;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -55,34 +54,6 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
-            'supplier_id' => [
-                Rule::when($this->hasSupplierRole(), ['required'], ['nullable']),
-                'integer',
-                Rule::exists('suppliers', 'id')->whereNull('deleted_at'),
-                function (string $attribute, mixed $value, Closure $fail): void {
-                    if (! $this->hasSupplierRole() || blank($value)) {
-                        return;
-                    }
-
-                    /** @var User $user */
-                    $user = $this->route('user');
-                    $supplier = Supplier::query()->find($value);
-
-                    if ($supplier?->user_id !== null && (int) $supplier->user_id !== (int) $user->id) {
-                        $fail('This supplier company already has a login account assigned.');
-                    }
-                },
-            ],
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public function messages(): array
-    {
-        return [
-            'supplier_id.required' => 'Select the supplier company this login belongs to.',
         ];
     }
 
@@ -108,10 +79,5 @@ class UpdateUserRequest extends FormRequest
                 $validator->errors()->add('roles', 'You cannot modify your own roles.');
             }
         });
-    }
-
-    private function hasSupplierRole(): bool
-    {
-        return in_array('Supplier', (array) $this->input('roles', []), true);
     }
 }

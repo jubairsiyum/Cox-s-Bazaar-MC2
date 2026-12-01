@@ -109,59 +109,33 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchasePayment::class);
     }
 
-    public function paymentRequests(): HasMany
+    public function invoiceItems(): HasMany
     {
-        return $this->hasMany(SupplierPaymentRequest::class);
+        return $this->hasMany(SupplierInvoiceItem::class);
     }
 
     // ── Status displays ──────────────────────────────────────────────
 
     /**
-     * Manager-facing status badge: the branch side reads "Pending" while the
-     * supplier has not accepted a placed order, "Ordered" once accepted and
-     * "Received" once the branch marks the goods received, whatever the
-     * payment state. The approval dimension wins for legacy rows created
-     * before purchases took effect at creation.
+     * Badge for the receipt's invoicing progress: how many of its product
+     * lines have been put on a supplier invoice yet.
      *
      * @return array{0: string, 1: string} [badge status key, label]
      */
-    public function managerDisplayStatus(): array
+    public function invoicingDisplayStatus(): array
     {
+        if ($this->purchase_status === PurchaseStatus::Cancelled) {
+            return ['cancelled', PurchaseStatus::Cancelled->label()];
+        }
+
+        $lines = $this->items()->count();
+        $invoiced = $lines > 0 ? $this->invoiceItems()->count() : 0;
+
         return match (true) {
-            $this->approval_status === ApprovalStatus::Rejected => ['rejected', ApprovalStatus::Rejected->label()],
-            $this->purchase_status === PurchaseStatus::Cancelled => ['cancelled', PurchaseStatus::Cancelled->label()],
-            $this->approval_status === ApprovalStatus::Pending => ['pending', 'Awaiting Approval'],
-            $this->purchase_status === PurchaseStatus::Received => ['received', PurchaseStatus::Received->label()],
-            $this->purchase_status === PurchaseStatus::Ordered
-                && $this->supplier_status !== SupplierOrderStatus::Pending => ['ordered', PurchaseStatus::Ordered->label()],
-            default => ['pending', PurchaseStatus::Pending->label()],
+            $lines > 0 && $invoiced >= $lines => ['invoiced', 'Invoiced'],
+            $invoiced > 0 => ['partial', 'Partly Invoiced'],
+            default => ['pending', 'Not Invoiced'],
         };
-    }
-
-    /**
-     * Supplier-facing status badge. "Delivered" once the supplier side is
-     * Delivered (accepted and goods received by the branch). Until then the
-     * supplier sees "Pending" before accepting and "Accepted" after, never
-     * "Received".
-     * The accepted badge reuses the "ordered" key for the info badge style.
-     *
-     * @return array{0: string, 1: string} [badge status key, label]
-     */
-    public function supplierDisplayStatus(): array
-    {
-        if ($this->supplier_status === SupplierOrderStatus::Delivered) {
-            return ['delivered', 'Delivered'];
-        }
-
-        [$status, $label] = $this->managerDisplayStatus();
-
-        if (! in_array($status, ['ordered', 'received'], true)) {
-            return [$status, $label];
-        }
-
-        return $this->supplier_status === SupplierOrderStatus::Pending
-            ? ['pending', 'Pending']
-            : ['ordered', 'Accepted'];
     }
 
     // ── Accessors ────────────────────────────────────────────────────

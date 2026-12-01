@@ -2,7 +2,6 @@
 
 use App\Helpers\MenuHelper;
 use App\Models\Location;
-use App\Models\Supplier;
 use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
@@ -97,10 +96,6 @@ it('grants Manager access to /products and blocks unauthorized roles from day-cl
     $storekeeper = User::factory()->create(['email_verified_at' => now(), 'status' => 'active', 'branch_id' => $branch->id]);
     $storekeeper->assignRole('Storekeeper');
 
-    $supplierUser = User::factory()->create(['email_verified_at' => now(), 'status' => 'active']);
-    $supplierUser->assignRole('Supplier');
-    Supplier::factory()->create(['user_id' => $supplierUser->id]);
-
     $this->actingAs($manager)->get(route('products.index'))->assertOk();
 
     // Sales Staff and Storekeeper cannot view or submit day closings
@@ -113,7 +108,6 @@ it('grants Manager access to /products and blocks unauthorized roles from day-cl
 
     $this->actingAs($storekeeper)->get(route('day-closings.index'))->assertForbidden();
 
-    // Supplier and Storekeeper cannot access monthly branch targets
-    $this->actingAs($supplierUser)->get(route('branch-targets.index'))->assertForbidden();
+    // Storekeeper cannot access monthly branch targets
     $this->actingAs($storekeeper)->get(route('branch-targets.index'))->assertForbidden();
 });

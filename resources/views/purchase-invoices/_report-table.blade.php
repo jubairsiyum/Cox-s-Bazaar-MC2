@@ -3,7 +3,7 @@
         <tr>
             <th class="row-idx">#</th>
             @foreach($columns as $key => $label)
-                <th class="{{ in_array($key, ['grand_total', 'payment_due'], true) ? 'num' : '' }}">{{ $label }}</th>
+                <th class="{{ $key === 'grand_total' ? 'num' : '' }}">{{ $label }}</th>
             @endforeach
         </tr>
     </thead>
@@ -12,7 +12,7 @@
             <tr>
                 <td class="row-idx">{{ $index + 1 }}</td>
                 @foreach($columns as $key => $label)
-                    <td class="{{ in_array($key, ['grand_total', 'payment_due'], true) ? 'num' : '' }}">
+                    <td class="{{ $key === 'grand_total' ? 'num' : '' }}">
                         @switch($key)
                             @case('order_date')
                                 {{ $order->order_date->format('d/m/Y H:i') }}
@@ -29,16 +29,11 @@
                             @case('purchase_status')
                                 {{ $order->purchase_status->label() }}
                                 @break
-                            @case('payment_status')
-                                {{ $order->payment_status->label() }}
-                                @break
                             @case('grand_total')
                                 <span class="strong">{{ \App\Helpers\Money::format($order->grand_total) }}</span>
                                 @break
-                            @case('payment_due')
-                                <span class="{{ (float) $order->payment_due > 0 ? 'due-alert' : '' }}">
-                                    {{ \App\Helpers\Money::format($order->payment_due) }}
-                                </span>
+                            @case('invoicing')
+                                {{ $order->invoicingDisplayStatus()[1] }}
                                 @break
                             @case('added_by')
                                 {{ $order->creator?->name ?? '—' }}
@@ -51,7 +46,7 @@
             </tr>
         @empty
             <tr>
-                <td colspan="{{ count($columns) + 1 }}" class="empty-cell">No purchase orders found.</td>
+                <td colspan="{{ count($columns) + 1 }}" class="empty-cell">No purchase receipts found.</td>
             </tr>
         @endforelse
     </tbody>
@@ -64,8 +59,6 @@
                         <td>Totals ({{ count($orders) }} records)</td>
                     @elseif($key === 'grand_total')
                         <td class="num">{{ \App\Helpers\Money::format($reportGrandTotal) }}</td>
-                    @elseif($key === 'payment_due')
-                        <td class="num due-alert">{{ \App\Helpers\Money::format($reportPaymentDue) }}</td>
                     @else
                         <td></td>
                     @endif
