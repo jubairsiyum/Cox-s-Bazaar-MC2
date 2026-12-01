@@ -2,6 +2,9 @@
 
 @section('content')
 <div class="p-6 space-y-6">
+    @if(session('success'))<div class="rounded-xl border border-success/30 bg-success/10 p-4 text-sm text-success">{{ session('success') }}</div>@endif
+    @if(session('error'))<div class="rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">{{ session('error') }}</div>@endif
+    @if(!$hasRepresentativeProfile && !auth()->user()->can('dsr.manage'))<div class="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm"><strong>Representative setup is incomplete.</strong><p class="mt-1">Your user account has DSR/SR access, but no representative profile is linked yet. Ask an administrator to enable the DSR/SR profile from Users.</p></div>@endif
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div><p class="text-sm font-semibold uppercase tracking-wider text-brand-600">Field operations</p><h1 class="text-2xl font-semibold">DSR / SR Dashboard</h1><p class="text-sm text-muted">Start today’s visit, sale, collection, stock, deposit, or settlement workflow.</p></div>
     @can('dsr.manage')<a class="btn btn-primary" href="{{ route('users.create') }}">Create SR / DSR User</a>@endcan
     </div>

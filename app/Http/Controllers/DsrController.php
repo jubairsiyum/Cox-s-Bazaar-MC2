@@ -52,7 +52,11 @@ class DsrController extends Controller
             'stock_value' => $profileIds->isEmpty() ? 0 : DsrStockMovement::query()->whereIn('dsr_profile_id', $profileIds)->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')->value('value'),
         ];
 
-        return view('dsr.index', ['profiles' => $profiles, 'metrics' => $metrics]);
+        return view('dsr.index', [
+            'profiles' => $profiles,
+            'metrics' => $metrics,
+            'hasRepresentativeProfile' => $request->user()->dsrProfile()->exists(),
+        ]);
     }
 
     public function create(Request $request): RedirectResponse
