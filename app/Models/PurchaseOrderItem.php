@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class PurchaseOrderItem extends Model
 {
@@ -61,6 +62,14 @@ class PurchaseOrderItem extends Model
     public function productUnits(): HasMany
     {
         return $this->hasMany(ProductUnit::class);
+    }
+
+    /**
+     * The supplier invoice line this receipt line was invoiced on, if any.
+     */
+    public function supplierInvoiceItem(): HasOne
+    {
+        return $this->hasOne(SupplierInvoiceItem::class);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────

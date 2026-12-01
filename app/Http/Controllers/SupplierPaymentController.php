@@ -4,41 +4,35 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Enums\ApprovalStatus;
-use App\Enums\SupplierPaymentRequestStatus;
-use App\Exceptions\InsufficientAccountBalanceException;
 use App\Helpers\Money;
 use App\Http\Requests\SupplierPayment\StoreSupplierPaymentRequest;
 use App\Models\Account;
 use App\Models\PaymentMethod;
-use App\Models\PurchaseOrder;
 use App\Models\PurchasePayment;
 use App\Models\Supplier;
-use App\Models\SupplierPaymentRequest;
+use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchScope;
 use App\Services\SupplierPaymentService;
-use App\Services\SupplierScope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use RuntimeException;
 
 /**
- * Finance-facing supplier payments (docs/modules.md Module 10): every
- * App\Models\PurchasePayment in one list, plus recording payments against a
- * supplier's outstanding purchase dues from a chosen cash/bank account and
- * reversing them again. The Purchase Dues screens keep working unchanged —
- * both write the same table.
+ * Finance-facing supplier payments. Every payment clears supplier invoices by
+ * reference: the form selects the supplier, then ticks any number of its open
+ * invoices and enters the exact amount to clear on each one.
  */
 class SupplierPaymentController extends Controller
 {
     /**
-     * List all supplier payments with supplier / date-range / account filters.
-     * Strict branch isolation: only payments settling purchases of the user's
-     * own branch (Super Admin sees every branch).
+     * List supplier payments with supplier / account / date filters. Strict
+     * branch isolation: only payments clearing the user's own branch's invoices
+     * (the Super Admin sees every branch).
      */
     public function index(Request $request): View
     {
@@ -49,161 +43,76 @@ class SupplierPaymentController extends Controller
             $perPage = 10;
         }
 
-        $payments = $this->scopedPurchasePayments($user)
-            ->with(['purchaseOrder.supplier', 'account', 'creator'])
-            ->when($request->filled('supplier_id'), function ($q) use ($request): void {
-                $q->whereHas('purchaseOrder', fn ($oq) => $oq->where('supplier_id', (int) $request->input('supplier_id')));
-            })
-            ->when($request->filled('account_id'), fn ($q) => $q->where('account_id', (int) $request->input('account_id')))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereRaw('COALESCE(payment_date, DATE(created_at)) >= ?', [$request->input('date_from')]))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereRaw('COALESCE(payment_date, DATE(created_at)) <= ?', [$request->input('date_to')]))
-            ->when($request->filled('search'), function ($q) use ($request): void {
+        $payments = $this->scopedPayments($user)
+            ->with(['supplier', 'account', 'creator', 'allocations.supplierInvoice'])
+            ->when($request->filled('supplier_id'), fn (Builder $q) => $q->where('supplier_id', (int) $request->input('supplier_id')))
+            ->when($request->filled('account_id'), fn (Builder $q) => $q->where('account_id', (int) $request->input('account_id')))
+            ->when($request->filled('date_from'), fn (Builder $q) => $q->whereDate('payment_date', '>=', $request->input('date_from')))
+            ->when($request->filled('date_to'), fn (Builder $q) => $q->whereDate('payment_date', '<=', $request->input('date_to')))
+            ->when($request->filled('search'), function (Builder $q) use ($request): void {
                 $term = $request->string('search')->toString();
-                $q->where(function ($qq) use ($term): void {
-                    $qq->where('note', 'like', "%{$term}%")
-                        ->orWhereHas('purchaseOrder', function ($oq) use ($term): void {
-                            $oq->where('reference_no', 'like', "%{$term}%")
-                                ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', "%{$term}%"));
-                        });
+                $q->where(function (Builder $inner) use ($term): void {
+                    $inner->where('note', 'like', "%{$term}%")
+                        ->orWhereHas('supplier', fn (Builder $s) => $s->where('name', 'like', "%{$term}%"))
+                        ->orWhereHas('allocations.supplierInvoice', fn (Builder $i) => $i->where('invoice_no', 'like', "%{$term}%"));
                 });
             })
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
 
-        $monthTotals = $this->scopedPurchasePayments($user)
-            ->selectRaw('
-                COUNT(*) as payment_count,
-                COALESCE(SUM(amount), 0) as amount_total
-            ')
-            ->where('status', ApprovalStatus::Approved->value)
-            ->whereRaw('COALESCE(payment_date, DATE(created_at)) >= ?', [now()->startOfMonth()->toDateString()])
-            ->whereRaw('COALESCE(payment_date, DATE(created_at)) <= ?', [now()->endOfMonth()->toDateString()])
+        $monthTotals = $this->scopedPayments($user)
+            ->selectRaw('COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as amount_total')
+            ->whereDate('payment_date', '>=', now()->startOfMonth()->toDateString())
+            ->whereDate('payment_date', '<=', now()->endOfMonth()->toDateString())
             ->first();
 
         return view('supplier-payments.index', [
             'payments' => $payments,
             'perPage' => $perPage,
-            'suppliers' => SupplierScope::scopeQuery(Supplier::query(), $user, 'id')->orderBy('name')->get(['id', 'supplier_id', 'name']),
+            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'supplier_id', 'name']),
             'accounts' => BranchScope::scopeQuery(Account::query(), $user)->orderBy('name')->get(['id', 'name', 'type']),
             'monthCount' => (int) ($monthTotals->payment_count ?? 0),
             'monthTotal' => (float) ($monthTotals->amount_total ?? 0),
             'totalOutstanding' => $this->totalOutstanding($user),
-            'pendingRequests' => $this->scopedPurchasePayments($user)
-                ->where('status', ApprovalStatus::Pending->value)
-                ->count(),
-            'paymentRequests' => SupplierScope::scopeQuery(BranchScope::scopeQuery(SupplierPaymentRequest::query(), $user), $user)
-                ->with(['supplier', 'location', 'purchaseOrder', 'payment'])
-                ->latest('id')
-                ->limit(20)
-                ->get(),
         ]);
     }
 
     /**
-     * Purchase payments within the user's branch and supplier scope.
-     */
-    private function scopedPurchasePayments(User $user): Builder
-    {
-        return SupplierScope::scopeQueryHas(
-            BranchScope::scopeQueryHas(PurchasePayment::query(), $user, 'purchaseOrder'),
-            $user,
-            'purchaseOrder'
-        );
-    }
-
-    /**
-     * Supplier due still outstanding within the user's scope: the Super Admin
-     * sees the suppliers' global purchase due balances, branch users the
-     * unpaid remainder of their own branch's purchases.
-     */
-    private function totalOutstanding(User $user): float
-    {
-        if (BranchScope::isUnrestricted($user)) {
-            return (float) Supplier::query()->sum('purchase_due');
-        }
-
-        return (float) SupplierScope::scopeQuery(BranchScope::scopeQuery(PurchaseOrder::query(), $user), $user)
-            ->where('purchase_status', '!=', 'cancelled')
-            ->toBase()
-            ->selectRaw('COALESCE(SUM(CASE WHEN grand_total > paid_amount THEN grand_total - paid_amount ELSE 0 END), 0) as outstanding')
-            ->value('outstanding') ?? 0.0;
-    }
-
-    /**
-     * Show the "record payment" form: pick a supplier, then one of the
-     * supplier's outstanding purchase invoices. Query params prefill the form
-     * so supplier payment request notifications can link straight here
-     * (supplier, branch/PO, outstanding amount, request to action).
+     * Show the payment form: pick a supplier, then tick its open invoices and
+     * enter the amount to clear on each one. "Pay invoice" links from the
+     * Supplier Due section pre-select that invoice.
      */
     public function create(Request $request): View
     {
         $user = $request->user();
 
-        abort_if($user->isSupplierPortalUser(), 403);
+        $selectedSupplierId = (int) ($request->input('supplier_id') ?: $request->input('supplier') ?: 0);
 
-        $suppliers = Supplier::query()->active()->orderBy('name')->get(['id', 'supplier_id', 'name', 'purchase_due']);
+        $invoice = $request->filled('invoice') ? SupplierInvoice::query()->find((int) $request->input('invoice')) : null;
 
-        $paymentRequest = $request->filled('payment_request_id')
-            ? SupplierPaymentRequest::query()->with(['purchaseOrder', 'location'])->find((int) $request->input('payment_request_id'))
-            : null;
-
-        // Payment requests are addressed to a branch — only that branch's
-        // users (or the Super Admin) may act on them.
-        if ($paymentRequest !== null
-            && ($paymentRequest->status !== SupplierPaymentRequestStatus::Open
-                || ! BranchScope::canAccess($user, $paymentRequest->location_id))
-        ) {
-            $paymentRequest = null;
-        }
-
-        $selectedSupplierId = (int) ($request->input('supplier_id') ?: $paymentRequest?->supplier_id);
-        $orders = collect();
-
-        if ($selectedSupplierId > 0) {
-            $orders = BranchScope::scopeQuery(PurchaseOrder::query(), $user)
-                ->where('supplier_id', $selectedSupplierId)
-                ->where('purchase_status', '!=', 'cancelled')
-                ->whereColumn('paid_amount', '<', 'grand_total')
-                ->with('location')
-                ->orderByDesc('order_date')
-                ->get();
+        if ($invoice !== null && $selectedSupplierId === 0) {
+            $selectedSupplierId = (int) $invoice->supplier_id;
         }
 
         return view('supplier-payments.create', [
-            'suppliers' => $suppliers,
-            'orders' => $orders,
+            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'supplier_id', 'name', 'purchase_due']),
             'selectedSupplierId' => $selectedSupplierId,
+            'invoices' => $selectedSupplierId > 0 ? $this->openInvoices($selectedSupplierId, $user) : collect(),
             'accounts' => BranchScope::scopeQueryWithShared(Account::query(), $user)->active()->orderBy('name')->get(['id', 'name', 'type', 'current_balance']),
             'methods' => PaymentMethod::options(),
-            'paymentRequest' => $paymentRequest,
-            'prefillOrderId' => (int) ($request->input('purchase_order_id') ?: $paymentRequest?->purchase_order_id),
-            'prefillAmount' => $request->input('amount') ?: $paymentRequest?->amount,
+            'prefillInvoiceId' => $invoice?->id,
         ]);
     }
 
     /**
-     * Record a payment against a supplier's outstanding purchase due, paid
-     * from a chosen cash/bank account. Takes effect immediately (like the
-     * supplier page's due payments) and can be reversed later.
+     * Record one payment clearing the selected invoices, paid from a chosen
+     * cash/bank account, and apply it immediately.
      */
     public function store(StoreSupplierPaymentRequest $request, SupplierPaymentService $payments): RedirectResponse
     {
         $user = $request->user();
-
-        abort_if($user->isSupplierPortalUser(), 403);
-
         $validated = $request->validated();
-
-        $order = PurchaseOrder::query()->findOrFail((int) $validated['purchase_order_id']);
-        $amount = round((float) $validated['amount'], 2);
-
-        // Strict branch isolation: payments settle the user's own branch's
-        // purchases from their own branch's accounts.
-        if (! BranchScope::canAccess($user, $order->location_id)) {
-            return back()->withInput()->with('error', 'You can only record payments for purchases of your own branch.');
-        }
 
         $account = Account::query()->find((int) $validated['account_id']);
 
@@ -211,64 +120,65 @@ class SupplierPaymentController extends Controller
             return back()->withInput()->with('error', 'You can only pay from accounts of your own branch.');
         }
 
+        $allocations = collect($validated['allocations'])
+            ->map(fn ($amount) => round((float) $amount, 2))
+            ->filter(fn (float $amount): bool => $amount > 0);
+
+        $invoices = SupplierInvoice::query()
+            ->whereIn('id', $allocations->keys()->map(fn ($id) => (int) $id))
+            ->get()
+            ->keyBy('id');
+
+        foreach ($allocations as $invoiceId => $amount) {
+            $invoice = $invoices->get((int) $invoiceId);
+
+            if ($invoice === null || (int) $invoice->supplier_id !== (int) $validated['supplier_id']) {
+                return back()->withInput()->with('error', 'Every selected invoice must belong to the chosen supplier.');
+            }
+
+            if (! BranchScope::canAccess($user, $invoice->location_id)) {
+                return back()->withInput()->with('error', 'You can only pay invoices of your own branch.');
+            }
+
+            if ($amount > round((float) $invoice->due_amount, 2)) {
+                return back()->withInput()->with('error', "The amount for invoice {$invoice->invoice_no} exceeds its remaining due of ".Money::format($invoice->due_amount).'.');
+            }
+        }
+
+        if ($allocations->isEmpty()) {
+            return back()->withInput()->with('error', 'Enter an amount for at least one invoice.');
+        }
+
         try {
-            $payment = DB::transaction(function () use ($validated, $order, $amount, $request, $payments, $user): PurchasePayment {
-                $payment = PurchasePayment::create([
-                    'purchase_order_id' => $order->id,
-                    'account_id' => (int) $validated['account_id'],
-                    'amount' => $amount,
-                    'payment_date' => $validated['payment_date'],
-                    'method' => $validated['method'] ?? null,
-                    'note' => $validated['note'] ?? null,
-                    'status' => ApprovalStatus::Approved,
-                    'created_by' => $request->user()?->id,
-                    'approved_by' => $request->user()?->id,
-                    'approved_at' => now(),
-                ]);
-
-                // Clearing a supplier payment request from the pre-filled
-                // screen actions the request against the recorded payment.
-                // Requests are addressed to a branch — only that branch's
-                // users (or the Super Admin) may action them. This runs before
-                // the payment is applied so its supplier notice names the request.
-                if (! empty($validated['payment_request_id'])) {
-                    BranchScope::scopeQuery(SupplierPaymentRequest::query(), $user)
-                        ->whereKey((int) $validated['payment_request_id'])
-                        ->where('status', SupplierPaymentRequestStatus::Open->value)
-                        ->update([
-                            'status' => SupplierPaymentRequestStatus::Actioned->value,
-                            'actioned_by' => $request->user()?->id,
-                            'payment_id' => $payment->id,
-                        ]);
-                }
-
-                $payments->apply($payment);
-
-                return $payment;
-            });
-        } catch (InsufficientAccountBalanceException $exception) {
+            $payment = $payments->record([
+                'supplier_id' => (int) $validated['supplier_id'],
+                'payment_date' => $validated['payment_date'],
+                'account_id' => (int) $validated['account_id'],
+                'method' => $validated['method'] ?? null,
+                'note' => $validated['note'] ?? null,
+            ], $allocations->all(), $user);
+        } catch (RuntimeException $exception) {
             return back()->withInput()->with('error', $exception->getMessage());
         }
 
         AuditService::log('paid', $payment, [], $payment->toArray(), sprintf(
-            'Recorded a supplier payment of %s against purchase %s from a cash/bank account.',
-            Money::format($amount),
-            $order->reference_no
+            'Recorded a supplier payment of %s clearing %d invoice(s) from a cash/bank account.',
+            Money::format((float) $payment->amount),
+            $allocations->count()
         ));
 
-        return redirect()->route('supplier-payments.index')
-            ->with('success', 'Supplier payment of '.Money::format($amount).' recorded successfully.');
+        return redirect()->route('supplier-payments.show', $payment)
+            ->with('success', 'Supplier payment of '.Money::format((float) $payment->amount).' recorded across '.$allocations->count().' invoice(s).');
     }
 
     /**
-     * Show one supplier payment.
+     * Show one supplier payment with the invoices it cleared.
      */
     public function show(Request $request, PurchasePayment $purchasePayment): View
     {
-        abort_unless(BranchScope::canAccess($request->user(), $purchasePayment->locationId()), 403);
-        abort_unless(SupplierScope::canAccess($request->user(), $purchasePayment->purchaseOrder?->supplier_id), 403);
+        abort_unless($this->canView($request->user(), $purchasePayment), 403);
 
-        $purchasePayment->load(['purchaseOrder.supplier', 'purchaseOrder.location', 'account', 'creator', 'approver']);
+        $purchasePayment->load(['supplier', 'allocations.supplierInvoice', 'account', 'creator', 'purchaseOrder']);
 
         return view('supplier-payments.show', [
             'payment' => $purchasePayment,
@@ -276,39 +186,79 @@ class SupplierPaymentController extends Controller
     }
 
     /**
-     * Delete/reverse a payment. Applied payments give the money back to the
-     * account and restore the purchase and supplier dues first.
+     * Delete a payment and reverse it: every invoice it cleared, the supplier
+     * due and the paying account are restored.
      */
     public function destroy(Request $request, PurchasePayment $purchasePayment, SupplierPaymentService $payments): RedirectResponse
     {
         $user = $request->user();
-        abort_unless(
-            $user !== null && ! $user->isSupplierPortalUser() && ($user->can('supplier-payments.manage') || $user->can('finance.manage')),
-            403
-        );
 
-        abort_unless(BranchScope::canAccess($user, $purchasePayment->locationId()), 403);
+        abort_unless($user !== null && ($user->can('supplier-payments.manage') || $user->can('finance.manage')), 403);
+        abort_unless($this->canView($user, $purchasePayment), 403);
 
         $original = $purchasePayment->toArray();
-        $wasApplied = $purchasePayment->status === ApprovalStatus::Approved;
 
-        DB::transaction(function () use ($purchasePayment, $payments, $wasApplied, $user): void {
-            if ($wasApplied) {
-                $payments->reverse($purchasePayment, $user);
-            }
-
+        try {
+            $payments->reverse($purchasePayment);
             $purchasePayment->delete();
-        });
+        } catch (RuntimeException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
 
         AuditService::log('deleted', null, $original, [], sprintf(
-            'Deleted supplier payment of %s against purchase %s%s.',
-            Money::format((float) $original['amount']),
-            $purchasePayment->purchaseOrder?->reference_no ?? '',
-            $wasApplied ? ' and restored the due balances' : ''
+            'Deleted supplier payment of %s and restored the invoice dues.',
+            Money::format((float) $original['amount'])
         ));
 
-        return back()->with('success', $wasApplied
-            ? 'Supplier payment deleted and all due balances restored.'
-            : 'Supplier payment request cancelled.');
+        return redirect()->route('supplier-payments.index')
+            ->with('success', 'Supplier payment deleted and invoice dues restored.');
+    }
+
+    /**
+     * Whether the user may see a payment: its branch must be theirs.
+     */
+    private function canView(?User $user, PurchasePayment $payment): bool
+    {
+        return $user !== null && BranchScope::canAccess($user, $payment->locationId());
+    }
+
+    /**
+     * Payments visible to the user (branch-scoped).
+     */
+    private function scopedPayments(User $user): Builder
+    {
+        return BranchScope::isUnrestricted($user)
+            ? PurchasePayment::query()
+            : PurchasePayment::query()->forLocation((int) BranchScope::locationId($user));
+    }
+
+    /**
+     * Open invoices of a supplier within the user's branch scope.
+     *
+     * @return Collection<int, SupplierInvoice>
+     */
+    private function openInvoices(int $supplierId, User $user): Collection
+    {
+        return BranchScope::scopeQuery(SupplierInvoice::query(), $user)
+            ->with('location')
+            ->where('supplier_id', $supplierId)
+            ->open()
+            ->orderBy('invoice_date')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * Supplier dues still outstanding within the user's scope: the Super Admin
+     * sees the suppliers' global purchase due, branch users their branch's
+     * unpaid invoices.
+     */
+    private function totalOutstanding(User $user): float
+    {
+        if (BranchScope::isUnrestricted($user)) {
+            return (float) Supplier::query()->sum('purchase_due');
+        }
+
+        return (float) BranchScope::scopeQuery(SupplierInvoice::query(), $user)->sum('due_amount');
     }
 }

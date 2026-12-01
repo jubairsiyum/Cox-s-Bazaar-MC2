@@ -10,19 +10,22 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Validation\Rules\In;
 use Illuminate\Validation\ValidationRule;
 
 /**
- * A request to settle the remaining due of a purchase invoice (order).
+ * A payment made to a supplier from a cash/bank account.
  *
- * Requests raised by staff start out pending and carry no financial effect;
- * only when a responsible manager (never the requester themselves) approves
- * them is the payment applied to the purchase order and the supplier's
- * purchase due balance. Payments recorded by the responsible manager — or
- * when no other responsible approver exists — are applied and marked
- * approved immediately: a manager is never asked to approve their own task.
+ * One payment can clear several supplier invoices at once: each invoice it
+ * touches gets a {@see SupplierPaymentAllocation} holding the exact amount
+ * applied to that invoice. The payment amount is the sum of its allocations.
+ * Payments are always applied when recorded; there is no approval step.
+ *
+ * Legacy rows recorded against a single purchase order keep that link in
+ * purchase_order_id for history. Their approved amounts were migrated onto
+ * supplier invoices as allocations.
  *
  * Method mapping (the clean split between history and new saves):
  *  - legacy rows store App\Enums\PaymentMethod values ('cash', 'bkash', …);
@@ -37,6 +40,7 @@ class PurchasePayment extends Model
     use HasFactory;
 
     protected $fillable = [
+        'supplier_id',
         'purchase_order_id',
         'account_id',
         'amount',
@@ -62,13 +66,21 @@ class PurchasePayment extends Model
 
     // ─── Relationships ─────────────────────────────────────────────
 
+    public function supplier(): BelongsTo
+    {
+        return $this->belongsTo(Supplier::class);
+    }
+
+    /**
+     * The purchase a legacy single-invoice payment was recorded against.
+     */
     public function purchaseOrder(): BelongsTo
     {
         return $this->belongsTo(PurchaseOrder::class);
     }
 
     /**
-     * The cash/bank account the money was paid from (finance-side payments).
+     * The cash/bank account the money was paid from.
      */
     public function account(): BelongsTo
     {
@@ -85,22 +97,34 @@ class PurchasePayment extends Model
         return $this->belongsTo(User::class, 'approved_by');
     }
 
-    /**
-     * The supplier payment request this payment actioned, if any.
-     */
-    public function paymentRequest(): HasOne
+    public function allocations(): HasMany
     {
-        return $this->hasOne(SupplierPaymentRequest::class, 'payment_id');
+        return $this->hasMany(SupplierPaymentAllocation::class)->orderBy('id');
+    }
+
+    public function invoices(): BelongsToMany
+    {
+        return $this->belongsToMany(SupplierInvoice::class, 'supplier_payment_allocations')
+            ->withPivot('amount')
+            ->withTimestamps();
     }
 
     // ─── Helpers ──────────────────────────────────────────────────
 
     /**
-     * The branch (location) this payment belongs to: the purchase order's
-     * location (supplier payments are stamped with the branch they settle).
+     * The branch (location) this payment belongs to: the branch of the
+     * invoices it clears, or the purchase's branch for legacy rows.
      */
     public function locationId(): ?int
     {
+        $this->loadMissing('allocations.supplierInvoice');
+
+        $invoiceLocation = $this->allocations->first()?->supplierInvoice?->location_id;
+
+        if ($invoiceLocation !== null) {
+            return (int) $invoiceLocation;
+        }
+
         return $this->purchaseOrder?->location_id !== null
             ? (int) $this->purchaseOrder->location_id
             : null;
@@ -150,25 +174,14 @@ class PurchasePayment extends Model
     // ─── Scopes ────────────────────────────────────────────────────
 
     /**
-     * Only the most recent request of each purchase order.
-     */
-    public function scopeLatestPerOrder(Builder $query): Builder
-    {
-        return $query->whereIn(
-            'id',
-            self::query()->selectRaw('MAX(id)')->groupBy('purchase_order_id')
-        );
-    }
-
-    /**
-     * Strict branch isolation: only payments settling purchases of the given
-     * location (supplier payments live and die with their purchase order).
+     * Strict branch isolation: only payments clearing invoices (or legacy
+     * purchases) of the given location.
      */
     public function scopeForLocation(Builder $query, int $locationId): Builder
     {
-        return $query->whereHas(
-            'purchaseOrder',
-            fn (Builder $orders) => $orders->where('location_id', $locationId)
-        );
+        return $query->where(function (Builder $inner) use ($locationId): void {
+            $inner->whereHas('allocations.supplierInvoice', fn (Builder $invoices) => $invoices->where('location_id', $locationId))
+                ->orWhereHas('purchaseOrder', fn (Builder $orders) => $orders->where('location_id', $locationId));
+        });
     }
 }

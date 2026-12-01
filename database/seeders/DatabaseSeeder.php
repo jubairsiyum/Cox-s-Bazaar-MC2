@@ -24,7 +24,6 @@ class DatabaseSeeder extends Seeder
             UnitSeeder::class,
             LocationSeeder::class,
             DemoUsersSeeder::class, // after locations: demo accounts join a branch
-            SupplierAccountSeeder::class, // after roles: supplier login linked to its profile
             AccountSeeder::class,
             TransactionCategorySeeder::class,
             PaymentMethodSeeder::class,

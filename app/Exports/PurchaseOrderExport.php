@@ -8,7 +8,6 @@ use App\Helpers\Money;
 use App\Models\PurchaseOrder;
 use App\Models\User;
 use App\Services\LocationScope;
-use App\Services\SupplierScope;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -26,9 +25,8 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
         'supplier' => 'Supplier',
         'products' => 'Products',
         'purchase_status' => 'Purchase Status',
-        'payment_status' => 'Payment Status',
+        'invoicing' => 'Invoicing',
         'grand_total' => 'Grand Total',
-        'payment_due' => 'Payment Due',
         'added_by' => 'Added By',
     ];
 
@@ -60,7 +58,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
 
         // Strict branch isolation: exports honour the user's scope too.
         if ($this->user !== null) {
-            $query = SupplierScope::scopeQuery(LocationScope::scopeQuery($query, $this->user), $this->user);
+            $query = LocationScope::scopeQuery($query, $this->user);
         }
 
         return $query
@@ -86,9 +84,8 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
                 'supplier' => $order->supplier?->name ?? '—',
                 'products' => $order->items->map(fn ($item) => $item->displayName())->implode(', ') ?: '—',
                 'purchase_status' => $order->purchase_status->label(),
-                'payment_status' => $order->payment_status->label(),
+                'invoicing' => $order->invoicingDisplayStatus()[1],
                 'grand_total' => Money::format($order->grand_total),
-                'payment_due' => Money::format($order->payment_due),
                 'added_by' => $order->creator?->name ?? '—',
                 default => $order->{$col} ?? '',
             };

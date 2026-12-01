@@ -36,6 +36,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'purchase-orders.manage', 'purchase-invoices.manage',
             'purchase-invoices.post', 'purchase-invoices.view', 'purchase-invoices.approve',
             'purchase-returns.manage', 'purchase-returns.approve', 'supplier-payments.manage',
+            'supplier-dues.view', 'supplier-dues.manage',
             // Sales
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
@@ -80,6 +81,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'purchase-orders.manage', 'purchase-invoices.manage',
             'purchase-invoices.post', 'purchase-invoices.view', 'purchase-invoices.approve',
             'purchase-returns.manage', 'purchase-returns.approve', 'supplier-payments.manage',
+            'supplier-dues.view', 'supplier-dues.manage',
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage',
@@ -132,6 +134,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'sales-orders.manage', 'sales-invoices.view', 'sales-invoices.manage', 'sales-invoices.post',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage', 'pos.access',
             'supplier-payments.view', 'supplier-payments.manage',
+            'supplier-dues.view', 'supplier-dues.manage',
             'finance.view',
             'reports.view', 'reports.export',
         ]);
@@ -147,9 +150,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'purchase-invoices.view', 'purchase-invoices.post',
             'purchase-returns.manage',
         ]);
-
-        // ── Supplier (portal login; sees only the supplier profile linked to it) ──
-        Role::firstOrCreate(['name' => 'Supplier', 'guard_name' => 'web']);
 
         $this->command?->info('Roles and permissions seeded.');
     }

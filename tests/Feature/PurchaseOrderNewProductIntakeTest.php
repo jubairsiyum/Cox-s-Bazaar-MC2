@@ -29,9 +29,7 @@ function intakePayload(Supplier $supplier, Location $location, array $overrides 
         'order_date' => now()->format('Y-m-d\TH:i'),
         'supplier_id' => $supplier->id,
         'location_id' => $location->id,
-        'purchase_status' => 'received',
         'tax_rate' => 0,
-        'paid_amount' => 0,
         'items' => [
             ['brand_name' => 'Realme', 'model' => 'C55', 'storage' => '128GB', 'color' => 'Black', 'quantity' => 4, 'unit_price' => 300],
         ],
@@ -49,12 +47,12 @@ function intakeSupplierAndLocation(): array
     ];
 }
 
-it('takes an order for a product that is not in the catalog yet', function () {
+it('takes a receipt for a product that is not in the catalog yet', function () {
     actingAsSuperAdmin();
 
     [$supplier, $location] = intakeSupplierAndLocation();
 
-    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location, ['purchase_status' => 'ordered']))
+    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location))
         ->assertRedirect(route('purchase-invoices.index'));
 
     $order = PurchaseOrder::query()->firstOrFail();
@@ -64,9 +62,8 @@ it('takes an order for a product that is not in the catalog yet', function () {
         ->and($item->model)->toBe('C55')
         ->and($item->storage)->toBe('128GB')
         ->and($item->color)->toBe('Black')
-        ->and($item->product_id)->toBeNull()
-        ->and($item->displayName())->toBe('Realme C55 (128GB / Black)')
-        ->and(Product::query()->count())->toBe(0);
+        ->and($item->product_id)->toBe(Product::query()->sole()->id)
+        ->and($item->displayName())->toBe('Realme C55 (128GB / Black)');
 });
 
 it('creates the catalog product with its stock when the order is received', function () {
@@ -127,7 +124,7 @@ it('adds one pending IMEI unit per received piece', function () {
         ->and(ProductUnitStatus::PendingImei)->toBe($units->first()->status);
 });
 
-it('removes the pending units and the stock when the receipt is reversed', function () {
+it('removes the pending units and the stock when the receipt is deleted', function () {
     actingAsSuperAdmin();
 
     [$supplier, $location] = intakeSupplierAndLocation();
@@ -137,21 +134,15 @@ it('removes the pending units and the stock when the receipt is reversed', funct
     $order = PurchaseOrder::query()->firstOrFail();
     $product = Product::query()->sole();
 
-    $this->patch(route('purchase-invoices.update', $order), [
-        'order_date' => $order->order_date->format('Y-m-d\TH:i'),
-        'supplier_id' => $order->supplier_id,
-        'location_id' => $order->location_id,
-        'purchase_status' => 'ordered',
-        'paid_amount' => 0,
-    ])->assertRedirect(route('purchase-invoices.index'))
+    $this->delete(route('purchase-invoices.destroy', $order))
+        ->assertRedirect(route('purchase-invoices.index'))
         ->assertSessionHasNoErrors();
 
-    expect($order->fresh()->purchase_status->value)->toBe('ordered')
-        ->and($product->stockRow->fresh()->quantity)->toBe(0)
+    expect($product->stockRow->fresh()->quantity)->toBe(0)
         ->and(ProductUnit::query()->where('product_id', $product->id)->count())->toBe(0);
 });
 
-it('refuses to reverse a receipt when one of its units already has an IMEI', function () {
+it('refuses to delete a receipt when one of its units already has an IMEI', function () {
     actingAsSuperAdmin();
 
     [$supplier, $location] = intakeSupplierAndLocation();
@@ -166,15 +157,11 @@ it('refuses to reverse a receipt when one of its units already has an IMEI', fun
         ->firstOrFail()
         ->update(['status' => ProductUnitStatus::InStock, 'imei_1' => '356938035643809']);
 
-    $this->patch(route('purchase-invoices.update', $order), [
-        'order_date' => $order->order_date->format('Y-m-d\TH:i'),
-        'supplier_id' => $order->supplier_id,
-        'location_id' => $order->location_id,
-        'purchase_status' => 'ordered',
-        'paid_amount' => 0,
-    ])->assertSessionHas('error', 'Some units of purchase order '.$order->reference_no.' already have IMEIs entered and are in stock, so the receipt cannot be reversed.');
+    $this->delete(route('purchase-invoices.destroy', $order))
+        ->assertSessionHas('error', 'Some units of purchase order '.$order->reference_no.' already have IMEIs entered and are in stock, so the receipt cannot be reversed.');
 
-    expect($order->fresh()->purchase_status->value)->toBe('received')
+    expect($order->fresh())->not->toBeNull()
+        ->and($order->fresh()->purchase_status->value)->toBe('received')
         ->and($product->stockRow->fresh()->quantity)->toBe(4)
         ->and(ProductUnit::query()->where('product_id', $product->id)->count())->toBe(4);
 });

@@ -28,7 +28,6 @@ use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductRequestController;
 use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\PurchaseDueController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\PurchaseReturnController;
 use App\Http\Controllers\SalesInvoiceController;
@@ -39,8 +38,8 @@ use App\Http\Controllers\StockAdjustmentController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\StockTransferController;
 use App\Http\Controllers\SupplierController;
+use App\Http\Controllers\SupplierDueController;
 use App\Http\Controllers\SupplierPaymentController;
-use App\Http\Controllers\SupplierProfileController;
 use App\Http\Controllers\TransactionCategoryController;
 use App\Http\Controllers\UnitController;
 use Illuminate\Support\Facades\Route;
@@ -106,7 +105,6 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:users.view'])->group(function () {
         Route::get('users', [UserController::class, 'index'])->name('users.index');
         Route::get('users/create', [UserController::class, 'create'])->name('users.create')->middleware('permission:users.create');
-        Route::get('users/supplier-choices', [UserController::class, 'supplierChoices'])->name('users.supplier-choices');
         Route::post('users', [UserController::class, 'store'])->name('users.store')->middleware('permission:users.create');
         Route::get('users/{user}/edit', [UserController::class, 'edit'])->name('users.edit')->middleware('permission:users.update');
         Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update')->middleware('permission:users.update');
@@ -249,28 +247,6 @@ Route::middleware('auth')->group(function () {
         Route::get('suppliers/print-view', [SupplierController::class, 'printView'])->name('suppliers.print-view');
         Route::get('suppliers/export/{format?}', [SupplierController::class, 'export'])->name('suppliers.export');
         Route::get('suppliers/import/template', [SupplierController::class, 'downloadTemplate'])->name('suppliers.import-template');
-    });
-
-    // Profile access is decided by SupplierPolicy (staff with suppliers.view/manage, or the linked supplier login).
-    Route::middleware(['verified'])->group(function () {
-        Route::get('suppliers/{supplier}/profile', [SupplierProfileController::class, 'profile'])->name('suppliers.profile');
-        Route::patch('suppliers/{supplier}/profile/purchase-orders/{purchaseOrder}/accept', [SupplierProfileController::class, 'acceptOrder'])->name('suppliers.profile.accept-order');
-        Route::post('suppliers/{supplier}/profile/payment-requests', [SupplierProfileController::class, 'sendPaymentRequest'])->name('suppliers.profile.payment-requests.store');
-        Route::patch('suppliers/{supplier}/profile/payment-requests/{paymentRequest}/cancel', [SupplierProfileController::class, 'cancelPaymentRequest'])->name('suppliers.profile.payment-requests.cancel');
-    });
-
-    Route::middleware(['verified'])->group(function () {
-        Route::get('my-supplier-profile', [SupplierProfileController::class, 'ownProfile'])->name('suppliers.my-profile');
-        Route::get('my-supplier-profile/{section}', [SupplierProfileController::class, 'ownSection'])
-            ->whereIn('section', ['details', 'dues', 'orders', 'payments', 'returns', 'requests', 'activity'])
-            ->name('suppliers.my-profile.section');
-        Route::patch('my-supplier-profile/password', [SupplierProfileController::class, 'updateOwnPassword'])->name('suppliers.my-profile.password');
-        Route::patch('my-supplier-profile/requests/{paymentRequest}', [SupplierProfileController::class, 'updateOwnPaymentRequest'])
-            ->whereNumber('paymentRequest')
-            ->name('suppliers.my-profile.requests.update');
-        Route::patch('my-supplier-profile/{supplier}', [SupplierProfileController::class, 'updateOwnProfile'])
-            ->whereNumber('supplier')
-            ->name('suppliers.my-profile.update');
     });
 
     Route::middleware(['verified', 'permission:suppliers.manage'])->group(function () {
@@ -431,33 +407,27 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:purchase-invoices.manage'])->group(function () {
         Route::get('purchase-invoices/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->name('purchase-invoices.edit');
         Route::patch('purchase-invoices/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->name('purchase-invoices.update');
-        Route::patch('purchase-invoices/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive'])->name('purchase-invoices.receive');
         Route::delete('purchase-invoices/{purchaseOrder}', [PurchaseOrderController::class, 'destroy'])->name('purchase-invoices.destroy');
-    });
-
-    // Legacy cleanup only: purchases take effect on creation, so approve/reject
-    // just complete documents that still carry the old pending approval state.
-    Route::middleware(['verified', 'permission:purchase-invoices.approve'])->group(function () {
-        Route::patch('purchase-invoices/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->name('purchase-invoices.approve');
-        Route::patch('purchase-invoices/{purchaseOrder}/reject', [PurchaseOrderController::class, 'reject'])->name('purchase-invoices.reject');
     });
 
     /*
     |--------------------------------------------------------------------------
-    | Purchase Dues (Purchasing) — due payment requests on purchase invoices
+    | Supplier Due (Purchasing) — supplier invoices generated from the
+    | products received on a day, with the amount paid and the remaining due.
     |--------------------------------------------------------------------------
     */
-    Route::middleware(['verified', 'permission:purchase-invoices.view|purchase-invoices.manage|supplier-payments.view|supplier-payments.manage'])->group(function () {
-        Route::get('purchase-dues', [PurchaseDueController::class, 'index'])->name('purchase-dues.index');
-        Route::post('purchase-dues', [PurchaseDueController::class, 'store'])->name('purchase-dues.store');
-        Route::patch('purchase-dues/{purchasePayment}', [PurchaseDueController::class, 'update'])->name('purchase-dues.update');
-        Route::delete('purchase-dues/{purchasePayment}', [PurchaseDueController::class, 'destroy'])->name('purchase-dues.destroy');
+    Route::middleware(['verified', 'permission:supplier-dues.view|supplier-dues.manage'])->group(function () {
+        Route::get('supplier-dues', [SupplierDueController::class, 'index'])->name('supplier-dues.index');
     });
 
-    // Approvals are gated by the responsible branch manager (policy), not a permission.
-    Route::middleware(['verified'])->group(function () {
-        Route::patch('purchase-dues/{purchasePayment}/approve', [PurchaseDueController::class, 'approve'])->name('purchase-dues.approve');
-        Route::patch('purchase-dues/{purchasePayment}/reject', [PurchaseDueController::class, 'reject'])->name('purchase-dues.reject');
+    Route::middleware(['verified', 'permission:supplier-dues.manage'])->group(function () {
+        Route::get('supplier-dues/create', [SupplierDueController::class, 'create'])->name('supplier-dues.create');
+        Route::get('supplier-dues/products', [SupplierDueController::class, 'products'])->name('supplier-dues.products');
+        Route::post('supplier-dues', [SupplierDueController::class, 'store'])->name('supplier-dues.store');
+    });
+
+    Route::middleware(['verified', 'permission:supplier-dues.view|supplier-dues.manage'])->group(function () {
+        Route::get('supplier-dues/{supplierInvoice}', [SupplierDueController::class, 'show'])->name('supplier-dues.show');
     });
 
     /*

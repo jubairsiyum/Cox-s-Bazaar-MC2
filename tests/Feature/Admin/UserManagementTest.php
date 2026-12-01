@@ -79,7 +79,7 @@ it('creates a user with roles and a branch assignment', function () {
         ->and($user->hasRole('Outlet Manager'))->toBeTrue();
 });
 
-it('creates and updates non-supplier users even when supplier_name is submitted as empty string', function () {
+it('creates and updates branch users with staff roles', function () {
     actingAsSuperAdmin();
 
     $branch = Location::factory()->create(['name' => 'Coxs Bazar Branch']);
@@ -93,14 +93,12 @@ it('creates and updates non-supplier users even when supplier_name is submitted 
         'status' => 'active',
         'branch_id' => $branch->id,
         'roles' => ['Outlet Manager'],
-        'supplier_name' => '',
     ])->assertRedirect(route('users.index'))
         ->assertSessionHasNoErrors();
 
     $user = User::where('email', 'anik@cberp.local')->firstOrFail();
 
-    expect($user->hasRole('Outlet Manager'))->toBeTrue()
-        ->and($user->supplier)->toBeNull();
+    expect($user->hasRole('Outlet Manager'))->toBeTrue();
 
     $this->patch(route('users.update', $user), [
         'name' => 'RM Anik Updated',
@@ -109,12 +107,10 @@ it('creates and updates non-supplier users even when supplier_name is submitted 
         'status' => 'active',
         'branch_id' => $branch->id,
         'roles' => ['Manager'],
-        'supplier_name' => '',
     ])->assertRedirect(route('users.index'))
         ->assertSessionHasNoErrors();
 
-    expect($user->fresh()->hasRole('Manager'))->toBeTrue()
-        ->and($user->fresh()->supplier)->toBeNull();
+    expect($user->fresh()->hasRole('Manager'))->toBeTrue();
 });
 
 it('offers a single Branch field and no location field on the user forms', function () {

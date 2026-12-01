@@ -5,7 +5,8 @@
 
 @section('content')
 @php
-    $supplier = $payment->purchaseOrder?->supplier;
+    $paymentDate = $payment->payment_date ?? $payment->created_at;
+    $clearedInvoiceCount = $payment->allocations->count();
 @endphp
 
 <div class="space-y-6">
@@ -31,9 +32,8 @@
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
                     {{ \App\Helpers\Money::format($payment->amount) }}
                 </span>
-                <x-status-badge :status="$payment->status->value" :label="$payment->status->label()" />
             </div>
-            <p class="text-xs sm:text-sm text-muted mt-1">Payment against purchase invoice {{ $payment->purchaseOrder?->reference_no ?? '—' }} · {{ ($payment->payment_date ?? $payment->created_at)->format('d M Y') }}</p>
+            <p class="text-xs sm:text-sm text-muted mt-1">Paid to {{ $payment->supplier?->name ?? '—' }} · {{ $paymentDate->format('d M Y') }}</p>
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
@@ -46,7 +46,7 @@
             @if(auth()->user()?->can('supplier-payments.manage') || auth()->user()?->can('finance.manage'))
                 <x-confirm-delete
                     :action="route('supplier-payments.destroy', $payment)"
-                    :message="'Delete the payment of ' . \App\Helpers\Money::format($payment->amount) . '? Applied payments restore all due balances.'"
+                    :message="'Delete the payment of ' . \App\Helpers\Money::format($payment->amount) . '? The supplier invoices it cleared will be reopened.'"
                     confirm-text="Delete Payment"
                     label="Delete Payment" />
             @endif
@@ -70,7 +70,7 @@
                 </div>
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Payment Date</dt>
-                    <dd class="text-ink tabular-nums">{{ ($payment->payment_date ?? $payment->created_at)->format('d M Y') }}</dd>
+                    <dd class="text-ink tabular-nums">{{ $paymentDate->format('d M Y') }}</dd>
                 </div>
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Paid From</dt>
@@ -78,23 +78,12 @@
                 </div>
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Method</dt>
-                    <dd class="text-ink">{{ $payment->methodLabel() ?? '—' }}</dd>
+                    <dd class="text-ink">{{ $payment->method ? $payment->methodLabel() : '—' }}</dd>
                 </div>
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Recorded By</dt>
                     <dd class="text-ink text-end">{{ $payment->creator?->name ?? 'Unknown' }}</dd>
                 </div>
-                @if($payment->approved_by)
-                    <div class="flex items-start justify-between gap-4">
-                        <dt class="text-muted">Approved By</dt>
-                        <dd class="text-ink text-end">
-                            {{ $payment->approver?->name ?? 'Unknown' }}
-                            @if($payment->approved_at)
-                                <span class="block text-xs text-muted tabular-nums">{{ $payment->approved_at->format('d M Y, h:i A') }}</span>
-                            @endif
-                        </dd>
-                    </div>
-                @endif
                 @if($payment->note)
                     <div class="flex items-start justify-between gap-4">
                         <dt class="text-muted">Note</dt>
@@ -109,35 +98,84 @@
                 <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
                     <x-icon name="truck" class="size-5" />
                 </div>
-                <h2 class="text-base font-bold text-ink">Purchase &amp; Supplier</h2>
+                <h2 class="text-base font-bold text-ink">Supplier</h2>
             </div>
 
             <dl class="space-y-3.5 text-sm">
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Supplier</dt>
-                    <dd class="font-semibold text-ink text-end">{{ $supplier?->name ?? '—' }}</dd>
+                    <dd class="font-semibold text-ink text-end">
+                        @if($payment->supplier)
+                            <a href="{{ route('supplier-dues.index', ['supplier_id' => $payment->supplier_id]) }}" class="hover:text-brand-500 hover:underline transition-colors">{{ $payment->supplier->name }}</a>
+                        @else
+                            —
+                        @endif
+                    </dd>
                 </div>
                 <div class="flex items-start justify-between gap-4">
-                    <dt class="text-muted">Purchase Invoice</dt>
-                    <dd class="text-ink tabular-nums">{{ $payment->purchaseOrder?->reference_no ?? '—' }}</dd>
-                </div>
-                <div class="flex items-start justify-between gap-4">
-                    <dt class="text-muted">Invoice Total</dt>
-                    <dd class="text-ink tabular-nums">{{ \App\Helpers\Money::format($payment->purchaseOrder?->grand_total ?? 0) }}</dd>
-                </div>
-                <div class="flex items-start justify-between gap-4">
-                    <dt class="text-muted">Invoice Paid</dt>
-                    <dd class="text-ink tabular-nums">{{ \App\Helpers\Money::format($payment->purchaseOrder?->paid_amount ?? 0) }}</dd>
-                </div>
-                <div class="flex items-start justify-between gap-4">
-                    <dt class="text-muted">Invoice Remaining Due</dt>
-                    <dd class="font-bold text-danger tabular-nums">{{ \App\Helpers\Money::format($payment->purchaseOrder?->payment_due ?? 0) }}</dd>
+                    <dt class="text-muted">Invoices Cleared</dt>
+                    <dd class="text-ink tabular-nums">{{ number_format($clearedInvoiceCount) }}</dd>
                 </div>
                 <div class="flex items-start justify-between gap-4">
                     <dt class="text-muted">Supplier Purchase Due</dt>
-                    <dd class="font-bold text-danger tabular-nums">{{ \App\Helpers\Money::format($supplier?->purchase_due ?? 0) }}</dd>
+                    <dd class="font-bold text-danger tabular-nums">{{ \App\Helpers\Money::format($payment->supplier?->purchase_due ?? 0) }}</dd>
                 </div>
             </dl>
+        </div>
+    </div>
+
+    {{-- Cleared invoices --}}
+    <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
+        <div class="flex items-center gap-3 px-5 sm:px-6 py-5 border-b border-line">
+            <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
+                <x-icon name="enquiries" class="size-5" />
+            </div>
+            <div>
+                <h2 class="text-base sm:text-lg font-bold text-ink">Invoices Cleared</h2>
+                <p class="text-xs text-muted">How this payment was split across supplier invoices.</p>
+            </div>
+        </div>
+
+        <div class="table-wrap max-w-full overflow-x-auto">
+            <table class="data-table w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-line bg-canvas/40 text-xs font-semibold text-muted tracking-wider uppercase">
+                        <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Supplier Invoice</th>
+                        <th scope="col" class="py-3.5 px-5 text-start font-bold text-ink whitespace-nowrap">Invoice Date</th>
+                        <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Invoice Total</th>
+                        <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Remaining Due</th>
+                        <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Amount Cleared</th>
+                        <th scope="col" class="py-3.5 px-5 text-end font-bold text-ink whitespace-nowrap">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-line bg-surface">
+                    @forelse($payment->allocations as $allocation)
+                        @php($invoice = $allocation->supplierInvoice)
+                        <tr class="hover:bg-soft/40 transition-colors duration-150">
+                            <td class="py-4 px-5 text-start text-sm font-bold text-ink tabular-nums">{{ $invoice?->invoice_no ?? '—' }}</td>
+                            <td class="py-4 px-5 text-start text-sm text-ink tabular-nums whitespace-nowrap">{{ $invoice?->invoice_date?->format('d M Y') ?? '—' }}</td>
+                            <td class="py-4 px-5 text-end text-sm text-ink tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice?->total_amount ?? 0) }}</td>
+                            <td class="py-4 px-5 text-end text-sm font-semibold tabular-nums whitespace-nowrap {{ ($invoice?->due_amount ?? 0) > 0 ? 'text-danger' : 'text-success' }}">{{ \App\Helpers\Money::format($invoice?->due_amount ?? 0) }}</td>
+                            <td class="py-4 px-5 text-end text-sm font-bold text-ink tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($allocation->amount) }}</td>
+                            <td class="py-4 px-5 text-end whitespace-nowrap">
+                                @if($invoice)
+                                    <a href="{{ route('supplier-dues.show', $invoice) }}"
+                                       class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
+                                        <x-svg.eye class="size-3.5 text-muted" />
+                                        <span>View Invoice</span>
+                                    </a>
+                                @endif
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="6" class="py-8 px-6 text-center">
+                                <x-empty-state message="This payment is not linked to any supplier invoice." />
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
         </div>
     </div>
 </div>

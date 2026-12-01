@@ -7,14 +7,18 @@ use App\Models\AccountTransaction;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
-use App\Models\PurchasePayment;
+use App\Models\PurchaseOrderItem;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
+use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\NotificationService;
 use App\Services\StockService;
+use App\Services\SupplierInvoiceService;
+use App\Services\SupplierPaymentService;
 use Database\Seeders\DemoUsersSeeder;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
@@ -115,31 +119,73 @@ it('shows an unassigned user no operational data at all', function () {
         ->assertDontSee($invoice->invoice_no);
 });
 
-it('scopes purchases, dues and supplier payments to their own branch', function () {
+/**
+ * A supplier invoice of 1,000 for a product received at the given location.
+ */
+function branchSupplierInvoiceAt(Location $location): SupplierInvoice
+{
+    $supplier = Supplier::factory()->create(['purchase_due' => 0]);
+    $order = PurchaseOrder::factory()->received()->create([
+        'supplier_id' => $supplier->id,
+        'location_id' => $location->id,
+    ]);
+    $line = PurchaseOrderItem::factory()->create([
+        'purchase_order_id' => $order->id,
+        'quantity' => 1,
+        'unit_price' => 1000,
+        'subtotal' => 1000,
+    ]);
+
+    return SupplierInvoiceService::generate($supplier, $line->newCollection([$line]), now()->toDateString(), null, null);
+}
+
+it('scopes purchases, supplier invoices and supplier payments to their own branch', function () {
     $mine = Location::factory()->create();
     $other = Location::factory()->create();
 
     $myOrder = branchPurchaseAt($mine);
     $otherOrder = branchPurchaseAt($other);
 
-    PurchasePayment::factory()->approved()->create(['purchase_order_id' => $myOrder->id]);
-    $otherPayment = PurchasePayment::factory()->approved()->create(['purchase_order_id' => $otherOrder->id]);
+    $myInvoice = branchSupplierInvoiceAt($mine);
+    $otherInvoice = branchSupplierInvoiceAt($other);
+
+    $admin = actingAsSuperAdmin();
+    $myAccount = Account::factory()->cash()->withBalance(5000)->create(['location_id' => $mine->id]);
+    $otherAccount = Account::factory()->cash()->withBalance(5000)->create(['location_id' => $other->id]);
+
+    $myPayment = app(SupplierPaymentService::class)->record([
+        'supplier_id' => $myInvoice->supplier_id,
+        'payment_date' => now()->toDateString(),
+        'account_id' => $myAccount->id,
+        'method' => null,
+        'note' => null,
+    ], [$myInvoice->id => 100], $admin);
+
+    $otherPayment = app(SupplierPaymentService::class)->record([
+        'supplier_id' => $otherInvoice->supplier_id,
+        'payment_date' => now()->toDateString(),
+        'account_id' => $otherAccount->id,
+        'method' => null,
+        'note' => null,
+    ], [$otherInvoice->id => 100], $admin);
 
     $manager = branchUserAt($mine, 'Manager', 'Branch A Manager');
+    $manager->givePermissionTo('supplier-dues.view');
 
     $this->actingAs($manager)->get(route('purchase-invoices.index'))
         ->assertOk()
         ->assertSee($myOrder->reference_no)
         ->assertDontSee($otherOrder->reference_no);
 
-    $this->actingAs($manager)->get(route('purchase-dues.index'))
+    $this->actingAs($manager)->get(route('supplier-dues.index'))
         ->assertOk()
-        ->assertSee($myOrder->reference_no)
-        ->assertDontSee($otherOrder->reference_no);
+        ->assertSee($myInvoice->invoice_no)
+        ->assertDontSee($otherInvoice->invoice_no);
 
     $this->actingAs($manager)->get(route('supplier-payments.index'))
         ->assertOk()
-        ->assertDontSee($otherOrder->reference_no);
+        ->assertSee(route('supplier-payments.show', $myPayment), false)
+        ->assertDontSee(route('supplier-payments.show', $otherPayment), false);
 
     // The other branch's payment detail stays out of reach entirely.
     $this->actingAs($manager)->get(route('supplier-payments.show', $otherPayment))

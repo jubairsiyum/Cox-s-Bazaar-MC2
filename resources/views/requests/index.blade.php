@@ -41,13 +41,6 @@
             'icon' => 'smartphone',
             'visible' => $canViewProduct,
         ],
-        [
-            'key' => 'supplier',
-            'label' => 'Supplier Orders',
-            'count' => $summary['types']['supplier'],
-            'icon' => 'warehouse',
-            'visible' => $canViewSupplier,
-        ],
     ], static fn (array $tab): bool => $tab['visible']));
 
     $statusPills = [
@@ -61,14 +54,11 @@
     $typeToneMap = [
         'stock' => 'bg-brand-500/10 text-brand-500 ring-brand-500/20',
         'product' => 'bg-warning/10 text-warning ring-warning/20',
-        'supplier' => 'bg-success/10 text-success ring-success/20',
     ];
 
     $showLowStockStrip = $lowStockSuggestions->isNotEmpty()
-        && (
-            ($isHqOrWarehouse && auth()->user()?->can('create', App\Models\PurchaseOrder::class))
-            || (! $isHqOrWarehouse && auth()->user()?->can('createRequest', App\Models\StockTransfer::class))
-        );
+        && ! $isHqOrWarehouse
+        && auth()->user()?->can('createRequest', App\Models\StockTransfer::class);
 @endphp
 
 <div x-data="{
@@ -116,29 +106,16 @@
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
                 @if($isHqOrWarehouse)
-                    Review incoming branch stock and product requests, and raise warehouse replenishment or new-product orders directly to suppliers.
+                    Review incoming branch stock and new-product requests, and track each one through approval, delivery, and completion.
                 @else
-                    Request stock or new products for your branch, track supplier deliveries, and confirm receipts.
+                    Request stock or new products for your branch, track deliveries, and confirm receipts.
                 @endif
             </p>
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
             @if($isHqOrWarehouse)
-                @can('create', App\Models\PurchaseOrder::class)
-                    <a href="{{ route('purchase-orders.create', array_filter(['location_id' => $warehouseId])) }}"
-                       class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
-                        <x-icon name="warehouse" class="size-4" />
-                        <span>Request Stock from Supplier</span>
-                    </a>
-                @endcan
-                @can('create', App\Models\Product::class)
-                    <a href="{{ route('products.create', ['supplier_request' => 1]) }}"
-                       class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
-                        <x-icon name="plus" class="size-4 text-brand-500" />
-                        <span>New Product from Supplier</span>
-                    </a>
-                @elsecan('create', App\Models\ProductRequest::class)
+                @can('create', App\Models\ProductRequest::class)
                     <a href="{{ route('products.requests.create') }}"
                        class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
                         <x-icon name="plus" class="size-4 text-brand-500" />
@@ -175,13 +152,13 @@
                 </span>
             </div>
             <p class="mt-3 text-2xl sm:text-3xl font-bold text-ink tabular-nums">{{ number_format($summary['kpis']['needs_action']) }}</p>
-            <p class="mt-1 text-[11px] text-muted">Pending approvals &amp; open supplier orders</p>
+            <p class="mt-1 text-[11px] text-muted">Pending approvals &amp; open requests</p>
         </a>
 
         <a href="{{ $buildUrl(['status' => 'in_transit']) }}"
            class="group rounded-3xl border {{ $currentStatus === 'in_transit' ? 'border-brand-500 bg-brand-500/5' : 'border-line bg-surface hover:border-brand-500/50' }} p-4 sm:p-5 shadow-card transition-all">
             <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-semibold uppercase tracking-wider text-muted">In Transit / Ordered</span>
+                <span class="text-xs font-semibold uppercase tracking-wider text-muted">In Transit</span>
                 <span class="flex size-9 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
                     <x-icon name="truck" class="size-4.5" />
                 </span>
@@ -224,25 +201,15 @@
                         <x-icon name="alert-triangle" class="size-4.5" />
                     </span>
                     <div>
-                        <p class="text-xs sm:text-sm font-bold text-ink">
-                            {{ $isHqOrWarehouse ? 'Low Stock — Restock from Supplier' : 'Low Stock Quick Request' }}
-                        </p>
-                        <p class="text-[11px] text-muted">
-                            {{ $isHqOrWarehouse ? 'Tap a low-stock item to raise a purchase order to a supplier immediately.' : 'Tap an item running low at your branch to request replenishment immediately.' }}
-                        </p>
+                        <p class="text-xs sm:text-sm font-bold text-ink">Low Stock Quick Request</p>
+                        <p class="text-[11px] text-muted">Tap an item running low at your branch to request replenishment immediately.</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
                     @foreach($lowStockSuggestions as $suggestion)
                         @php
                             $currentQty = (int) ($suggestion['current_stock'] ?? $suggestion['branch_stock'] ?? 0);
-                            $quickHref = $isHqOrWarehouse
-                                ? route('purchase-orders.create', array_filter([
-                                    'unit_id' => $suggestion['unit_id'] ?? null,
-                                    'qty' => max(1, 5 - $currentQty),
-                                    'location_id' => $warehouseId,
-                                ]))
-                                : route('stock-transfers.requests.create', ['product' => $suggestion['product_id']]);
+                            $quickHref = route('stock-transfers.requests.create', ['product' => $suggestion['product_id']]);
                             $qtyChipClass = $currentQty <= 0
                                 ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30'
                                 : 'bg-amber-100/90 text-amber-800 ring-1 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30';
@@ -286,12 +253,6 @@
                     <span>Open Dedicated Product Log</span>
                     <x-icon name="arrow-up-right" class="size-3.5" />
                 </a>
-            @elseif($currentType === 'supplier' && auth()->user()?->can('viewAny', App\Models\PurchaseOrder::class))
-                <a href="{{ route('purchase-invoices.index') }}"
-                   class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-500 hover:underline">
-                    <span>Open Purchase Invoices</span>
-                    <x-icon name="arrow-up-right" class="size-3.5" />
-                </a>
             @endif
         </div>
 
@@ -311,7 +272,7 @@
                         <input type="search"
                                name="search"
                                value="{{ $search }}"
-                               placeholder="Search by ref, product, supplier, branch, or requester..."
+                               placeholder="Search by ref, product, branch, or requester..."
                                class="w-full rounded-2xl border border-line bg-surface pl-10 pr-4 py-2 text-xs sm:text-sm text-ink placeholder:text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20" />
                     </div>
 
@@ -389,7 +350,7 @@
                             <span class="font-semibold text-ink">{{ $entry['branch_name'] }}</span>
                         </div>
                         <div>
-                            <span class="text-muted block">Source / Supplier</span>
+                            <span class="text-muted block">Source</span>
                             <span class="font-semibold text-ink">{{ $entry['source_name'] }}</span>
                         </div>
                     </div>
@@ -424,15 +385,6 @@
                                     @method('PATCH')
                                     <button type="submit" class="inline-flex items-center gap-1 rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand cursor-pointer">
                                         <span>Receive</span>
-                                    </button>
-                                </form>
-                            @elseif($entry['type'] === 'supplier' && !empty($entry['metrics']['ready_to_receive']) && auth()->user()?->can('update', $model))
-                                <form method="POST" action="{{ route('purchase-invoices.receive', $model) }}"
-                                      onsubmit="return confirm('Mark this supplier order received and add stock?');" class="inline">
-                                    @csrf
-                                    @method('PATCH')
-                                    <button type="submit" class="inline-flex items-center gap-1 rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand cursor-pointer">
-                                        <span>Mark Received</span>
                                     </button>
                                 </form>
                             @endif
@@ -585,23 +537,6 @@
                                            class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
                                             <span>View</span>
                                         </a>
-                                    @else
-                                        @if(!empty($entry['metrics']['ready_to_receive']) && auth()->user()?->can('update', $model))
-                                            <form method="POST" action="{{ route('purchase-invoices.receive', $model) }}"
-                                                  onsubmit="return confirm('Mark this supplier order received and add stock?');" class="inline">
-                                                @csrf
-                                                @method('PATCH')
-                                                <button type="submit"
-                                                        class="btn-scale inline-flex items-center gap-1 rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
-                                                    <x-icon name="check" class="size-3.5" />
-                                                    <span>Mark Received</span>
-                                                </button>
-                                            </form>
-                                        @endif
-                                        <a href="{{ $entry['show_url'] }}"
-                                           class="btn-scale inline-flex items-center gap-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
-                                            <span>View</span>
-                                        </a>
                                     @endif
                                 </div>
                             </td>
@@ -615,7 +550,7 @@
                                     </div>
                                     <h3 class="text-base font-semibold text-ink">No matching inventory requests</h3>
                                     <p class="text-xs text-muted mt-1 leading-relaxed">
-                                        Branch stock requests, new product requests, and supplier replenishment orders all appear here.
+                                        Branch stock requests and new product requests all appear here.
                                     </p>
                                 </div>
                             </td>

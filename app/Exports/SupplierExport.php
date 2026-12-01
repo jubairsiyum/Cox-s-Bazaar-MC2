@@ -6,7 +6,6 @@ namespace App\Exports;
 
 use App\Models\Supplier;
 use App\Models\User;
-use App\Services\SupplierScope;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -62,7 +61,7 @@ class SupplierExport implements FromCollection, WithHeadings, WithMapping
         $query = Supplier::query();
 
         if ($this->user !== null) {
-            $query = SupplierScope::scopeQuery($query, $this->user, 'id');
+            $query = $query;
         }
 
         return $query
