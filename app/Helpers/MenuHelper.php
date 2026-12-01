@@ -151,6 +151,61 @@ class MenuHelper
     }
 
     /**
+     * Focused navigation for field representatives. The portal intentionally
+     * exposes only the tools needed during a retailer visit.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function getFieldRepresentativeNavItems(): array
+    {
+        return [
+            [
+                'icon' => 'dashboard',
+                'name' => 'Dashboard',
+                'path' => '/dsrs',
+                'canany' => ['dsr.view', 'dsr-sales.manage'],
+            ],
+            [
+                'icon' => 'users',
+                'name' => 'Parties',
+                'canany' => ['customers.view', 'customers.manage'],
+                'subItems' => [
+                    [
+                        'name' => 'Customers',
+                        'canany' => ['customers.view', 'customers.manage'],
+                        'subItems' => [
+                            ['name' => 'Customers List', 'path' => '/customers', 'can' => 'customers.view'],
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'icon' => 'box',
+                'name' => 'Inventory',
+                'canany' => ['products.view', 'inventory.view'],
+                'subItems' => [
+                    ['name' => 'Products', 'path' => '/products', 'can' => 'products.view'],
+                    ['name' => 'Stocks', 'path' => '/stocks', 'can' => 'inventory.view'],
+                    ['name' => 'Requests', 'path' => '/requests', 'can' => 'products.view'],
+                ],
+            ],
+            [
+                'icon' => 'authentication',
+                'name' => 'Administration',
+                'can' => 'dashboard.view',
+                'subItems' => [
+                    [
+                        'name' => 'Notifications',
+                        'path' => '/notifications',
+                        'can' => 'dashboard.view',
+                        'badge' => null,
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * Get all menu groups for the sidebar.
      */
     public static function getMenuGroups(): array

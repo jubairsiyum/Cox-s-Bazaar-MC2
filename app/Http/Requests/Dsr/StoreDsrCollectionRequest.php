@@ -30,9 +30,17 @@ class StoreDsrCollectionRequest extends FormRequest
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'reference_no' => ['nullable', 'string', 'max:100'],
             'note' => ['nullable', 'string', 'max:1000'],
-            'allocations' => ['required', 'array', 'min:1'],
+            'allocations' => ['required', 'array', 'min:1', 'max:30'],
             'allocations.*.sales_invoice_id' => ['required', 'integer', 'exists:sales_invoices,id', 'distinct'],
             'allocations.*.amount' => ['required', 'numeric', 'min:0.01'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'allocations.max' => 'A collection can be allocated across up to 30 invoices at once.',
+            'allocations.*.amount.min' => 'Each invoice allocation must be greater than zero.',
         ];
     }
 }

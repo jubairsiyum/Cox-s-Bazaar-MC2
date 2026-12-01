@@ -2,6 +2,19 @@
 use App\Helpers\MenuHelper;
 $sidebarUnreadCount = \App\Services\NotificationService::unreadCountFor(auth()->user());
 $menuGroups = MenuHelper::getMenuGroups();
+$authenticatedUser = auth()->user();
+$isFieldRepresentative = $authenticatedUser && (
+  $authenticatedUser->hasRole('DSR')
+  || $authenticatedUser->hasRole('SR')
+  || $authenticatedUser->dsrProfile()->exists()
+);
+
+if ($isFieldRepresentative) {
+  $menuGroups = [['title' => 'Menu', 'items' => MenuHelper::getFieldRepresentativeNavItems()]];
+  $menuGroups[0]['items'][3]['subItems'][0]['badge'] = $sidebarUnreadCount > 99
+    ? '99+'
+    : ($sidebarUnreadCount > 0 ? (string) $sidebarUnreadCount : null);
+}
 
 // Realign navigation for intuitive ERP UX:
 // 1. "Inventory" holds operational product & stock items (Products, Stocks, Transfers, Adjustments, Branches)
@@ -10,6 +23,10 @@ $menuGroups = MenuHelper::getMenuGroups();
 // 4. Order sections logically: Operations -> Logistics & Partners -> Finance & Reports -> Master Data & Administration
 foreach ($menuGroups as &$groupRef) {
   if (($groupRef['title'] ?? '') !== 'Menu' || empty($groupRef['items'])) {
+    continue;
+  }
+
+  if ($isFieldRepresentative) {
     continue;
   }
 
@@ -367,7 +384,7 @@ foreach ($menuGroups as $gIdx => $g) {
 
   {{-- Brand Logo --}}
   <div class="shrink-0 min-h-[2.75rem]">
-    <a href="{{ route('dashboard') }}"
+   <a href="{{ $isFieldRepresentative ? route('dsrs.index') : route('dashboard') }}"
       class="erp-sidebar-brand-link flex items-center min-w-0 pt-1 gap-3 px-2"
       :class="isRailVisible() ? 'gap-3 px-2' : 'lg:justify-center px-0'">
       <img src="{{ asset('cmc2-logo.jpeg') }}" alt="{{ config('app.name') }}"

@@ -29,7 +29,7 @@ class StoreDsrSaleRequest extends FormRequest
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:1000'],
-            'items' => ['required', 'array', 'min:1'],
+            'items' => ['required', 'array', 'min:1', 'max:20'],
             'items.*.unit_id' => ['required', 'integer', 'distinct', 'exists:units,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
