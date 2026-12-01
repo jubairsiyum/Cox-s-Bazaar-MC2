@@ -39,6 +39,10 @@ class AuthenticatedSessionController extends Controller
 
         AuditService::log('login', null, [], [], 'User signed in.');
 
+        if ($user->hasRole(['DSR', 'SR'])) {
+            return redirect()->route('dsrs.index');
+        }
+
         return redirect()->intended(route('dashboard'));
     }
 

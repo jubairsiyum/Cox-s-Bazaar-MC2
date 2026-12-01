@@ -17,6 +17,10 @@ class EmailVerificationController extends Controller
      */
     public function notice(Request $request): View|RedirectResponse
     {
+        if ($request->user()->hasRole(['DSR', 'SR']) && $request->user()->hasVerifiedEmail()) {
+            return redirect()->route('dsrs.index');
+        }
+
         return $request->user()->hasVerifiedEmail()
             ? redirect()->route('dashboard')
             : view('auth.verify-email');
@@ -29,7 +33,9 @@ class EmailVerificationController extends Controller
     {
         $request->fulfill();
 
-        return redirect()->route('dashboard')->with('status', __('auth.verified'));
+        $route = $request->user()->hasRole(['DSR', 'SR']) ? 'dsrs.index' : 'dashboard';
+
+        return redirect()->route($route)->with('status', __('auth.verified'));
     }
 
     /**
@@ -38,7 +44,9 @@ class EmailVerificationController extends Controller
     public function send(Request $request): RedirectResponse
     {
         if ($request->user()->hasVerifiedEmail()) {
-            return redirect()->route('dashboard');
+            $route = $request->user()->hasRole(['DSR', 'SR']) ? 'dsrs.index' : 'dashboard';
+
+            return redirect()->route($route);
         }
 
         $request->user()->sendEmailVerificationNotification();

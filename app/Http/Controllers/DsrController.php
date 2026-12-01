@@ -10,6 +10,7 @@ use App\Http\Requests\Dsr\StoreDsrCollectionRequest;
 use App\Http\Requests\Dsr\StoreDsrDepositRequest;
 use App\Models\CustomerCollection;
 use App\Models\DsrCashDeposit;
+use App\Models\DsrStockMovement;
 use App\Models\SalesInvoice;
 use App\Models\SalesInvoiceItem;
 use App\Models\User;
