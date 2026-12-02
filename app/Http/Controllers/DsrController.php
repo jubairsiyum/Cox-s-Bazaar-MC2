@@ -185,7 +185,7 @@ class DsrController extends Controller
 
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
-        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-stock.manage');
+        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-stock.manage', ['dsr-stock.manage']);
         abort_unless($dsr->isDsr() || $dsr->isSr(), 422, 'Only field representatives can receive assigned stock.');
         abort_unless($operations->canOperate($dsr), 422, 'This representative is inactive and cannot receive assigned stock.');
         $validated = $request->validated();
@@ -236,7 +236,7 @@ class DsrController extends Controller
 
     public function sale(StoreDsrSaleRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
-        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage');
+        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage', ['dsr-settlements.manage']);
         $data = $request->validated();
         abort_unless($operations->canOperate($dsr), 422, 'This field representative is inactive and cannot record field transactions.');
         abort_unless($dsr->isDsr() || $dsr->isSr(), 422, 'Sales require an active SR or DSR profile.');
@@ -303,7 +303,7 @@ class DsrController extends Controller
 
     public function collection(StoreDsrCollectionRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
-        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage');
+        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage', ['dsr-settlements.manage']);
         $data = $request->validated();
         abort_unless($operations->canCollect($dsr), 422, 'Only an active SR or DSR can record a retailer collection.');
         $allocationSum = '0.00';
@@ -367,7 +367,7 @@ class DsrController extends Controller
 
     public function quickCustomer(Request $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
-        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage');
+        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage', ['dsr-settlements.manage']);
         abort_unless($operations->canOperate($dsr) && ($dsr->isDsr() || $dsr->isSr()), 422, 'Only an active field representative can add a retailer.');
 
         $validated = $request->validate([
@@ -414,7 +414,7 @@ class DsrController extends Controller
 
     public function deposit(StoreDsrDepositRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
     {
-        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-sales.manage');
+        $this->authorizeRepresentativeAction($request, $dsr, 'dsr-deposits.submit', ['dsr-settlements.manage']);
         abort_unless($operations->canHandleCash($dsr), 422, 'Only an active field representative can submit a cash deposit.');
         abort_unless(Account::query()->whereKey($request->validated('account_id'))->active()->exists(), 422, 'The selected account is not active.');
         $deposit = $operations->recordDeposit($dsr, $request->validated(), $request->user()->id);
@@ -497,7 +497,7 @@ class DsrController extends Controller
     public function submitSettlement(Request $request, DsrProfile $dsr, DsrSettlement $settlement): RedirectResponse
     {
         abort_unless((int) $settlement->dsr_profile_id === (int) $dsr->id, 404);
-        abort_unless($request->user()->can('dsr.view') && ($request->user()->isSuperAdmin() || $request->user()->can('dsr.manage') || $request->user()->id === $dsr->user_id), 403);
+        abort_unless($request->user()->can('dsr.view') && ($request->user()->isSuperAdmin() || $request->user()->can('dsr.manage') || $request->user()->can('dsr-settlements.manage') || $request->user()->id === $dsr->user_id), 403);
         abort_unless(in_array($settlement->status, ['draft', 'rejected', 'reopened'], true), 422, 'This settlement cannot be submitted from its current status.');
 
         $settlement->update(['status' => 'submitted']);
@@ -535,7 +535,7 @@ class DsrController extends Controller
     public function reconcileSettlement(Request $request, DsrProfile $dsr, DsrSettlement $settlement): RedirectResponse
     {
         abort_unless((int) $settlement->dsr_profile_id === (int) $dsr->id, 404);
-        abort_unless($request->user()->can('dsr.view') && ($request->user()->isSuperAdmin() || $request->user()->can('dsr.manage') || $request->user()->id === $dsr->user_id), 403);
+        abort_unless($request->user()->can('dsr.view') && ($request->user()->isSuperAdmin() || $request->user()->can('dsr.manage') || $request->user()->can('dsr-settlements.manage') || $request->user()->can('dsr-stock.manage') || $request->user()->id === $dsr->user_id), 403);
         abort_unless(in_array($settlement->status, ['draft', 'rejected', 'reopened'], true), 422, 'Physical stock can only be submitted for an editable settlement.');
         $data = $request->validate(['physical' => ['nullable', 'array'], 'physical.*' => ['required', 'integer', 'min:0'], 'cash_reported' => ['nullable', 'numeric', 'min:0']]);
 
@@ -568,14 +568,17 @@ class DsrController extends Controller
         return back()->with('success', 'DSR settlement approved.');
     }
 
-    private function authorizeRepresentativeAction(Request $request, DsrProfile $profile, string $managementPermission): void
+    private function authorizeRepresentativeAction(Request $request, DsrProfile $profile, string $managementPermission, array $additionalPermissions = []): void
     {
         $actorProfile = $request->user()?->dsrProfile;
-        if ($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage')) {
+        $canManageRepresentative = $request->user()->can('dsr.manage')
+            || collect($additionalPermissions)->contains(fn (string $permission): bool => $request->user()->can($permission));
+
+        if ($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $canManageRepresentative) {
             abort(403, 'You may only operate using your own representative profile.');
         }
 
-        if ($actorProfile === null && ! $request->user()->can($managementPermission) && ! $request->user()->can('dsr.manage')) {
+        if ($actorProfile === null && ! $canManageRepresentative) {
             abort(403, 'You are not authorized to operate this representative profile.');
         }
     }

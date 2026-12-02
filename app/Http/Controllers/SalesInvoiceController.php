@@ -147,7 +147,7 @@ class SalesInvoiceController extends Controller
         if (isset($validated['dsr_profile_id'])) {
             $profile = DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
             $actorProfile = $request->user()->dsrProfile;
-            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage'), 403, 'You cannot create an invoice under another representative profile.');
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'), 403, 'You cannot create an invoice under another representative profile.');
             abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
             if ($profile->isDsr()) {
                 abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');
@@ -276,7 +276,7 @@ class SalesInvoiceController extends Controller
         if (isset($validated['dsr_profile_id'])) {
             $profile = DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
             $actorProfile = $request->user()->dsrProfile;
-            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage'), 403, 'You cannot change an invoice to another representative profile.');
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'), 403, 'You cannot change an invoice to another representative profile.');
             abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
             if ($profile->isDsr()) {
                 abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');

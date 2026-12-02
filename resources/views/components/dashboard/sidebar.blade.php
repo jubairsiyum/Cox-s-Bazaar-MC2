@@ -3,7 +3,7 @@ use App\Helpers\MenuHelper;
 $sidebarUnreadCount = \App\Services\NotificationService::unreadCountFor(auth()->user());
 $menuGroups = MenuHelper::getMenuGroups();
 $authenticatedUser = auth()->user();
-$isFieldRepresentative = $authenticatedUser && (
+$isFieldRepresentative = $authenticatedUser && ! $authenticatedUser->isSuperAdmin() && (
   $authenticatedUser->hasRole('DSR')
   || $authenticatedUser->hasRole('SR')
   || $authenticatedUser->dsrProfile()->exists()

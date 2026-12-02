@@ -89,6 +89,7 @@ class DsrStockReturnController extends Controller
     {
         abort_unless($request->user()->can('dsr-stock.manage'), 403);
         abort_if((int) $stockReturn->representative?->user_id === (int) $request->user()->id, 403, 'Representatives cannot approve their own stock return.');
+        abort_if((int) $stockReturn->requested_by === (int) $request->user()->id, 403, 'The requester cannot approve their own stock return request.');
         $operations->approveStockReturn($stockReturn, (int) $request->user()->id);
         AuditService::log('approved', $stockReturn, [], $stockReturn->fresh()->load('items')->toArray(), 'Warehouse confirmed representative stock return and received stock.');
 

@@ -16,8 +16,9 @@ class StoreDsrStockReturnRequest extends FormRequest
             return false;
         }
 
-        return $user->can('dsr-sales.manage')
-            && ($user->id === $profile->user_id || $user->can('dsr.manage') || $user->can('dsr-stock.manage'));
+        return ($user->can('dsr-sales.manage') && $user->id === $profile->user_id)
+            || $user->can('dsr.manage')
+            || $user->can('dsr-stock.manage');
     }
 
     /**

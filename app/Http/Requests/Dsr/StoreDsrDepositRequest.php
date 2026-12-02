@@ -16,7 +16,9 @@ class StoreDsrDepositRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->can('dsr-deposits.submit') ?? false;
+        return $this->user()?->can('dsr-deposits.submit')
+            || $this->user()?->can('dsr-settlements.manage')
+            || false;
     }
 
     /**

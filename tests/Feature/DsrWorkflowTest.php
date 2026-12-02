@@ -345,6 +345,33 @@ it('holds representative returns pending until warehouse confirmation restores w
         ->and(DsrStockMovement::query()->where('reference_type', $stockReturn->getMorphClass())->where('reference_id', $stockReturn->id)->exists())->toBeTrue();
 });
 
+it('allows authorized administrators to initiate returns but keeps approval separate', function (): void {
+    [, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 6]);
+    $initiator = actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'movement' => 'issue',
+        'location_id' => $warehouse->id,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 3]],
+    ])->assertRedirect();
+
+    $this->post(route('dsrs.stock-returns.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1]],
+        'note' => 'Admin initiated on behalf of the DSR',
+    ])->assertRedirect();
+    $stockReturn = DsrStockReturn::query()->firstOrFail();
+    expect($stockReturn->requested_by)->toBe($initiator->id)
+        ->and($stockReturn->status)->toBe('pending');
+
+    $this->post(route('dsrs.stock-returns.approve', $stockReturn))->assertForbidden();
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.stock-returns.approve', $stockReturn))->assertRedirect();
+    expect($stockReturn->fresh()->status)->toBe('approved');
+});
+
 it('restricts representative sales to currently assigned brands when brand responsibilities are configured', function (): void {
     [$representative, $profile] = makeFieldRepresentative('sr');
     $customer = makeAssignedRetailer($profile);

@@ -99,7 +99,7 @@ class CustomerCollectionController extends Controller
             abort_unless(app(DsrOperationsService::class)->canCollect($profile), 422, 'The selected field representative is inactive and cannot record collections.');
             abort_unless($request->user()->can('dsr-sales.manage'), 403, 'You are not allowed to record representative collections.');
             $actorProfile = $request->user()->dsrProfile;
-            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id, 403, 'You cannot record a collection under another representative account.');
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr-settlements.manage') && ! $request->user()->can('dsr.manage'), 403, 'You cannot record a collection under another representative account.');
             abort_unless(app(DsrOperationsService::class)->retailerIsAssigned($profile, (int) $validated['customer_id']), 403, 'The retailer is not assigned to the selected DSR.');
             $validated['collection_source'] = $profile->representative_type;
         } else {

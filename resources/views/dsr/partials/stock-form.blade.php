@@ -57,7 +57,7 @@
             </form>
         @endcan
 
-        @if(auth()->id() === $dsr->user_id && $stock->isNotEmpty())
+        @if((auth()->id() === $dsr->user_id || auth()->user()->can('dsr-stock.manage')) && $stock->isNotEmpty())
             <form method="POST" action="{{ route('dsrs.stock-returns.store', $dsr) }}" class="space-y-4 rounded-2xl border border-warning/30 bg-warning/5 p-5 lg:col-span-2" x-data="dsrIssueForm()">
                 @csrf
                 <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
