@@ -49,6 +49,7 @@
 
     <form method="POST" action="{{ route('sales-invoices.store') }}">
         @csrf
+        <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
 
         @include('sales-invoices._form', [
             'invoice' => $invoice ?? new \App\Models\SalesInvoice,

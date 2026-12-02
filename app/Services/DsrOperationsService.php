@@ -4,55 +4,206 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\AccountEntryStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Exceptions\InsufficientStockException;
+use App\Models\Account;
+use App\Models\AccountTransfer;
+use App\Models\DsrCashDeposit;
+use App\Models\DsrCashMovement;
 use App\Models\DsrProfile;
+use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
 use App\Models\Location;
+use App\Models\Retailer;
 use App\Models\SalesInvoice;
+use App\Models\SalesReturn;
 use App\Models\Unit;
-use App\Models\DsrCashDeposit;
-use App\Models\DsrSettlement;
-use App\Models\AccountTransaction;
-use App\Models\Account;
-use App\Enums\AccountEntryStatus;
-use App\Enums\AccountTransactionType;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * Owns the inventory boundary between the main warehouse and DSR hand stock.
- * A DSR issue is never a sale or a retailer receivable.
+ * Owns representative-assigned stock movements shared by SR and DSR profiles.
+ * An issue is never a sale or a retailer receivable.
  */
 class DsrOperationsService
 {
-    public function issue(DsrProfile $dsr, Unit $unit, int $quantity, float $unitValue, ?int $locationId = null, ?Model $reference = null): DsrStockMovement
+    public function issue(DsrProfile $dsr, Unit $unit, int $quantity, ?int $locationId = null, ?Model $reference = null, ?string $issueReference = null): DsrStockMovement
     {
         if ($quantity < 1) {
             throw new InvalidArgumentException('Issue quantity must be at least 1.');
         }
 
-        return DB::transaction(function () use ($dsr, $unit, $quantity, $unitValue, $locationId, $reference): DsrStockMovement {
-            $warehouse = $locationId ?? Location::mainWarehouse()?->id;
-            if ($warehouse === null) {
+        return DB::transaction(function () use ($dsr, $unit, $quantity, $locationId, $reference, $issueReference): DsrStockMovement {
+            $mainWarehouse = Location::mainWarehouse();
+            $warehouse = $mainWarehouse?->id;
+            if ($warehouse === null || ($locationId !== null && $locationId !== $warehouse)) {
                 throw new InvalidArgumentException('A main warehouse is required for DSR issues.');
             }
+            $unit->loadMissing('product');
+            $costValue = MoneyMath::clean((string) ($unit->product?->purchase_price ?? '0.00'));
+            $issueReference ??= NumberingService::next('dsr_issue_prefix', 'DSI');
 
-            StockService::sell($unit, $quantity, $reference, "Issued to DSR {$dsr->dsr_no}.", $warehouse);
+            $movement = DsrStockMovement::create([
+                'dsr_profile_id' => $dsr->id,
+                'unit_id' => $unit->id,
+                'location_id' => $warehouse,
+                'type' => 'issue',
+                'quantity' => $quantity,
+                'unit_value' => $costValue,
+                'issue_reference' => $issueReference,
+                'reference_type' => $reference?->getMorphClass(),
+                'reference_id' => $reference?->getKey(),
+                'movement_date' => now(),
+                'note' => "Issued from {$mainWarehouse->name} to {$dsr->representative_type} {$dsr->dsr_no}.",
+                'created_by' => Auth::id(),
+            ]);
+
+            try {
+                StockService::sell($unit, $quantity, $reference ?? $movement, "Issue {$issueReference} from {$mainWarehouse->name} to {$dsr->representative_type} {$dsr->dsr_no}.", $warehouse);
+            } catch (\Throwable $exception) {
+                $movement->delete();
+                throw $exception;
+            }
+
+            return $movement;
+        });
+    }
+
+    public function returnToWarehouse(DsrProfile $dsr, Unit $unit, int $quantity, ?int $locationId = null, ?string $note = null, ?Model $reference = null): DsrStockMovement
+    {
+        return DB::transaction(function () use ($dsr, $unit, $quantity, $locationId, $note, $reference): DsrStockMovement {
+            $lockedUnit = Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
+            $available = $this->quantity((int) $dsr->id, (int) $lockedUnit->id);
+            if ($quantity < 1 || $available < $quantity) {
+                throw InsufficientStockException::for('Representative assigned stock', $available, $quantity);
+            }
+
+            $warehouseId = Location::mainWarehouse()?->id;
+            if ($warehouseId === null || ($locationId !== null && $locationId !== $warehouseId)) {
+                throw new InvalidArgumentException('Returned stock must be received by the main warehouse.');
+            }
+
+            $movement = DsrStockMovement::create([
+                'dsr_profile_id' => $dsr->id,
+                'unit_id' => $lockedUnit->id,
+                'location_id' => $warehouseId,
+                'type' => 'return',
+                'quantity' => -$quantity,
+                'unit_value' => '0.00',
+                'reference_type' => $reference?->getMorphClass(),
+                'reference_id' => $reference?->getKey(),
+                'note' => $note ?? "Returned to main warehouse by {$dsr->dsr_no}.",
+                'movement_date' => now(),
+                'created_by' => Auth::id(),
+            ]);
+
+            try {
+                StockService::restock($lockedUnit, $quantity, $reference ?? $movement, $note ?? "Returned by {$dsr->representative_type} {$dsr->dsr_no}.", $warehouseId);
+            } catch (\Throwable $exception) {
+                $movement->delete();
+                throw $exception;
+            }
+
+            return $movement;
+        });
+    }
+
+    public function approveStockReturn(DsrStockReturn $stockReturn, int $approverId): void
+    {
+        DB::transaction(function () use ($stockReturn, $approverId): void {
+            $locked = DsrStockReturn::query()->with('items')->whereKey($stockReturn->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'pending') {
+                return;
+            }
+
+            $profile = DsrProfile::query()->whereKey($locked->dsr_profile_id)->lockForUpdate()->firstOrFail();
+            abort_unless($this->canOperate($profile), 422, 'The representative is inactive; stock return cannot be approved against their account.');
+            $warehouseId = Location::mainWarehouse()?->id;
+            abort_if($warehouseId === null || (int) $locked->location_id !== (int) $warehouseId, 422, 'The return destination must be the Main Warehouse.');
+
+            foreach ($locked->items->sortBy('unit_id') as $item) {
+                $unit = Unit::query()->whereKey($item->unit_id)->lockForUpdate()->firstOrFail();
+                $this->returnToWarehouse(
+                    $profile,
+                    $unit,
+                    (int) $item->quantity,
+                    $warehouseId,
+                    "Approved return {$locked->return_no} by warehouse user {$approverId}.",
+                    $locked,
+                );
+                $item->update(['approved_quantity' => $item->quantity]);
+            }
+
+            $locked->update(['status' => 'approved', 'approved_by' => $approverId, 'approved_at' => now()]);
+        });
+    }
+
+    public function recordDamage(DsrProfile $dsr, Unit $unit, int $quantity, ?string $note = null): DsrStockMovement
+    {
+        if (blank($note)) {
+            throw new InvalidArgumentException('A reason is required to record damaged stock.');
+        }
+
+        return DB::transaction(function () use ($dsr, $unit, $quantity, $note): DsrStockMovement {
+            Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
+            $available = $this->quantity((int) $dsr->id, (int) $unit->id);
+            if ($quantity < 1 || $available < $quantity) {
+                throw InsufficientStockException::for('Representative assigned stock', $available, $quantity);
+            }
 
             return DsrStockMovement::create([
                 'dsr_profile_id' => $dsr->id,
                 'unit_id' => $unit->id,
-                'type' => 'issue',
-                'quantity' => $quantity,
-                'unit_value' => $unitValue,
-                'reference_type' => $reference?->getMorphClass(),
-                'reference_id' => $reference?->getKey(),
+                'type' => 'damaged',
+                'quantity' => -$quantity,
+                'unit_value' => '0.00',
                 'movement_date' => now(),
+                'note' => $note,
                 'created_by' => Auth::id(),
             ]);
+        });
+    }
+
+    public function adjustAssignedStock(DsrProfile $dsr, Unit $unit, int $signedQuantity, int $locationId, int $approvedBy, string $reason): DsrStockMovement
+    {
+        if ($signedQuantity === 0 || blank($reason)) {
+            throw new InvalidArgumentException('A non-zero stock adjustment and reason are required.');
+        }
+
+        return DB::transaction(function () use ($dsr, $unit, $signedQuantity, $locationId, $approvedBy, $reason): DsrStockMovement {
+            Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
+            $current = $this->quantity((int) $dsr->id, (int) $unit->id);
+            if ($signedQuantity < 0 && $current < abs($signedQuantity)) {
+                throw InsufficientStockException::for('Representative assigned stock', $current, abs($signedQuantity));
+            }
+
+            $mainWarehouseId = Location::mainWarehouse()?->id;
+            if ($mainWarehouseId === null || $locationId !== $mainWarehouseId) {
+                throw new InvalidArgumentException('Assigned stock adjustments must be reconciled against the Main Warehouse.');
+            }
+
+            $movement = DsrStockMovement::create([
+                'dsr_profile_id' => $dsr->id,
+                'unit_id' => $unit->id,
+                'location_id' => $locationId,
+                'type' => 'adjustment',
+                'quantity' => $signedQuantity,
+                'unit_value' => '0.00',
+                'movement_date' => now(),
+                'note' => "Approved adjustment by user {$approvedBy}: {$reason}",
+                'created_by' => $approvedBy,
+            ]);
+
+            if ($signedQuantity > 0) {
+                StockService::sell($unit, $signedQuantity, $movement, "Approved issue adjustment for {$dsr->dsr_no}: {$reason}", $locationId);
+            } else {
+                StockService::restock($unit, abs($signedQuantity), $movement, "Approved return adjustment for {$dsr->dsr_no}: {$reason}", $locationId);
+            }
+
+            return $movement;
         });
     }
 
@@ -62,11 +213,25 @@ class DsrOperationsService
             return;
         }
 
-        $invoice->loadMissing('items');
+        $invoice->loadMissing('items.unit.product');
+        $profile = DsrProfile::query()->with('brandAssignments')->findOrFail($invoice->dsr_profile_id);
+        $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
         foreach ($invoice->items->sortBy('unit_id') as $item) {
+            // Lock the catalog row as the serialization point for this SKU.
+            // Every DSR issue/sale for a unit then observes the latest ledger sum.
+            Unit::query()->whereKey($item->unit_id)->lockForUpdate()->firstOrFail();
             $available = $this->quantity($invoice->dsr_profile_id, (int) $item->unit_id);
             if ($available < (int) $item->quantity) {
-                throw InsufficientStockException::for('DSR hand stock', $available, (int) $item->quantity);
+                $stockName = $invoice->dsr?->isDsr() ? 'DSR hand stock' : 'SR assigned stock';
+                throw InsufficientStockException::for($stockName, $available, (int) $item->quantity);
+            }
+
+            if ($assignedBrandIds->isNotEmpty()) {
+                abort_unless(
+                    $item->unit?->product?->brand_id !== null && $assignedBrandIds->contains((int) $item->unit->product->brand_id),
+                    403,
+                    'This representative is not assigned to the selected product brand.'
+                );
             }
 
             DsrStockMovement::create([
@@ -74,7 +239,7 @@ class DsrOperationsService
                 'unit_id' => $item->unit_id,
                 'type' => 'sale',
                 'quantity' => -(int) $item->quantity,
-                'unit_value' => (float) $item->unit_price,
+                'unit_value' => MoneyMath::clean((string) ($item->unit?->product?->purchase_price ?? '0.00')),
                 'reference_type' => $invoice->getMorphClass(),
                 'reference_id' => $invoice->id,
                 'movement_date' => $invoice->invoice_date ?? now(),
@@ -111,6 +276,31 @@ class DsrOperationsService
             });
     }
 
+    public function receiveCustomerReturn(SalesReturn $return): void
+    {
+        $return->loadMissing(['items.unit', 'salesInvoice']);
+        $profileId = $return->salesInvoice?->dsr_profile_id;
+        if ($profileId === null) {
+            return;
+        }
+
+        foreach ($return->items->where('restock', true)->sortBy('unit_id') as $item) {
+            Unit::query()->whereKey($item->unit_id)->lockForUpdate()->firstOrFail();
+            DsrStockMovement::create([
+                'dsr_profile_id' => $profileId,
+                'unit_id' => $item->unit_id,
+                'type' => 'sale_return',
+                'quantity' => (int) $item->quantity,
+                'unit_value' => $item->unit_price,
+                'reference_type' => $return->getMorphClass(),
+                'reference_id' => $return->id,
+                'movement_date' => $return->return_date ?? now(),
+                'note' => "Approved retailer return {$return->return_no} restored to representative stock.",
+                'created_by' => Auth::id(),
+            ]);
+        }
+    }
+
     public function quantity(int $dsrId, int $unitId): int
     {
         return (int) DsrStockMovement::query()
@@ -135,12 +325,28 @@ class DsrOperationsService
 
     public function canHandleCash(DsrProfile $dsr): bool
     {
-        return $this->canOperate($dsr) && $dsr->isDsr();
+        return $this->canOperate($dsr) && ($dsr->isDsr() || $dsr->isSr());
     }
 
     public function canCollect(DsrProfile $profile): bool
     {
         return $this->canOperate($profile) && in_array($profile->representative_type, ['dsr', 'sr'], true);
+    }
+
+    public function retailerIsAssigned(DsrProfile $profile, int $customerId): bool
+    {
+        $retailerQuery = Retailer::query()
+            ->where('customer_id', $customerId)
+            ->where('status', 'active')
+            ->whereHas('customer', fn ($query) => $query->active());
+
+        if ($profile->isSr()) {
+            return $retailerQuery->exists();
+        }
+
+        return $retailerQuery
+            ->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))
+            ->exists();
     }
 
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit
@@ -163,36 +369,97 @@ class DsrOperationsService
                 return;
             }
 
-            $transaction = AccountTransaction::create([
-                'account_id' => $locked->account_id,
-                'type' => AccountTransactionType::Income,
-                'category' => 'DSR Deposit',
+            $profile = DsrProfile::query()->whereKey($locked->dsr_profile_id)->lockForUpdate()->firstOrFail();
+            $cashHeld = DsrCashMovement::query()->where('dsr_profile_id', $profile->id)->sum('amount');
+            abort_if(MoneyMath::comp((string) $locked->amount, (string) $cashHeld) > 0, 422, 'Deposit exceeds the representative cash currently held.');
+
+            // A representative remittance transfers custody into the office;
+            // it is not revenue and creates no income transaction.
+            $custodyAccount = Account::query()->where('name', "Representative Cash Custody — {$profile->dsr_no}")->lockForUpdate()->firstOrFail();
+            $transfer = AccountTransfer::create([
+                'from_account_id' => $custodyAccount->id,
+                'to_account_id' => $locked->account_id,
                 'amount' => $locked->amount,
-                'transaction_date' => $locked->deposit_date,
+                'transfer_date' => $locked->deposit_date,
                 'method' => 'cash',
                 'reference_no' => $locked->reference_no,
-                'note' => $locked->note ?? "Deposit from DSR {$locked->dsr?->dsr_no}",
+                'note' => "Office cash remittance from {$profile->representative_type} {$profile->dsr_no}.",
                 'status' => AccountEntryStatus::Completed,
                 'created_by' => $locked->created_by,
                 'approved_by' => $userId,
                 'approved_at' => now(),
             ]);
-
-            app(AccountBalanceService::class)->applyTransaction($transaction);
+            app(AccountBalanceService::class)->applyTransfer($transfer);
+            $locked->update(['account_transfer_id' => $transfer->id]);
+            DsrCashMovement::create([
+                'dsr_profile_id' => $locked->dsr_profile_id,
+                'dsr_cash_deposit_id' => $locked->id,
+                'type' => 'deposit',
+                'amount' => '-'.MoneyMath::clean((string) $locked->amount),
+                'movement_date' => $locked->deposit_date,
+                'created_by' => $userId,
+                'note' => $locked->note,
+            ]);
             $locked->update(['status' => 'approved', 'approved_by' => $userId, 'approved_at' => now()]);
+            AuditService::created($transfer, "Cash custody remittance {$locked->reference_no} transferred from representative account.");
         });
     }
 
     public function buildSettlement(DsrProfile $dsr, string $from, string $to): DsrSettlement
     {
-        $issued = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->where('type', 'issue')->whereBetween('movement_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum(DB::raw('quantity * unit_value'));
+        $periodStart = $from.' 00:00:00';
+        $periodEnd = $to.' 23:59:59';
+        $issued = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->where('type', 'issue')->whereBetween('movement_date', [$periodStart, $periodEnd])->sum(DB::raw('quantity * unit_value'));
         $sold = SalesInvoice::query()->where('dsr_profile_id', $dsr->id)->where('status', SalesInvoiceStatus::Posted)->whereBetween('invoice_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('grand_total');
         $collected = $dsr->collections()->whereBetween('collection_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
         $deposited = $dsr->cashDeposits()->where('status', 'approved')->whereBetween('deposit_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
+        $cashHeld = MoneyMath::max('0.00', (string) $dsr->cashMovements()->where('movement_date', '<=', $periodEnd)->sum('amount'));
 
-        return DsrSettlement::updateOrCreate(
-            ['dsr_profile_id' => $dsr->id, 'period_from' => $from, 'period_to' => $to],
-            ['issued_value' => $issued, 'sold_value' => $sold, 'collected_value' => $collected, 'deposited_value' => $deposited, 'cash_held_value' => max(0, (float) $collected - (float) $deposited), 'status' => 'draft']
-        );
+        $settlement = DsrSettlement::query()->firstOrNew(['dsr_profile_id' => $dsr->id, 'period_from' => $from, 'period_to' => $to]);
+        if ($settlement->exists && in_array($settlement->status, ['approved', 'submitted', 'under_review'], true)) {
+            return $settlement;
+        }
+
+        $settlement->fill([
+            'issued_value' => $issued,
+            'sold_value' => $sold,
+            'collected_value' => $collected,
+            'deposited_value' => $deposited,
+            'cash_held_value' => $cashHeld,
+            'status' => in_array($settlement->status, ['rejected', 'reopened'], true) ? $settlement->status : 'draft',
+        ]);
+        $settlement->save();
+
+        $openingMovements = DsrStockMovement::query()
+            ->where('dsr_profile_id', $dsr->id)
+            ->where('movement_date', '<', $periodStart)
+            ->select('unit_id', DB::raw('SUM(quantity) as quantity'))
+            ->groupBy('unit_id')
+            ->pluck('quantity', 'unit_id');
+        $periodMovements = DsrStockMovement::query()
+            ->where('dsr_profile_id', $dsr->id)
+            ->whereBetween('movement_date', [$periodStart, $periodEnd])
+            ->select('unit_id', 'type', DB::raw('SUM(quantity) as quantity'))
+            ->groupBy('unit_id', 'type')
+            ->get();
+
+        foreach ($openingMovements->keys()->merge($periodMovements->pluck('unit_id'))->unique() as $unitId) {
+            $opening = (int) ($openingMovements[$unitId] ?? 0);
+            $movements = $periodMovements->where('unit_id', $unitId);
+            $received = (int) $movements->where('type', 'issue')->sum('quantity');
+            $soldQuantity = abs((int) $movements->where('type', 'sale')->sum('quantity'));
+            $returned = abs((int) $movements->where('type', 'return')->sum('quantity'));
+            $customerReturned = (int) $movements->where('type', 'sale_return')->sum('quantity');
+            $damaged = abs((int) $movements->where('type', 'damaged')->sum('quantity'));
+            $adjustments = (int) $movements->where('type', 'adjustment')->sum('quantity');
+            $expected = $opening + $received - $soldQuantity - $returned + $customerReturned - $damaged + $adjustments;
+
+            $settlement->items()->updateOrCreate(
+                ['unit_id' => $unitId],
+                ['opening_quantity' => $opening, 'received_quantity' => $received, 'sold_quantity' => $soldQuantity, 'returned_quantity' => $returned, 'customer_returned_quantity' => $customerReturned, 'damaged_quantity' => $damaged, 'adjusted_quantity' => $adjustments, 'expected_closing_quantity' => max(0, $expected)],
+            );
+        }
+
+        return $settlement;
     }
 }

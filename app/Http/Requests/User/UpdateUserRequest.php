@@ -57,8 +57,14 @@ class UpdateUserRequest extends FormRequest
             'is_dsr' => ['nullable', 'boolean'],
             'settlement_frequency' => ['nullable', 'required_if:is_dsr,1', Rule::in(['daily', 'weekly', 'custom'])],
             'custom_settlement_frequency' => ['nullable', 'required_if:settlement_frequency,custom', 'string', 'max:100'],
+            'territory' => ['nullable', 'string', 'max:150'],
+            'joined_at' => ['nullable', 'date'],
+            'representative_address' => ['nullable', 'string', 'max:1000'],
+            'profile_note' => ['nullable', 'string', 'max:2000'],
             'retailer_ids' => ['nullable', 'array'],
             'retailer_ids.*' => ['integer', 'distinct', Rule::exists('retailers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
+            'brand_ids' => ['nullable', 'array'],
+            'brand_ids.*' => ['integer', 'distinct', Rule::exists('brands', 'id')->whereNull('deleted_at')],
         ];
     }
 
@@ -107,7 +113,7 @@ class UpdateUserRequest extends FormRequest
                 return;
             }
 
-            if ($this->input('status') !== \App\Enums\UserStatus::Active->value) {
+            if ($this->input('status') !== UserStatus::Active->value) {
                 $validator->errors()->add('status', 'An SR or DSR user must have an active account status.');
             }
 
@@ -115,9 +121,7 @@ class UpdateUserRequest extends FormRequest
                 $validator->errors()->add('branch_id', 'Assign an operating branch or warehouse to every SR or DSR user.');
             }
 
-            if ($roles->contains('DSR') && blank($this->input('settlement_frequency'))) {
-                $validator->errors()->add('settlement_frequency', 'Choose a settlement frequency for a DSR user.');
-            }
+            // A DSR defaults to weekly settlement; an SR defaults to daily.
         });
     }
 

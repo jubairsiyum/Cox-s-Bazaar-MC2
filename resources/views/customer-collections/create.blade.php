@@ -66,6 +66,7 @@
 
     <form method="POST" action="{{ route('customer-collections.store') }}">
         @csrf
+        <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
 
         {{-- Card 1: Payment Details --}}
         <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">

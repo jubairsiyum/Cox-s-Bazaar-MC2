@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Requests\SalesInvoice;
 
 use App\Models\SalesInvoice;
+use App\Services\MoneyMath;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\ValidationRule;
+use Illuminate\Validation\Validator;
 
 class UpdateSalesInvoiceRequest extends FormRequest
 {
@@ -27,6 +29,7 @@ class UpdateSalesInvoiceRequest extends FormRequest
             'invoice_date' => ['required', 'date'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id'],
+            'sale_channel' => ['nullable', 'in:warehouse,sr,dsr'],
             'sales_order_id' => ['nullable', 'integer', 'exists:sales_orders,id'],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -38,6 +41,15 @@ class UpdateSalesInvoiceRequest extends FormRequest
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'items.*.discount' => ['nullable', 'numeric', 'min:0'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            if ($this->filled('dsr_profile_id') && MoneyMath::comp((string) $this->input('paid_amount', '0'), '0') > 0) {
+                $validator->errors()->add('paid_amount', 'Record representative initial payments from the Field Sales workflow so cash custody is tracked.');
+            }
+        });
     }
 
     /**

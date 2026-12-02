@@ -8,7 +8,10 @@ use App\Enums\AccountType;
 use App\Models\Account;
 use App\Models\CustomerCollection;
 use App\Models\CustomerCollectionAllocation;
+use App\Models\DsrCashMovement;
+use App\Models\DsrProfile;
 use App\Models\SalesInvoice;
+use Illuminate\Support\Facades\Auth;
 
 /**
  * Keeps invoice payment fields in sync with customer collections.
@@ -29,7 +32,9 @@ class CustomerCollectionService
             self::shiftPaid($allocation, 1);
         }
 
-        if ($collection->collection_source !== 'dsr' && $collection->location_id !== null && (float) $collection->amount > 0) {
+        self::receiveRepresentativeCash($collection, 1);
+
+        if (! in_array($collection->collection_source, ['dsr', 'sr'], true) && $collection->location_id !== null && (float) $collection->amount > 0) {
             $branchTill = Account::where('location_id', $collection->location_id)
                 ->where('type', AccountType::Cash)
                 ->first();
@@ -48,7 +53,9 @@ class CustomerCollectionService
             self::shiftPaid($allocation, -1);
         }
 
-        if ($collection->collection_source !== 'dsr' && $collection->location_id !== null && (float) $collection->amount > 0) {
+        self::receiveRepresentativeCash($collection, -1);
+
+        if (! in_array($collection->collection_source, ['dsr', 'sr'], true) && $collection->location_id !== null && (float) $collection->amount > 0) {
             $branchTill = Account::where('location_id', $collection->location_id)
                 ->where('type', AccountType::Cash)
                 ->first();
@@ -56,6 +63,39 @@ class CustomerCollectionService
                 $branchTill->decrement('current_balance', min((float) $branchTill->current_balance, (float) $collection->amount));
             }
         }
+    }
+
+    public static function receiveRepresentativeCash(CustomerCollection $collection, int $direction): void
+    {
+        if (! in_array($collection->collection_source, ['dsr', 'sr'], true) || $collection->method?->value !== 'cash' || $collection->dsr_profile_id === null || $collection->trashed()) {
+            return;
+        }
+
+        $profile = $collection->dsr;
+        if ($profile === null) {
+            return;
+        }
+        $profile = DsrProfile::query()->whereKey($profile->id)->lockForUpdate()->firstOrFail();
+
+        $type = $direction > 0 ? 'collection' : 'collection_reversal';
+        if (DsrCashMovement::query()->where('customer_collection_id', $collection->id)->where('type', $type)->exists()) {
+            return;
+        }
+
+        $custodyAccount = Account::query()->firstOrCreate(
+            ['name' => "Representative Cash Custody — {$profile->dsr_no}"],
+            ['type' => AccountType::Cash, 'opening_balance' => 0, 'current_balance' => 0, 'status' => 'active', 'location_id' => $profile->user?->branch_id, 'created_by' => $collection->created_by],
+        );
+        $amount = MoneyMath::clean((string) $collection->amount);
+        if ($direction > 0) {
+            app(AccountBalanceService::class)->credit($custodyAccount, (float) $amount);
+            DsrCashMovement::create(['customer_collection_id' => $collection->id, 'dsr_profile_id' => $profile->id, 'type' => $type, 'amount' => $amount, 'movement_date' => $collection->collection_date, 'created_by' => $collection->created_by]);
+
+            return;
+        }
+
+        app(AccountBalanceService::class)->debit($custodyAccount, (float) $amount);
+        DsrCashMovement::create(['customer_collection_id' => $collection->id, 'dsr_profile_id' => $profile->id, 'type' => $type, 'amount' => '-'.$amount, 'movement_date' => now(), 'created_by' => Auth::id(), 'note' => "Reversal of collection {$collection->collection_no}."]);
     }
 
     /**

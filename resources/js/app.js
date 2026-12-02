@@ -316,6 +316,16 @@ Alpine.data("dsrCollectionForm", () => ({
     },
 }));
 
+Alpine.data("dsrIssueForm", () => ({
+    items: [{ key: Date.now() }],
+    add() {
+        this.items.push({ key: Date.now() + this.items.length });
+    },
+    remove(index) {
+        this.items.splice(index, 1);
+    },
+}));
+
 // Start Alpine
 Alpine.start();
 

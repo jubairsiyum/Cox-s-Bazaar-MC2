@@ -1,5 +1,6 @@
 <form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="space-y-6" x-data="dsrSaleForm()">
     @csrf
+    <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
     <input type="hidden" name="invoice_date" value="{{ now()->format('Y-m-d H:i') }}">
 
     <div class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
@@ -52,7 +53,7 @@
     </div>
 
     <div class="grid gap-6 lg:grid-cols-2">
-        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6"><p class="text-xs font-bold uppercase tracking-wider text-brand-500">Step 3</p><h2 class="mt-1 text-lg font-bold text-ink">Payment</h2><p class="mt-1 text-sm text-muted">For a provisional retailer, the initial payment must equal the full sale total.</p><label class="mt-5 block text-sm font-semibold text-ink">Initial payment<input name="paid_amount" type="number" min="0" step="0.01" placeholder="0.00" class="mt-1.5 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label></div>
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6"><p class="text-xs font-bold uppercase tracking-wider text-brand-500">Step 3</p><h2 class="mt-1 text-lg font-bold text-ink">Payment</h2><p class="mt-1 text-sm text-muted">For a provisional retailer, the initial payment must equal the full sale total.</p><label class="mt-5 block text-sm font-semibold text-ink">Initial payment<input name="paid_amount" type="number" min="0" step="0.01" placeholder="0.00" class="mt-1.5 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label><label class="mt-4 block text-sm font-semibold text-ink">Payment method<select name="initial_payment_method" class="mt-1.5 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm">@foreach(\App\Enums\PaymentMethod::cases() as $method)<option value="{{ $method->value }}">{{ $method->label() }}</option>@endforeach</select></label></div>
         <div class="rounded-3xl border border-brand-500/20 bg-brand-500/5 p-5 sm:p-6"><h2 class="text-lg font-bold text-ink">Ready to post?</h2><p class="mt-1 text-sm text-muted">Posting creates the field invoice and applies any initial payment to the retailer account.</p><div class="mt-5 flex flex-wrap gap-2"><a href="{{ route('dsrs.index') }}" class="btn-scale inline-flex items-center justify-center rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink transition hover:bg-soft">Cancel</a><button type="submit" class="btn-scale inline-flex items-center justify-center rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-brand-600">Post field sale</button></div></div>
     </div>
 </form>

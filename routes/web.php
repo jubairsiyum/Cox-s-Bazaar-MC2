@@ -19,8 +19,9 @@ use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\DsrController;
 use App\Http\Controllers\DayClosingController;
+use App\Http\Controllers\DsrController;
+use App\Http\Controllers\FieldRepresentativeReportController;
 use App\Http\Controllers\InventoryRequestController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PaymentMethodController;
@@ -28,10 +29,11 @@ use App\Http\Controllers\PlaceholderController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductRequestController;
-use App\Http\Controllers\RetailerController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\PurchaseReturnController;
+use App\Http\Controllers\RetailerController;
+use App\Http\Controllers\RetailerLedgerController;
 use App\Http\Controllers\SalesInvoiceController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\SalesReportController;
@@ -100,20 +102,28 @@ Route::middleware('auth')->group(function () {
         Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');
         Route::get('dsrs/{dsr}/collections', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'collections')->name('dsrs.collections');
         Route::get('dsrs/{dsr}/retailers/create', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'retailer')->name('dsrs.retailers.create');
-        Route::get('dsrs/{dsr}/stock', [DsrController::class, 'operation'])->middleware('permission:dsr-stock.manage')->defaults('section', 'stock')->name('dsrs.stock');
-        Route::get('dsrs/{dsr}/deposits', [DsrController::class, 'operation'])->middleware('permission:dsr-settlements.manage')->defaults('section', 'deposit')->name('dsrs.deposits');
+        Route::get('dsrs/{dsr}/stock', [DsrController::class, 'operation'])->middleware('permission:inventory.view')->defaults('section', 'stock')->name('dsrs.stock');
+        Route::get('dsrs/{dsr}/deposits', [DsrController::class, 'operation'])->middleware('permission:dsr-deposits.submit|dsr-settlements.manage')->defaults('section', 'deposit')->name('dsrs.deposits');
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
         Route::post('dsrs/{dsr}/sales', [DsrController::class, 'sale'])->middleware('permission:dsr-sales.manage')->name('dsrs.sales.store');
         Route::post('dsrs/{dsr}/collections', [DsrController::class, 'collection'])->middleware('permission:dsr-sales.manage')->name('dsrs.collections.store');
         Route::post('dsrs/{dsr}/customers/quick-create', [DsrController::class, 'quickCustomer'])->middleware('permission:dsr-sales.manage')->name('dsrs.customers.quick-create');
-        Route::post('dsrs/{dsr}/deposits', [DsrController::class, 'deposit'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.store');
+        Route::post('dsrs/{dsr}/deposits', [DsrController::class, 'deposit'])->middleware('permission:dsr-deposits.submit')->name('dsrs.deposits.store');
         Route::get('dsrs/{dsr}/settlement', [DsrController::class, 'settlement'])->middleware('permission:dsr.view')->name('dsrs.settlement');
+        Route::post('dsrs/{dsr}/settlement/{settlement}/submit', [DsrController::class, 'submitSettlement'])->middleware('permission:dsr.view')->name('dsrs.settlement.submit');
+        Route::post('dsrs/{dsr}/settlement/{settlement}/reconcile', [DsrController::class, 'reconcileSettlement'])->middleware('permission:dsr.view')->name('dsrs.settlement.reconcile');
         Route::post('dsr-settlements/{settlement}/approve', [DsrController::class, 'approveSettlement'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.approve');
+        Route::post('dsr-settlements/{settlement}/review', [DsrController::class, 'reviewSettlement'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.review');
+        Route::post('dsr-settlements/{settlement}/reopen', [DsrController::class, 'reopenSettlement'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.reopen');
         Route::post('dsr-deposits/{deposit}/approve', [DsrController::class, 'approveDeposit'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.approve');
 
         Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
         Route::patch('profile', [ProfileController::class, 'update'])->name('profile.update');
         Route::put('password', [ProfileController::class, 'updatePassword'])->name('password.update');
+    });
+
+    Route::middleware(['verified', 'permission:reports.view|reports.export|dsr.view'])->group(function () {
+        Route::get('field-reports', [FieldRepresentativeReportController::class, 'index'])->name('field-reports.index');
     });
 
     /*
@@ -317,6 +327,7 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
         Route::get('retailers/{retailer}', [RetailerController::class, 'show'])->name('retailers.show');
+        Route::get('retailers/{retailer}/ledger', [RetailerLedgerController::class, 'show'])->name('retailers.ledger');
     });
 
     /*

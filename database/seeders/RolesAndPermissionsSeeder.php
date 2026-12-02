@@ -41,7 +41,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'sales-orders.manage', 'sales-invoices.manage',
             'sales-invoices.post', 'sales-invoices.view',
             'sales-returns.manage', 'sales-returns.approve', 'customer-collections.manage',
-            'dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage',
+            'dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage', 'dsr-deposits.submit',
             // POS
             'pos.access',
             // Finance
@@ -70,14 +70,14 @@ class RolesAndPermissionsSeeder extends Seeder
         $dsrRole = Role::firstOrCreate(['name' => 'DSR', 'guard_name' => 'web']);
         $dsrRole->syncPermissions([
             'dashboard.view', 'products.view', 'customers.view', 'inventory.view',
-            'dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage',
+            'dsr.view', 'dsr-sales.manage', 'dsr-deposits.submit',
         ]);
 
         $srRole = Role::firstOrCreate(['name' => 'SR', 'guard_name' => 'web']);
         $srRole->syncPermissions([
             'dashboard.view', 'products.view', 'customers.view', 'inventory.view',
             'sales-invoices.view', 'sales-invoices.manage', 'sales-invoices.post',
-            'customer-collections.manage', 'dsr.view', 'dsr-sales.manage',
+            'customer-collections.manage', 'dsr.view', 'dsr-sales.manage', 'dsr-deposits.submit',
         ]);
 
         // ── Manager ───────────────────────────────────────────────
@@ -118,7 +118,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'cash-accounts.manage', 'bank-accounts.manage',
             'income-transactions.manage', 'expense-transactions.manage',
             'account-transfers.manage',
-            'customer-collections.manage', 'supplier-payments.manage',
+            'customer-collections.manage', 'supplier-payments.manage', 'dsr.view', 'dsr-settlements.manage',
             'reports.view', 'reports.export',
         ]);
 

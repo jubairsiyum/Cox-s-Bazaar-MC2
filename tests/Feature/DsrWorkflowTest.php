@@ -1,0 +1,381 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Enums\LocationType;
+use App\Models\Account;
+use App\Models\Brand;
+use App\Models\Customer;
+use App\Models\CustomerCollection;
+use App\Models\DsrCashDeposit;
+use App\Models\DsrBrandAssignment;
+use App\Models\DsrProfile;
+use App\Models\DsrRetailer;
+use App\Models\DsrStockMovement;
+use App\Models\Location;
+use App\Models\Retailer;
+use App\Models\Product;
+use App\Models\SalesInvoice;
+use App\Models\Unit;
+use App\Models\User;
+use App\Services\DsrOperationsService;
+use Database\Seeders\RolesAndPermissionsSeeder;
+use Database\Seeders\SettingsSeeder;
+use Illuminate\Support\Str;
+
+beforeEach(function (): void {
+    $this->seed(RolesAndPermissionsSeeder::class);
+    $this->seed(SettingsSeeder::class);
+});
+
+function makeFieldRepresentative(string $type = 'dsr'): array
+{
+    $user = User::factory()->create(['status' => 'active']);
+    $user->assignRole($type === 'dsr' ? 'DSR' : 'SR');
+
+    $profile = DsrProfile::factory()->create([
+        'user_id' => $user->id,
+        'representative_type' => $type,
+        'status' => 'active',
+    ]);
+
+    if ($type === 'sr') {
+        expect($profile->dsr_no)->toStartWith('SR');
+    }
+
+    return [$user, $profile];
+}
+
+function makeAssignedRetailer(DsrProfile $profile): Customer
+{
+    $customer = Customer::factory()->create();
+    $retailer = Retailer::factory()->create(['customer_id' => $customer->id]);
+    DsrRetailer::factory()->create(['dsr_profile_id' => $profile->id, 'retailer_id' => $retailer->id]);
+
+    return $customer;
+}
+
+it('shows only assigned retailers on DSR sales form and rejects unassigned retailer sales', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $assigned = makeAssignedRetailer($profile);
+    $unassigned = Customer::factory()->create();
+    $location = Location::factory()->create();
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.sales', $profile))
+        ->assertOk()
+        ->assertSee($assigned->name)
+        ->assertDontSee($unassigned->name);
+
+    $this->actingAs($user)
+        ->post(route('dsrs.sales.store', $profile), [
+            'invoice_date' => now()->format('Y-m-d H:i'),
+            'submission_key' => (string) Str::uuid(),
+            'customer_id' => $unassigned->id,
+            'location_id' => $location->id,
+            'paid_amount' => 100,
+            'items' => [['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]],
+        ])
+        ->assertStatus(403);
+});
+
+it('moves stock into representative custody without recording revenue, then sells from assigned stock', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $retailer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'unit_id' => $unit->id,
+        'quantity' => 4,
+        'location_id' => $warehouse->id,
+    ])->assertRedirect();
+
+    expect((int) $unit->fresh()->quantity)->toBe(6)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(4)
+        ->and(Account::query()->where('name', 'like', 'Representative Cash Custody%')->exists())->toBeFalse();
+
+    $salePayload = [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $retailer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 0,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 50, 'discount' => 0]],
+    ];
+    $this->actingAs($user)->post(route('dsrs.sales.store', $profile), $salePayload)->assertRedirect();
+    $this->post(route('dsrs.sales.store', $profile), $salePayload)->assertRedirect();
+
+    $invoice = SalesInvoice::query()->latest('id')->firstOrFail();
+    expect($invoice->sale_channel)->toBe('dsr')
+        ->and($invoice->status->value)->toBe('posted')
+        ->and(SalesInvoice::query()->where('submission_key', $salePayload['submission_key'])->count())->toBe(1)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
+        ->and((int) $unit->fresh()->quantity)->toBe(6);
+});
+
+it('supports SR sales through the Main Warehouse and tracks assigned SR stock', function (): void {
+    [$user, $profile] = makeFieldRepresentative('sr');
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 8]);
+    $operations = app(DsrOperationsService::class);
+    $operations->issue($profile, $unit, 3, $warehouse->id);
+
+    $this->actingAs($user)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 0,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]],
+    ])->assertRedirect();
+
+    $invoice = SalesInvoice::query()->latest('id')->firstOrFail();
+    expect($invoice->sale_channel)->toBe('sr')
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
+        ->and((int) $unit->fresh()->quantity)->toBe(5);
+});
+
+it('rejects collection allocations to another retailer and above current outstanding due', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $assigned = makeAssignedRetailer($profile);
+    $unassigned = Customer::factory()->create();
+    $location = Location::factory()->create();
+    $unit = Unit::factory()->create();
+    $invoice = SalesInvoice::factory()->create(['customer_id' => $unassigned->id, 'dsr_profile_id' => DsrProfile::factory()->create(['representative_type' => 'dsr'])->id, 'location_id' => $location->id, 'status' => 'posted', 'grand_total' => 100, 'paid_amount' => 0, 'due_amount' => 100]);
+    $invoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0, 'subtotal' => 100]);
+
+    $payload = [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $assigned->id,
+        'amount' => 50,
+        'method' => 'cash',
+        'location_id' => $location->id,
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 50]],
+    ];
+    $this->actingAs($user)->post(route('dsrs.collections.store', $profile), $payload)->assertStatus(422);
+
+    $assignedInvoice = SalesInvoice::factory()->create(['customer_id' => $assigned->id, 'dsr_profile_id' => $profile->id, 'location_id' => $location->id, 'status' => 'posted', 'grand_total' => 40, 'paid_amount' => 0, 'due_amount' => 40]);
+    $assignedInvoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 40, 'discount' => 0, 'subtotal' => 40]);
+    $payload['submission_key'] = (string) Str::uuid();
+    $payload['allocations'] = [['sales_invoice_id' => $assignedInvoice->id, 'amount' => 50]];
+    $this->post(route('dsrs.collections.store', $profile), $payload)->assertStatus(422);
+});
+
+it('submits a settlement before an administrator can approve it', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $settlement = $profile->settlements()->create(['period_from' => today(), 'period_to' => today(), 'status' => 'draft']);
+
+    $this->actingAs($user)->post(route('dsrs.settlement.submit', [$profile, $settlement]))->assertRedirect();
+    expect($settlement->fresh()->status)->toBe('submitted');
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.settlements.approve', $settlement))->assertRedirect();
+    expect($settlement->fresh()->status)->toBe('approved');
+});
+
+it('prevents the representative from approving their own settlement', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $settlement = $profile->settlements()->create(['period_from' => today(), 'period_to' => today(), 'status' => 'submitted']);
+
+    $this->actingAs($user)->post(route('dsrs.settlements.approve', $settlement))->assertStatus(403);
+});
+
+it('allows authorized reopening of an approved settlement and requires resubmission', function (): void {
+    [$representative, $profile] = makeFieldRepresentative();
+    $settlement = $profile->settlements()->create(['period_from' => today(), 'period_to' => today(), 'status' => 'approved']);
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.settlements.reopen', $settlement), ['note' => 'Recheck returned stock count'])->assertRedirect();
+    expect($settlement->fresh()->status)->toBe('reopened');
+
+    $this->actingAs($representative)->get(route('dsrs.settlement', $profile))->assertOk();
+    expect($settlement->fresh()->status)->toBe('reopened');
+    $this->post(route('dsrs.settlement.submit', [$profile, $settlement]))->assertRedirect();
+    expect($settlement->fresh()->status)->toBe('submitted');
+});
+
+it('provides representative-scoped field reports with CSV export', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $customer = makeAssignedRetailer($profile);
+    $location = Location::factory()->create();
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $location->id,
+        'sale_channel' => 'dsr',
+        'status' => 'posted',
+        'grand_total' => 100,
+        'paid_amount' => 0,
+        'due_amount' => 100,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('field-reports.index', ['report' => 'sales']))
+        ->assertOk()
+        ->assertSee($invoice->invoice_no);
+
+    $this->get(route('field-reports.index', ['report' => 'sales', 'export' => 'csv']))
+        ->assertOk()
+        ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+});
+
+it('shows the assigned retailer due ledger from posted invoices and collections', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $customer = makeAssignedRetailer($profile);
+    $unit = Unit::factory()->create();
+    $location = Location::factory()->create();
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $location->id,
+        'status' => 'posted',
+        'grand_total' => 100,
+        'paid_amount' => 0,
+        'due_amount' => 100,
+    ]);
+    $invoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0, 'subtotal' => 100]);
+
+    $this->actingAs($user)
+        ->get(route('retailers.ledger', $customer->retailer))
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('100.00');
+});
+
+it('returns unsold stock to the main warehouse without recording a sale', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    $operations = app(DsrOperationsService::class);
+    $operations->issue($profile, $unit, 4, $warehouse->id);
+    $operations->returnToWarehouse($profile, $unit, 2, $warehouse->id);
+
+    expect((int) $unit->fresh()->quantity)->toBe(8)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
+        ->and(DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->where('type', 'return')->exists())->toBeTrue();
+});
+
+it('issues multiple products under one warehouse stock issue reference and deduplicates resubmission', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $firstUnit = Unit::factory()->create(['quantity' => 10]);
+    $secondUnit = Unit::factory()->create(['quantity' => 8]);
+    $payload = [
+        'submission_key' => (string) Str::uuid(),
+        'movement' => 'issue',
+        'location_id' => $warehouse->id,
+        'items' => [
+            ['unit_id' => $firstUnit->id, 'quantity' => 2],
+            ['unit_id' => $secondUnit->id, 'quantity' => 3],
+        ],
+    ];
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), $payload)->assertRedirect();
+    $this->post(route('dsrs.issues.store', $profile), $payload)->assertRedirect();
+
+    $movements = DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->where('type', 'issue')->get();
+    expect($movements)->toHaveCount(2)
+        ->and($movements->pluck('issue_reference')->unique())->toHaveCount(1)
+        ->and($movements->first()->issue_reference)->toStartWith('DSI')
+        ->and((int) $firstUnit->fresh()->quantity)->toBe(8)
+        ->and((int) $secondUnit->fresh()->quantity)->toBe(5);
+});
+
+it('restricts representative sales to currently assigned brands when brand responsibilities are configured', function (): void {
+    [$representative, $profile] = makeFieldRepresentative('sr');
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $assignedBrand = Brand::factory()->create(['name' => 'Realme']);
+    $otherBrand = Brand::factory()->create(['name' => 'Walton']);
+    DsrBrandAssignment::query()->create(['dsr_profile_id' => $profile->id, 'brand_id' => $assignedBrand->id, 'assigned_from' => today(), 'active' => true]);
+    $assignedUnit = Unit::factory()->for(Product::factory()->create(['brand_id' => $assignedBrand->id]))->create(['quantity' => 5]);
+    $restrictedUnit = Unit::factory()->for(Product::factory()->create(['brand_id' => $otherBrand->id]))->create(['quantity' => 5]);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), ['submission_key' => (string) Str::uuid(), 'unit_id' => $assignedUnit->id, 'quantity' => 2])->assertRedirect();
+    $this->post(route('dsrs.issues.store', $profile), ['submission_key' => (string) Str::uuid(), 'unit_id' => $restrictedUnit->id, 'quantity' => 2])->assertRedirect();
+
+    $salePayload = [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'customer_id' => $customer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 0,
+        'items' => [['unit_id' => $restrictedUnit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]],
+    ];
+
+    $this->actingAs($representative)->post(route('dsrs.sales.store', $profile), [...$salePayload, 'submission_key' => (string) Str::uuid()])
+        ->assertStatus(403);
+    expect(SalesInvoice::query()->where('dsr_profile_id', $profile->id)->count())->toBe(0);
+
+    $this->post(route('dsrs.sales.store', $profile), [...$salePayload, 'submission_key' => (string) Str::uuid(), 'items' => [['unit_id' => $assignedUnit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]]])
+        ->assertRedirect();
+    expect(SalesInvoice::query()->where('dsr_profile_id', $profile->id)->count())->toBe(1);
+});
+
+it('tracks cash collections in representative custody and records office deposit as an account transfer', function (): void {
+    [$representative, $profile] = makeFieldRepresentative();
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 5]);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), ['submission_key' => (string) Str::uuid(), 'unit_id' => $unit->id, 'quantity' => 2, 'location_id' => $warehouse->id])->assertRedirect();
+
+    $salePayload = [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 30,
+        'initial_payment_method' => 'cash',
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]],
+    ];
+    $this->actingAs($representative)->post(route('dsrs.sales.store', $profile), $salePayload)->assertRedirect();
+
+    $custody = Account::query()->where('name', "Representative Cash Custody — {$profile->dsr_no}")->firstOrFail();
+    expect((float) $custody->current_balance)->toBe(30.0)
+        ->and($profile->cashMovements()->where('type', 'collection')->count())->toBe(1);
+
+    $invoice = SalesInvoice::query()->where('submission_key', $salePayload['submission_key'])->firstOrFail();
+    $collectionPayload = [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 20,
+        'method' => 'cash',
+        'location_id' => $warehouse->id,
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 20]],
+    ];
+    $this->post(route('dsrs.collections.store', $profile), $collectionPayload)->assertRedirect();
+    $this->post(route('dsrs.collections.store', $profile), $collectionPayload)->assertRedirect();
+    expect(CustomerCollection::query()->where('submission_key', $collectionPayload['submission_key'])->count())->toBe(1)
+        ->and((float) $custody->fresh()->current_balance)->toBe(50.0);
+
+    $officeAccount = Account::factory()->cash()->create(['current_balance' => 0]);
+    $deposit = DsrCashDeposit::query()->create([
+        'dsr_profile_id' => $profile->id,
+        'account_id' => $officeAccount->id,
+        'amount' => 50,
+        'reference_no' => 'DPT-TEST-10001',
+        'deposit_date' => now(),
+        'status' => 'pending',
+        'created_by' => $representative->id,
+    ]);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.deposits.approve', $deposit))->assertRedirect();
+    $deposit->refresh();
+    $custody->refresh();
+
+    expect($deposit->status)->toBe('approved')
+        ->and((float) $custody->current_balance)->toBe(0.0)
+        ->and((float) $officeAccount->fresh()->current_balance)->toBe(50.0)
+        ->and($deposit->account_transfer_id)->not->toBeNull()
+        ->and((float) $profile->cashMovements()->sum('amount'))->toBe(0.0);
+});

@@ -7,10 +7,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
-use App\Models\Location;
-use App\Models\Customer;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
+use App\Models\Location;
+use App\Models\Brand;
 use App\Models\Retailer;
 use App\Models\User;
 use App\Services\AuditService;
@@ -18,9 +18,10 @@ use App\Services\BranchScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\View\View;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
@@ -81,6 +82,7 @@ class UserController extends Controller
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
             'retailers' => $this->retailerDirectory(),
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -97,7 +99,7 @@ class UserController extends Controller
             $validated['branch_id'] = BranchScope::locationId($request->user());
         }
 
-        $user = DB::transaction(function () use ($validated, $request): User {
+        $user = DB::transaction(function () use ($validated): User {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -112,6 +114,7 @@ class UserController extends Controller
                 $user->syncRoles($validated['roles']);
             }
             $this->syncDsrProfile($user, $validated);
+
             return $user;
         });
 
@@ -132,6 +135,7 @@ class UserController extends Controller
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
             'retailers' => $this->retailerDirectory(),
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -256,6 +260,12 @@ class UserController extends Controller
         $enabled = $representativeType !== null;
         $profile = DsrProfile::query()->where('user_id', $user->id)->first();
 
+        if ($profile !== null && $profile->representative_type !== $representativeType && $profile->stockMovements()->where('quantity', '>', 0)->exists()) {
+            throw ValidationException::withMessages([
+                'roles' => 'The representative type cannot be changed while assigned stock remains. Reconcile stock first.',
+            ]);
+        }
+
         if (! $enabled) {
             if ($profile !== null) {
                 $profile->update(['status' => 'inactive']);
@@ -266,23 +276,52 @@ class UserController extends Controller
             return;
         }
 
-        $profile ??= DsrProfile::create(['user_id' => $user->id, 'representative_type' => $representativeType, 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => $validated['custom_settlement_frequency'] ?? null]);
-        $profile->update(['representative_type' => $representativeType, 'status' => $user->isActive() ? 'active' : 'inactive', 'settlement_frequency' => $validated['settlement_frequency'] ?? 'weekly', 'custom_settlement_frequency' => ($validated['settlement_frequency'] ?? null) === 'custom' ? ($validated['custom_settlement_frequency'] ?? null) : null]);
+        $profile ??= DsrProfile::create([
+            'user_id' => $user->id,
+            'representative_type' => $representativeType,
+            'settlement_frequency' => $representativeType === 'dsr' ? ($validated['settlement_frequency'] ?? 'weekly') : 'daily',
+        ]);
+        $settlementFrequency = $representativeType === 'sr' ? 'daily' : ($validated['settlement_frequency'] ?? 'weekly');
+        $profile->update(['representative_type' => $representativeType, 'status' => $user->isActive() ? 'active' : 'inactive', 'settlement_frequency' => $settlementFrequency, 'custom_settlement_frequency' => $representativeType === 'dsr' && $settlementFrequency === 'custom' ? ($validated['custom_settlement_frequency'] ?? null) : null, 'territory' => $validated['territory'] ?? null, 'joined_at' => $validated['joined_at'] ?? null, 'address' => $validated['representative_address'] ?? null, 'note' => $validated['profile_note'] ?? null]);
+
+        $selectedBrandIds = collect($validated['brand_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
+        $profile->brandAssignments()
+            ->where('active', true)
+            ->whereNotIn('brand_id', $selectedBrandIds->isEmpty() ? [0] : $selectedBrandIds->all())
+            ->update(['active' => false, 'assigned_until' => today()]);
+
+        foreach ($selectedBrandIds as $brandId) {
+            if (! $profile->brandAssignments()->where('brand_id', $brandId)->where('active', true)->exists()) {
+                $profile->brandAssignments()->create(['brand_id' => $brandId, 'assigned_from' => today(), 'active' => true]);
+            }
+        }
         if ($user->isActive() && $representativeType === 'dsr') {
             $user->assignRole('DSR');
         } else {
             $user->removeRole('DSR');
         }
 
-        // Retailer lists are optional route guidance. They are not ownership
-        // restrictions because field representatives can change routes daily.
+        // Route assignments are suggestions for SRs and access boundaries for DSRs.
         $selectedRetailerIds = collect($validated['retailer_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
+        $profile->retailers()
+            ->where('active', true)
+            ->whereNotIn('retailer_id', $selectedRetailerIds->isEmpty() ? [0] : $selectedRetailerIds->all())
+            ->update(['active' => false, 'assigned_until' => today()]);
+
         foreach ($selectedRetailerIds as $retailerId) {
             $retailer = Retailer::query()->findOrFail($retailerId);
-            DsrRetailer::updateOrCreate(
-                ['dsr_profile_id' => $profile->id, 'retailer_id' => $retailer->id],
-                ['assigned_from' => today(), 'assigned_until' => null, 'active' => true],
-            );
+            if ($representativeType === 'dsr') {
+                DsrRetailer::query()
+                    ->where('retailer_id', $retailer->id)
+                    ->where('dsr_profile_id', '!=', $profile->id)
+                    ->where('active', true)
+                    ->whereHas('dsr', fn ($query) => $query->where('representative_type', 'dsr'))
+                    ->update(['active' => false, 'assigned_until' => today()]);
+            }
+
+            if (! $profile->retailers()->where('retailer_id', $retailer->id)->where('active', true)->exists()) {
+                $profile->retailers()->create(['retailer_id' => $retailer->id, 'assigned_from' => today(), 'active' => true]);
+            }
         }
     }
 

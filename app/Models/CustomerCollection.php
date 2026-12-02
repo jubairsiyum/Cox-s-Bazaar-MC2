@@ -20,6 +20,7 @@ class CustomerCollection extends Model
 
     protected $fillable = [
         'collection_no',
+        'submission_key',
         'customer_id',
         'dsr_profile_id',
         'collection_source',

@@ -11,7 +11,9 @@ use App\Exports\SalesInvoiceExport;
 use App\Http\Requests\SalesInvoice\StoreSalesInvoiceRequest;
 use App\Http\Requests\SalesInvoice\UpdateSalesInvoiceRequest;
 use App\Models\Customer;
+use App\Models\DsrProfile;
 use App\Models\Location;
+use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
@@ -37,6 +39,18 @@ class SalesInvoiceController extends Controller
      * @var array<string>
      */
     protected const SORTABLE = ['invoice_date', 'invoice_no', 'payment_status', 'grand_total', 'paid_amount', 'due_amount'];
+
+    /** @param array<string, mixed> $validated */
+    private function resolveSaleChannel(array $validated): string
+    {
+        if (isset($validated['dsr_profile_id'])) {
+            $profile = DsrProfile::query()->findOrFail((int) $validated['dsr_profile_id']);
+
+            return $profile->representative_type === 'sr' ? 'sr' : 'dsr';
+        }
+
+        return 'warehouse';
+    }
 
     /**
      * Display the sales invoice register.
@@ -130,17 +144,37 @@ class SalesInvoiceController extends Controller
         if (isset($validated['dsr_profile_id']) && ! $request->user()->can('dsr-sales.manage')) {
             abort(403, 'You are not allowed to record DSR sales.');
         }
+        if (isset($validated['dsr_profile_id'])) {
+            $profile = DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
+            $actorProfile = $request->user()->dsrProfile;
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage'), 403, 'You cannot create an invoice under another representative profile.');
+            abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
+            if ($profile->isDsr()) {
+                abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');
+            }
+            if ($profile->isSr() || $profile->isDsr()) {
+                abort_unless((int) $validated['location_id'] === (int) Location::mainWarehouse()?->id, 422, 'Representative sales must use the Main Warehouse sales channel.');
+            }
+        }
 
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only create invoices for your own branch/location.');
         }
 
         $invoice = DB::transaction(function () use ($request, $validated) {
+            if (! empty($validated['submission_key'])) {
+                $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $validated['submission_key'])->lockForUpdate()->first();
+                if ($existingInvoice !== null) {
+                    return $existingInvoice;
+                }
+            }
+
             $invoice = SalesInvoice::create([
                 'invoice_date' => $validated['invoice_date'],
+                'submission_key' => $validated['submission_key'] ?? null,
                 'customer_id' => $validated['customer_id'],
                 'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
-                'sale_channel' => isset($validated['dsr_profile_id']) ? 'dsr' : 'warehouse',
+                'sale_channel' => $this->resolveSaleChannel($validated),
                 'sales_order_id' => $validated['sales_order_id'] ?? null,
                 'location_id' => $validated['location_id'],
                 // The creator's branch: the branch of their assigned outlet.
@@ -159,7 +193,12 @@ class SalesInvoiceController extends Controller
             return $invoice;
         });
 
-        AuditService::created($invoice, "Sales invoice '{$invoice->invoice_no}' created.");
+        if ($invoice->wasRecentlyCreated) {
+            AuditService::created($invoice, "Sales invoice '{$invoice->invoice_no}' created.");
+        } else {
+            return redirect()->route('sales-invoices.show', $invoice)
+                ->with('success', "Sales invoice '{$invoice->invoice_no}' was already recorded. No duplicate invoice was created.");
+        }
 
         return redirect()->route('sales-invoices.show', $invoice)
             ->with('success', "Sales invoice '{$invoice->invoice_no}' created as draft. Post it to issue the stock-out.");
@@ -234,6 +273,18 @@ class SalesInvoiceController extends Controller
         if (isset($validated['dsr_profile_id']) && ! $request->user()->can('dsr-sales.manage')) {
             abort(403, 'You are not allowed to update DSR sales.');
         }
+        if (isset($validated['dsr_profile_id'])) {
+            $profile = DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
+            $actorProfile = $request->user()->dsrProfile;
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage'), 403, 'You cannot change an invoice to another representative profile.');
+            abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
+            if ($profile->isDsr()) {
+                abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');
+            }
+            if ($profile->isSr() || $profile->isDsr()) {
+                abort_unless((int) $validated['location_id'] === (int) Location::mainWarehouse()?->id, 422, 'Representative sales must use the Main Warehouse sales channel.');
+            }
+        }
 
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
             return back()->withInput()->with('error', 'You can only keep invoices on your own branch/location.');
@@ -247,7 +298,7 @@ class SalesInvoiceController extends Controller
                 'invoice_date' => $validated['invoice_date'],
                 'customer_id' => $validated['customer_id'],
                 'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
-                'sale_channel' => isset($validated['dsr_profile_id']) ? 'dsr' : 'warehouse',
+                'sale_channel' => $this->resolveSaleChannel($validated),
                 'sales_order_id' => $validated['sales_order_id'] ?? null,
                 'location_id' => $validated['location_id'],
                 'tax_rate' => (float) ($validated['tax_rate'] ?? 0),

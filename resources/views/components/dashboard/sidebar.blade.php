@@ -10,7 +10,7 @@ $isFieldRepresentative = $authenticatedUser && (
 );
 $fieldProfile = $isFieldRepresentative ? $authenticatedUser->dsrProfile : null;
 $fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile) : route('dsrs.index');
-$fieldSettlementPath = $fieldProfile && $fieldProfile->isDsr() ? route('dsrs.settlement', $fieldProfile) : null;
+$fieldSettlementPath = $fieldProfile ? route('dsrs.settlement', $fieldProfile) : null;
 $fieldOperationPaths = $fieldProfile ? [
   'sales' => route('dsrs.sales', $fieldProfile),
   'collections' => route('dsrs.collections', $fieldProfile),

@@ -9,6 +9,9 @@ use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
+use App\Models\DsrProfile;
+use App\Models\Location;
+use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
@@ -130,6 +133,18 @@ class SalesInvoiceService
                 DayClosingService::assertDayNotClosed((int) $locked->location_id, $locked->invoice_date);
             }
 
+            if ($locked->dsr_profile_id !== null) {
+                $profile = DsrProfile::query()->with('user')->whereKey($locked->dsr_profile_id)->lockForUpdate()->firstOrFail();
+                abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be posted for an inactive representative.');
+                if ($profile->isDsr()) {
+                    abort_unless(Retailer::query()->where('customer_id', $locked->customer_id)->where('status', 'active')->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'The DSR is not assigned to this retailer.');
+                }
+                if ($profile->isSr()) {
+                    abort_unless((int) $locked->location_id === (int) Location::mainWarehouse()?->id, 422, 'SR sales must be posted through the Main Warehouse.');
+                }
+                abort_unless(MoneyMath::comp((string) $locked->paid_amount, '0.00') === 0, 422, 'Use the Field Sales workflow to record the initial payment and cash custody correctly.');
+            }
+
             $locked->load('items.unit');
 
             // Sort units by ID to ensure deadlock-free consistent locking
@@ -139,7 +154,7 @@ class SalesInvoiceService
                 /** @var Unit $unit */
                 $unit = $item->unit;
 
-                if ($locked->dsr_profile_id === null || ! $locked->dsr?->isDsr()) {
+                if ($locked->dsr_profile_id === null) {
                     StockService::sell(
                         $unit,
                         (int) $item->quantity,
@@ -150,7 +165,7 @@ class SalesInvoiceService
                 }
             }
 
-            if ($locked->dsr_profile_id !== null && $locked->dsr?->isDsr()) {
+            if ($locked->dsr_profile_id !== null) {
                 app(DsrOperationsService::class)->consumeForSale($locked);
             }
 
@@ -190,7 +205,7 @@ class SalesInvoiceService
             $locked->load('items.unit');
 
             if ($wasPosted) {
-                if ($locked->dsr_profile_id === null || ! $locked->dsr?->isDsr()) {
+                if ($locked->dsr_profile_id === null) {
                     foreach ($locked->items->sortBy('unit_id') as $item) {
                         /** @var Unit $unit */
                         $unit = $item->unit;

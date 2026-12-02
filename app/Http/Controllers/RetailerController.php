@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Customer;
-use App\Models\Retailer;
 use App\Http\Requests\Retailer\StoreRetailerRequest;
 use App\Http\Requests\Retailer\UpdateRetailerRequest;
+use App\Models\Customer;
+use App\Models\Retailer;
 use App\Services\AuditService;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class RetailerController extends Controller
@@ -17,6 +17,7 @@ class RetailerController extends Controller
     public function create(): View
     {
         $this->authorize('create', Customer::class);
+
         return view('retailers.create');
     }
 
@@ -30,17 +31,25 @@ class RetailerController extends Controller
 
         $retailer = DB::transaction(function () use ($validated, $request): Retailer {
             $customer = Customer::create(['name' => $validated['name'], 'mobile' => $validated['mobile'], 'email' => $validated['email'] ?? null, 'address' => $validated['address'] ?? null, 'city' => $validated['city'] ?? null, 'postcode' => $validated['postcode'] ?? null, 'note' => $validated['note'] ?? null, 'status' => $validated['status'], 'is_provisional' => (bool) $validated['is_provisional'], 'created_by' => $request->user()->id]);
-            return Retailer::create(['customer_id' => $customer->id, 'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT), 'status' => $validated['status'], 'route_note' => $validated['route_note'] ?? null]);
+            $retailer = Retailer::create(['customer_id' => $customer->id, 'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT), 'status' => $validated['status'], 'route_note' => $validated['route_note'] ?? null]);
+
+            AuditService::created($customer, "Accounting customer '{$customer->name}' created from retailer onboarding.");
+
+            return $retailer;
         });
         AuditService::created($retailer, "Retailer {$retailer->retailer_code} created.");
+
         return redirect()->route('retailers.index')->with('success', "Retailer {$retailer->retailer_code} created successfully.");
     }
+
     public function index(Request $request): View
     {
         $this->authorize('viewAny', Retailer::class);
 
         $retailers = Retailer::query()
-            ->whereHas('customer', fn ($query) => $query->active())
+            ->whereHas('customer')
+            ->when(! $request->user()->can('customers.manage') && $request->user()->dsrProfile?->isDsr(), fn ($query) => $query->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $request->user()->dsrProfile->id)->where('active', true)))
+            ->when(! $request->user()->can('customers.manage') && $request->user()->dsrProfile?->isSr(), fn ($query) => $query->active())
             ->with('customer')
             ->when($request->filled('search'), function ($query) use ($request): void {
                 $query->whereHas('customer', fn ($customer) => $customer->search($request->string('search')->toString()));
@@ -81,16 +90,19 @@ class RetailerController extends Controller
         }
 
         DB::transaction(function () use ($validated, $retailer): void {
-            $retailer->customer->update([
+            $customer = $retailer->customer;
+            $originalCustomer = $customer->getOriginal();
+            $originalRetailer = $retailer->getOriginal();
+            $customer->update([
                 'name' => $validated['name'], 'mobile' => $validated['mobile'], 'email' => $validated['email'] ?? null,
                 'address' => $validated['address'] ?? null, 'city' => $validated['city'] ?? null,
                 'postcode' => $validated['postcode'] ?? null, 'note' => $validated['note'] ?? null,
                 'status' => $validated['status'], 'is_provisional' => (bool) $validated['is_provisional'],
             ]);
             $retailer->update(['status' => $validated['status'], 'route_note' => $validated['route_note'] ?? null]);
+            AuditService::updated($customer, $originalCustomer, "Accounting customer '{$customer->name}' updated via retailer record.");
+            AuditService::updated($retailer, $originalRetailer, "Retailer {$retailer->retailer_code} updated.");
         });
-
-        AuditService::updated($retailer, [], "Retailer {$retailer->retailer_code} updated.");
 
         return redirect()->route('retailers.show', $retailer)->with('success', 'Retailer updated successfully.');
     }
@@ -113,8 +125,10 @@ class RetailerController extends Controller
     {
         $this->authorize('update', $retailer);
         $status = $retailer->status === 'active' ? 'inactive' : 'active';
-        $retailer->update(['status' => $status]);
-        $retailer->customer->update(['status' => $status]);
+        DB::transaction(function () use ($retailer, $status): void {
+            $retailer->update(['status' => $status]);
+            $retailer->customer->update(['status' => $status]);
+        });
 
         return back()->with('success', "Retailer status changed to {$status}.");
     }

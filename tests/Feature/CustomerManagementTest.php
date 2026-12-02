@@ -311,9 +311,10 @@ it('verifies menu items for parties (customers and suppliers) in MenuHelper', fu
     $partiesNav = collect($mainNav)->firstWhere('name', 'Parties');
 
     expect($partiesNav)->not->toBeNull()
-        ->and($partiesNav['subItems'])->toHaveCount(2)
+        ->and($partiesNav['subItems'])->toHaveCount(3)
         ->and($partiesNav['subItems'][0]['name'])->toBe('Customers')
-        ->and($partiesNav['subItems'][1]['name'])->toBe('Suppliers');
+        ->and($partiesNav['subItems'][1]['name'])->toBe('Retailers')
+        ->and($partiesNav['subItems'][2]['name'])->toBe('Suppliers');
 
     $customerSub = $partiesNav['subItems'][0];
     expect($customerSub['subItems'])->toHaveCount(3)
@@ -324,7 +325,12 @@ it('verifies menu items for parties (customers and suppliers) in MenuHelper', fu
         ->and($customerSub['subItems'][2]['name'])->toBe('Import Customers')
         ->and($customerSub['subItems'][2]['path'])->toBe('/customers/import');
 
-    $supplierSub = $partiesNav['subItems'][1];
+    $retailerSub = $partiesNav['subItems'][1];
+    expect($retailerSub['subItems'])->toHaveCount(1)
+        ->and($retailerSub['subItems'][0]['name'])->toBe('Retailer Directory')
+        ->and($retailerSub['subItems'][0]['path'])->toBe('/retailers');
+
+    $supplierSub = $partiesNav['subItems'][2];
     expect($supplierSub['subItems'])->toHaveCount(3)
         ->and($supplierSub['subItems'][0]['name'])->toBe('New Supplier')
         ->and($supplierSub['subItems'][0]['path'])->toBe('/suppliers/create')

@@ -22,6 +22,7 @@ class SalesInvoice extends Model
 
     protected $fillable = [
         'invoice_no',
+        'submission_key',
         'invoice_date',
         'customer_id',
         'dsr_profile_id',
@@ -118,6 +119,11 @@ class SalesInvoice extends Model
     }
 
     public function dsr(): BelongsTo
+    {
+        return $this->belongsTo(DsrProfile::class, 'dsr_profile_id');
+    }
+
+    public function representative(): BelongsTo
     {
         return $this->belongsTo(DsrProfile::class, 'dsr_profile_id');
     }

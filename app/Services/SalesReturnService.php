@@ -32,23 +32,28 @@ class SalesReturnService
 
         $restocked = false;
 
-        foreach ($return->items as $item) {
-            if (! $item->restock) {
-                continue;
+        if ($return->salesInvoice?->dsr_profile_id !== null) {
+            app(DsrOperationsService::class)->receiveCustomerReturn($return);
+            $restocked = $return->items->contains(fn ($item): bool => $item->restock);
+        } else {
+            foreach ($return->items as $item) {
+                if (! $item->restock) {
+                    continue;
+                }
+
+                /** @var Unit $unit */
+                $unit = $item->unit;
+
+                StockService::saleReturn(
+                    $unit,
+                    (int) $item->quantity,
+                    $return,
+                    "Sales return {$return->return_no} restocked.",
+                    $return->location_id !== null ? (int) $return->location_id : null
+                );
+
+                $restocked = true;
             }
-
-            /** @var Unit $unit */
-            $unit = $item->unit;
-
-            StockService::saleReturn(
-                $unit,
-                (int) $item->quantity,
-                $return,
-                "Sales return {$return->return_no} restocked.",
-                $return->location_id !== null ? (int) $return->location_id : null
-            );
-
-            $restocked = true;
         }
 
         $return->update([

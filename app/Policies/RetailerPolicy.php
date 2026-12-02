@@ -4,7 +4,6 @@ namespace App\Policies;
 
 use App\Models\Retailer;
 use App\Models\User;
-use Illuminate\Auth\Access\Response;
 
 class RetailerPolicy
 {
@@ -13,7 +12,7 @@ class RetailerPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->can('customers.view') || $user->can('customers.manage');
+        return $user->can('customers.view') || $user->can('customers.manage') || $user->dsrProfile()->exists();
     }
 
     /**
@@ -21,7 +20,23 @@ class RetailerPolicy
      */
     public function view(User $user, Retailer $retailer): bool
     {
-        return $user->can('customers.view') || $user->can('customers.manage');
+        if ($user->can('customers.manage')) {
+            return true;
+        }
+
+        $profile = $user->dsrProfile;
+        if ($profile === null || ! $user->can('customers.view')) {
+            return false;
+        }
+
+        if ($profile->isSr()) {
+            return $retailer->status === 'active' && $retailer->customer?->status === 'active';
+        }
+
+        return $retailer->assignments()
+            ->where('dsr_profile_id', $profile->id)
+            ->where('active', true)
+            ->exists();
     }
 
     /**

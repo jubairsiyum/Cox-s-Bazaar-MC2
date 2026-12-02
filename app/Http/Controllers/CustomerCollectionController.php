@@ -8,11 +8,14 @@ use App\Enums\SalesInvoiceStatus;
 use App\Http\Requests\CustomerCollection\StoreCustomerCollectionRequest;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
+use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\SalesInvoice;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\CustomerCollectionService;
+use App\Services\DsrOperationsService;
+use App\Services\MoneyMath;
 use App\Services\SalesScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -91,14 +94,16 @@ class CustomerCollectionController extends Controller
     {
         $validated = $request->validated();
 
-        if (($validated['collection_source'] ?? 'office') === 'dsr' && ! $request->user()->can('dsr-sales.manage')) {
-            abort(403, 'You are not allowed to record DSR collections.');
-        }
-
         if (! empty($validated['dsr_profile_id'])) {
-            $profile = \App\Models\DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
-            abort_unless(app(\App\Services\DsrOperationsService::class)->canCollect($profile), 422, 'The selected field representative is inactive and cannot record collections.');
-            $validated['collection_source'] = 'dsr';
+            $profile = DsrProfile::query()->with('user')->findOrFail((int) $validated['dsr_profile_id']);
+            abort_unless(app(DsrOperationsService::class)->canCollect($profile), 422, 'The selected field representative is inactive and cannot record collections.');
+            abort_unless($request->user()->can('dsr-sales.manage'), 403, 'You are not allowed to record representative collections.');
+            $actorProfile = $request->user()->dsrProfile;
+            abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id, 403, 'You cannot record a collection under another representative account.');
+            abort_unless(app(DsrOperationsService::class)->retailerIsAssigned($profile, (int) $validated['customer_id']), 403, 'The retailer is not assigned to the selected DSR.');
+            $validated['collection_source'] = $profile->representative_type;
+        } else {
+            $validated['collection_source'] = 'office';
         }
 
         if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
@@ -106,8 +111,32 @@ class CustomerCollectionController extends Controller
         }
 
         $collection = DB::transaction(function () use ($request, $validated) {
+            if (! empty($validated['submission_key'])) {
+                $existing = CustomerCollection::withTrashed()->where('submission_key', $validated['submission_key'])->lockForUpdate()->first();
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
+
+            $lockedInvoices = SalesInvoice::query()
+                ->whereIn('id', collect($validated['allocations'])->pluck('sales_invoice_id'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+            foreach ($validated['allocations'] as $row) {
+                $invoice = $lockedInvoices->get((int) $row['sales_invoice_id']);
+                abort_if($invoice === null || MoneyMath::comp((string) $row['amount'], (string) $invoice->due_amount) > 0, 422, 'The invoice outstanding changed. Refresh the allocation and retry.');
+                abort_unless((int) $invoice->customer_id === (int) $validated['customer_id'] && $invoice->status === SalesInvoiceStatus::Posted, 422, 'Only this customer’s posted invoices can receive this collection.');
+            }
+
+            $reference = trim((string) ($validated['reference_no'] ?? ''));
+            if ($reference !== '') {
+                abort_if(CustomerCollection::query()->where('reference_no', $reference)->exists(), 422, 'This payment reference has already been used.');
+            }
             $collection = CustomerCollection::create([
                 'customer_id' => $validated['customer_id'],
+                'submission_key' => $validated['submission_key'] ?? null,
                 'dsr_profile_id' => $validated['dsr_profile_id'] ?? null,
                 'collection_source' => $validated['collection_source'] ?? 'office',
                 'collection_date' => $validated['collection_date'],
@@ -132,6 +161,11 @@ class CustomerCollectionController extends Controller
 
             return $collection;
         });
+
+        if (! $collection->wasRecentlyCreated) {
+            return redirect()->route('customer-collections.show', $collection)
+                ->with('success', "Collection '{$collection->collection_no}' was already recorded. No duplicate payment was created.");
+        }
 
         AuditService::created($collection, "Collection '{$collection->collection_no}' recorded.");
 

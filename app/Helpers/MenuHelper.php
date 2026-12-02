@@ -140,8 +140,11 @@ class MenuHelper
             [
                 'icon' => 'charts',
                 'name' => 'Reports',
-                'path' => '/reports/sales',
-                'canany' => ['reports.view', 'reports.export'],
+                'canany' => ['reports.view', 'reports.export', 'dsr.view'],
+                'subItems' => [
+                    ['name' => 'Sales Report', 'path' => '/reports/sales', 'canany' => ['reports.view', 'reports.export']],
+                    ['name' => 'Field Operations Report', 'path' => '/field-reports', 'canany' => ['reports.view', 'dsr.view']],
+                ],
             ],
             [
                 'icon' => 'authentication',
@@ -177,15 +180,16 @@ class MenuHelper
             [
                 'icon' => 'ecommerce',
                 'name' => 'Field Operations',
-                'canany' => ['dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage'],
+                'canany' => ['dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage', 'dsr-deposits.submit'],
                 'subItems' => array_values(array_filter([
                     ['name' => 'My Workspace', 'path' => $workspacePath, 'can' => 'dsr.view'],
                     ['name' => 'Record Sale', 'path' => $operationPaths['sales'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'Record Collection', 'path' => $operationPaths['collections'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'New Retailer', 'path' => $operationPaths['retailer'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
-                    ['name' => 'Hand Stock', 'path' => $operationPaths['stock'] ?? $workspacePath, 'can' => 'dsr-stock.manage'],
-                    ['name' => 'Cash Deposit', 'path' => $operationPaths['deposit'] ?? $workspacePath, 'can' => 'dsr-settlements.manage'],
-                    $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr-settlements.manage'],
+                    ['name' => 'Hand Stock', 'path' => $operationPaths['stock'] ?? $workspacePath, 'can' => 'inventory.view'],
+                    ['name' => 'Cash Deposit', 'path' => $operationPaths['deposit'] ?? $workspacePath, 'can' => 'dsr-deposits.submit'],
+                    $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr.view'],
+                    ['name' => 'Field Reports', 'path' => '/field-reports', 'can' => 'dsr.view'],
                 ])),
             ],
             [

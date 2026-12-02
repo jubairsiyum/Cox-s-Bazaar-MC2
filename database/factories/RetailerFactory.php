@@ -19,7 +19,7 @@ class RetailerFactory extends Factory
     public function definition(): array
     {
         return [
-            'customer_id' => Customer::withoutEvents(fn (): Customer => Customer::factory()->create())->id,
+            'customer_id' => Customer::factory(),
             'retailer_code' => 'RTL-'.$this->faker->unique()->numerify('######'),
             'status' => 'active',
             'route_note' => null,

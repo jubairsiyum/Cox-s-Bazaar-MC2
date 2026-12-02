@@ -8,10 +8,12 @@ use App\Enums\PaymentMethod;
 use App\Enums\SalesInvoiceStatus;
 use App\Helpers\Money;
 use App\Models\CustomerCollection;
+use App\Models\DsrCashDeposit;
 use App\Models\SalesInvoice;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationRule;
+use Illuminate\Validation\Validator;
 
 class StoreCustomerCollectionRequest extends FormRequest
 {
@@ -27,9 +29,10 @@ class StoreCustomerCollectionRequest extends FormRequest
     {
         return [
             'collection_date' => ['required', 'date'],
+            'submission_key' => ['nullable', 'uuid'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id'],
-            'collection_source' => ['nullable', 'string', Rule::in(['office', 'dsr'])],
+            'collection_source' => ['nullable', 'string', Rule::in(['office', 'sr', 'dsr'])],
             'amount' => [
                 'required',
                 'numeric',
@@ -112,5 +115,18 @@ class StoreCustomerCollectionRequest extends FormRequest
             'allocations.*.sales_invoice_id' => 'Invoice',
             'allocations.*.amount' => 'Allocation Amount',
         ];
+    }
+
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            $reference = trim((string) $this->input('reference_no'));
+            if ($reference !== '' && CustomerCollection::query()->where('reference_no', $reference)->exists()) {
+                $validator->errors()->add('reference_no', 'This payment reference has already been used.');
+            }
+            if ($reference !== '' && DsrCashDeposit::query()->where('reference_no', $reference)->exists()) {
+                $validator->errors()->add('reference_no', 'This reference is already used by a representative deposit.');
+            }
+        }];
     }
 }
