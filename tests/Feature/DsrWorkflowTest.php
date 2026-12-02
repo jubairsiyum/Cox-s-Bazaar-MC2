@@ -225,6 +225,29 @@ it('provides representative-scoped field reports with CSV export', function (): 
         ->assertHeader('content-type', 'text/csv; charset=UTF-8');
 });
 
+it('shows field operation and approval routes in the Super Admin sidebar', function (): void {
+    actingAsSuperAdmin();
+
+    $this->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee('Field Sales Operations')
+        ->assertSee('DSR Operations')
+        ->assertSee('Settlement Approvals')
+        ->assertSee('Deposit Approvals')
+        ->assertSee('Stock Return Approvals')
+        ->assertSee('/dsr-settlements')
+        ->assertSee('/dsr-deposits')
+        ->assertSee('/dsr-stock-returns')
+        ->assertSee('/retailers/create')
+        ->assertSee('/field-reports')
+        ->assertSee('/users/create');
+
+    $this->get(route('retailers.index'))
+        ->assertOk()
+        ->assertSee('Retailer Directory')
+        ->assertSee(route('retailers.create'));
+});
+
 it('shows the assigned retailer due ledger from posted invoices and collections', function (): void {
     [$user, $profile] = makeFieldRepresentative();
     $customer = makeAssignedRetailer($profile);

@@ -168,7 +168,7 @@ foreach ($menuGroups as &$groupRef) {
 
   // Ordered items:
   // For branch outlet: Dashboard > POS > Sales > Inventory > Parties (Customers) > Finance (Remittance & Close) > Reports > Notifications
-  // For HQ/Super Admin: Dashboard > Master data > Parties > Inventory > Purchasing > Sales > POS > Finance > Reports > Administration
+  // For HQ/Super Admin: Dashboard > Master data > Parties > Inventory > Purchasing > Sales > Field Sales > POS > Finance > Reports > Administration
   if ($isBranchOutlet) {
     $notificationItem = [
       'icon' => 'bell',
@@ -196,6 +196,7 @@ foreach ($menuGroups as &$groupRef) {
       $alignedInventory,
       $purchasingItem,
       $itemMap->get('Sales'),
+      $itemMap->get('Field Sales Operations'),
       $itemMap->get('POS Terminal'),
       $financeItem,
       $itemMap->get('Reports'),

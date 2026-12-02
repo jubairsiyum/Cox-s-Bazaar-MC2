@@ -98,6 +98,8 @@ Route::middleware('auth')->group(function () {
             ->name('dashboard.metrics');
 
         Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
+        Route::get('dsr-deposits', [DsrController::class, 'depositQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.queue');
+        Route::get('dsr-settlements', [DsrController::class, 'settlementQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.queue');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
         Route::get('dsrs/{dsr}/ledger', [DsrController::class, 'ledger'])->middleware('permission:dsr.view')->name('dsrs.ledger');
         Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');

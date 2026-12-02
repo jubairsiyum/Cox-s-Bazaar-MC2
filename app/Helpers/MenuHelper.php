@@ -53,6 +53,7 @@ class MenuHelper
                         'name' => 'Retailers',
                         'can' => 'customers.view',
                         'subItems' => [
+                            ['name' => 'New Retailer', 'path' => '/retailers/create', 'can' => 'customers.manage'],
                             ['name' => 'Retailer Directory', 'path' => '/retailers', 'can' => 'customers.view'],
                         ],
                     ],
@@ -108,8 +109,9 @@ class MenuHelper
                 'canany' => ['dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage', 'dsr-deposits.submit'],
                 'subItems' => [
                     ['name' => 'DSR Operations', 'path' => '/dsrs', 'canany' => ['dsr.view', 'dsr.manage']],
+                    ['name' => 'Settlement Approvals', 'path' => '/dsr-settlements', 'can' => 'dsr-settlements.manage'],
+                    ['name' => 'Deposit Approvals', 'path' => '/dsr-deposits', 'can' => 'dsr-settlements.manage'],
                     ['name' => 'Stock Return Approvals', 'path' => '/dsr-stock-returns', 'can' => 'dsr-stock.manage'],
-                    ['name' => 'Create SR / DSR User', 'path' => '/users/create', 'canany' => ['users.create', 'dsr.manage']],
                 ],
             ],
             [
@@ -150,9 +152,10 @@ class MenuHelper
             [
                 'icon' => 'authentication',
                 'name' => 'Administration',
-                'canany' => ['users.view', 'roles.view', 'audit-logs.view', 'settings.manage'],
+                'canany' => ['users.view', 'users.create', 'dsr.manage', 'roles.view', 'audit-logs.view', 'settings.manage'],
                 'subItems' => [
                     ['name' => 'Users', 'path' => '/users', 'can' => 'users.view'],
+                    ['name' => 'Create SR / DSR User', 'path' => '/users/create', 'canany' => ['users.create', 'dsr.manage']],
                     ['name' => 'Roles & Permissions', 'path' => '/roles', 'can' => 'roles.view'],
                     ['name' => 'Audit Logs', 'path' => '/audit-logs', 'can' => 'audit-logs.view'],
                     ['name' => 'Settings', 'path' => '/settings', 'can' => 'settings.manage'],

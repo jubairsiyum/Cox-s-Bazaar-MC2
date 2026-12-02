@@ -433,6 +433,41 @@ class DsrController extends Controller
         return back()->with('success', 'DSR deposit approved and account balance updated.');
     }
 
+    public function depositQueue(Request $request): View
+    {
+        abort_unless($request->user()->can('dsr-settlements.manage'), 403);
+        $deposits = DsrCashDeposit::query()
+            ->with(['dsr.user', 'account', 'creator'])
+            ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')->toString()))
+            ->when(! $request->filled('status'), fn ($query) => $query->where('status', 'pending'))
+            ->when($request->filled('search'), function ($query) use ($request): void {
+                $term = $request->string('search')->toString();
+                $query->where(fn ($filter) => $filter
+                    ->where('reference_no', 'like', "%{$term}%")
+                    ->orWhereHas('dsr.user', fn ($user) => $user->where('name', 'like', "%{$term}%")));
+            })
+            ->latest('deposit_date')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('dsr.queues.deposits', compact('deposits'));
+    }
+
+    public function settlementQueue(Request $request): View
+    {
+        abort_unless($request->user()->can('dsr-settlements.manage'), 403);
+        $settlements = DsrSettlement::query()
+            ->with(['dsr.user', 'approver'])
+            ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')->toString()))
+            ->when(! $request->filled('status'), fn ($query) => $query->whereIn('status', ['submitted', 'under_review']))
+            ->when($request->filled('search'), fn ($query) => $query->whereHas('dsr.user', fn ($user) => $user->where('name', 'like', '%'.$request->string('search')->toString().'%')->orWhere('dsr_no', 'like', '%'.$request->string('search')->toString().'%')))
+            ->orderByDesc('period_to')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('dsr.queues.settlements', compact('settlements'));
+    }
+
     public function settlement(Request $request, DsrProfile $dsr, DsrOperationsService $operations): View
     {
         $this->authorize('view', $dsr);

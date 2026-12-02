@@ -326,9 +326,11 @@ it('verifies menu items for parties (customers and suppliers) in MenuHelper', fu
         ->and($customerSub['subItems'][2]['path'])->toBe('/customers/import');
 
     $retailerSub = $partiesNav['subItems'][1];
-    expect($retailerSub['subItems'])->toHaveCount(1)
-        ->and($retailerSub['subItems'][0]['name'])->toBe('Retailer Directory')
-        ->and($retailerSub['subItems'][0]['path'])->toBe('/retailers');
+    expect($retailerSub['subItems'])->toHaveCount(2)
+        ->and($retailerSub['subItems'][0]['name'])->toBe('New Retailer')
+        ->and($retailerSub['subItems'][0]['path'])->toBe('/retailers/create')
+        ->and($retailerSub['subItems'][1]['name'])->toBe('Retailer Directory')
+        ->and($retailerSub['subItems'][1]['path'])->toBe('/retailers');
 
     $supplierSub = $partiesNav['subItems'][2];
     expect($supplierSub['subItems'])->toHaveCount(3)
