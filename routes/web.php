@@ -297,6 +297,12 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware(['verified', 'permission:customers.manage'])->group(function () {
+        Route::get('retailers/create', [RetailerController::class, 'create'])->name('retailers.create');
+        Route::post('retailers', [RetailerController::class, 'store'])->name('retailers.store');
+        Route::get('retailers/{retailer}/edit', [RetailerController::class, 'edit'])->name('retailers.edit');
+        Route::patch('retailers/{retailer}', [RetailerController::class, 'update'])->name('retailers.update');
+        Route::post('retailers/{retailer}/toggle-status', [RetailerController::class, 'toggleStatus'])->name('retailers.toggle-status');
+        Route::delete('retailers/{retailer}', [RetailerController::class, 'destroy'])->name('retailers.destroy');
         Route::get('customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('customers', [CustomerController::class, 'store'])->name('customers.store');
         Route::get('customers/import', [CustomerController::class, 'importView'])->name('customers.import');
@@ -307,6 +313,10 @@ Route::middleware('auth')->group(function () {
         Route::delete('customers/{customer}', [CustomerController::class, 'destroy'])->name('customers.destroy');
         Route::post('customers/custom-fields', [CustomerController::class, 'storeCustomField'])->name('customers.custom-fields.store');
         Route::delete('customers/custom-fields/{customField}', [CustomerController::class, 'destroyCustomField'])->name('customers.custom-fields.destroy');
+    });
+
+    Route::middleware(['verified', 'permission:customers.view'])->group(function () {
+        Route::get('retailers/{retailer}', [RetailerController::class, 'show'])->name('retailers.show');
     });
 
     /*

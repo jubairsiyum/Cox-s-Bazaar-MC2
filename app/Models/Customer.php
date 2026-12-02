@@ -65,16 +65,6 @@ class Customer extends Model
             }
         });
 
-        static::created(function (Customer $customer): void {
-            Retailer::firstOrCreate(
-                ['customer_id' => $customer->id],
-                [
-                    'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT),
-                    'status' => $customer->status === 'active' ? 'active' : 'inactive',
-                ],
-            );
-        });
-
         static::updated(function (Customer $customer): void {
             if ($customer->wasChanged('status')) {
                 $customer->retailer?->update(['status' => $customer->status === 'active' ? 'active' : 'inactive']);

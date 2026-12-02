@@ -214,12 +214,13 @@ class DsrController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'mobile' => ['required', 'string', 'max:50'],
+            'mobile' => ['required', 'regex:/^(?:0|\+?880)1[3-9]\d{8}$/'],
             'address' => ['nullable', 'string', 'max:1000'],
             'note' => ['nullable', 'string', 'max:2000'],
         ], [
             'name.required' => 'Enter the retailer or shop name.',
             'mobile.required' => 'Enter a mobile number so the office can verify this retailer.',
+            'mobile.regex' => 'Enter a valid Bangladesh mobile number, for example 017XXXXXXXX or +8801XXXXXXXXX.',
         ]);
 
         $existing = Customer::query()->where('mobile', $validated['mobile'])->first();
@@ -233,6 +234,17 @@ class DsrController extends Controller
             'is_provisional' => true,
             'created_by' => $request->user()->id,
         ]);
+
+        $retailer = Retailer::create([
+            'customer_id' => $customer->id,
+            'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT),
+            'status' => 'active',
+        ]);
+
+        DsrRetailer::firstOrCreate(
+            ['dsr_profile_id' => $dsr->id, 'retailer_id' => $retailer->id],
+            ['assigned_from' => today(), 'active' => true],
+        );
 
         AuditService::created($customer, "Provisional retailer '{$customer->name}' created by {$dsr->dsr_no} during field operation.");
 

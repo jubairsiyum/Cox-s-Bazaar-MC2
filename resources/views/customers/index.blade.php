@@ -10,6 +10,7 @@
 
     // Single lightweight aggregate query for KPI intelligence strip (zero N+1)
     $customerStats = \App\Models\Customer::query()
+        ->whereDoesntHave('retailer')
         ->selectRaw("
             COUNT(*) as total_count,
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_count,

@@ -36,6 +36,7 @@ class CustomerController extends Controller
         }
 
         $query = Customer::query()
+            ->whereDoesntHave('retailer')
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
             ->latest('id');
