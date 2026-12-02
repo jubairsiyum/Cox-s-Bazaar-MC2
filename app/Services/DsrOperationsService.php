@@ -14,6 +14,7 @@ use App\Models\DsrCashMovement;
 use App\Models\DsrProfile;
 use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
+use App\Models\DsrStockReturn;
 use App\Models\Location;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
@@ -43,6 +44,7 @@ class DsrOperationsService
                 throw new InvalidArgumentException('A main warehouse is required for DSR issues.');
             }
             $unit->loadMissing('product');
+            abort_unless($this->isBrandAllowed($dsr, $unit), 422, 'The representative is not assigned to this product brand.');
             $costValue = MoneyMath::clean((string) ($unit->product?->purchase_price ?? '0.00'));
             $issueReference ??= NumberingService::next('dsr_issue_prefix', 'DSI');
 
@@ -175,6 +177,10 @@ class DsrOperationsService
 
         return DB::transaction(function () use ($dsr, $unit, $signedQuantity, $locationId, $approvedBy, $reason): DsrStockMovement {
             Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
+            $unit->loadMissing('product');
+            if ($signedQuantity > 0) {
+                abort_unless($this->isBrandAllowed($dsr, $unit), 422, 'The representative is not assigned to this product brand.');
+            }
             $current = $this->quantity((int) $dsr->id, (int) $unit->id);
             if ($signedQuantity < 0 && $current < abs($signedQuantity)) {
                 throw InsufficientStockException::for('Representative assigned stock', $current, abs($signedQuantity));
@@ -214,8 +220,8 @@ class DsrOperationsService
         }
 
         $invoice->loadMissing('items.unit.product');
-        $profile = DsrProfile::query()->with('brandAssignments')->findOrFail($invoice->dsr_profile_id);
-        $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
+        $profile = DsrProfile::query()->with('brandAssignments.brand')->findOrFail($invoice->dsr_profile_id);
+        $assignedBrandIds = $profile->brandAssignments->where('active', true)->filter(fn ($assignment) => $assignment->brand !== null)->pluck('brand_id');
         foreach ($invoice->items->sortBy('unit_id') as $item) {
             // Lock the catalog row as the serialization point for this SKU.
             // Every DSR issue/sale for a unit then observes the latest ledger sum.
@@ -227,11 +233,8 @@ class DsrOperationsService
             }
 
             if ($assignedBrandIds->isNotEmpty()) {
-                abort_unless(
-                    $item->unit?->product?->brand_id !== null && $assignedBrandIds->contains((int) $item->unit->product->brand_id),
-                    403,
-                    'This representative is not assigned to the selected product brand.'
-                );
+                $brandId = $item->unit?->product?->brand_id;
+                abort_unless($brandId !== null && $assignedBrandIds->contains((int) $brandId), 403, 'This representative is not assigned to the selected product brand.');
             }
 
             DsrStockMovement::create([
@@ -347,6 +350,18 @@ class DsrOperationsService
         return $retailerQuery
             ->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))
             ->exists();
+    }
+
+    private function isBrandAllowed(DsrProfile $profile, Unit $unit): bool
+    {
+        $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
+        if ($assignedBrandIds->isEmpty()) {
+            return true;
+        }
+
+        $unit->loadMissing('product');
+
+        return $unit->product?->brand_id !== null && $assignedBrandIds->contains((int) $unit->product->brand_id);
     }
 
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit

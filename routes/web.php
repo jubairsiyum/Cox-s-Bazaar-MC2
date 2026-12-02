@@ -21,6 +21,7 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DayClosingController;
 use App\Http\Controllers\DsrController;
+use App\Http\Controllers\DsrStockReturnController;
 use App\Http\Controllers\FieldRepresentativeReportController;
 use App\Http\Controllers\InventoryRequestController;
 use App\Http\Controllers\NotificationController;
@@ -105,6 +106,10 @@ Route::middleware('auth')->group(function () {
         Route::get('dsrs/{dsr}/stock', [DsrController::class, 'operation'])->middleware('permission:inventory.view')->defaults('section', 'stock')->name('dsrs.stock');
         Route::get('dsrs/{dsr}/deposits', [DsrController::class, 'operation'])->middleware('permission:dsr-deposits.submit|dsr-settlements.manage')->defaults('section', 'deposit')->name('dsrs.deposits');
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
+        Route::post('dsrs/{dsr}/stock-returns', [DsrStockReturnController::class, 'store'])->middleware('permission:dsr-sales.manage')->name('dsrs.stock-returns.store');
+        Route::get('dsr-stock-returns', [DsrStockReturnController::class, 'index'])->middleware('permission:dsr-stock.manage')->name('dsrs.stock-returns.index');
+        Route::post('dsr-stock-returns/{stockReturn}/approve', [DsrStockReturnController::class, 'approve'])->middleware('permission:dsr-stock.manage')->name('dsrs.stock-returns.approve');
+        Route::post('dsr-stock-returns/{stockReturn}/reject', [DsrStockReturnController::class, 'reject'])->middleware('permission:dsr-stock.manage')->name('dsrs.stock-returns.reject');
         Route::post('dsrs/{dsr}/sales', [DsrController::class, 'sale'])->middleware('permission:dsr-sales.manage')->name('dsrs.sales.store');
         Route::post('dsrs/{dsr}/collections', [DsrController::class, 'collection'])->middleware('permission:dsr-sales.manage')->name('dsrs.collections.store');
         Route::post('dsrs/{dsr}/customers/quick-create', [DsrController::class, 'quickCustomer'])->middleware('permission:dsr-sales.manage')->name('dsrs.customers.quick-create');

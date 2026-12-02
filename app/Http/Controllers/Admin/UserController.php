@@ -7,10 +7,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
+use App\Models\Brand;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
 use App\Models\Location;
-use App\Models\Brand;
 use App\Models\Retailer;
 use App\Models\User;
 use App\Services\AuditService;
@@ -198,7 +198,11 @@ class UserController extends Controller
             $profile = $user->dsrProfile;
             if ($profile !== null) {
                 $profile->update(['status' => $user->isActive() ? 'active' : 'inactive']);
-                $user->isActive() ? $user->assignRole('DSR') : $user->removeRole('DSR');
+                if ($user->isActive() && $profile->isDsr()) {
+                    $user->assignRole('DSR');
+                } else {
+                    $user->removeRole('DSR');
+                }
             }
         });
 
@@ -270,6 +274,7 @@ class UserController extends Controller
             if ($profile !== null) {
                 $profile->update(['status' => 'inactive']);
                 $profile->retailers()->where('active', true)->update(['active' => false, 'assigned_until' => today()]);
+                $profile->brandAssignments()->where('active', true)->update(['active' => false, 'assigned_until' => today()]);
                 $user->removeRole('DSR');
             }
 

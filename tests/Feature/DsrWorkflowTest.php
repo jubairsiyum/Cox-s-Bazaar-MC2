@@ -7,14 +7,15 @@ use App\Models\Account;
 use App\Models\Brand;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
-use App\Models\DsrCashDeposit;
 use App\Models\DsrBrandAssignment;
+use App\Models\DsrCashDeposit;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
 use App\Models\DsrStockMovement;
+use App\Models\DsrStockReturn;
 use App\Models\Location;
-use App\Models\Retailer;
 use App\Models\Product;
+use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\Unit;
 use App\Models\User;
@@ -287,19 +288,53 @@ it('issues multiple products under one warehouse stock issue reference and dedup
         ->and((int) $secondUnit->fresh()->quantity)->toBe(5);
 });
 
+it('holds representative returns pending until warehouse confirmation restores warehouse stock', function (): void {
+    [$representative, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.issues.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'movement' => 'issue',
+        'location_id' => $warehouse->id,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 4]],
+    ])->assertRedirect();
+    $warehouseStockBeforeReturn = (int) $unit->fresh()->quantity;
+
+    $returnPayload = [
+        'submission_key' => (string) Str::uuid(),
+        'items' => [['unit_id' => $unit->id, 'quantity' => 2]],
+        'note' => 'Unsold stock returned at weekly visit',
+    ];
+    $this->actingAs($representative)->post(route('dsrs.stock-returns.store', $profile), $returnPayload)->assertRedirect();
+    $stockReturn = DsrStockReturn::query()->firstOrFail();
+    expect($stockReturn->status)->toBe('pending')
+        ->and((int) $unit->fresh()->quantity)->toBe($warehouseStockBeforeReturn)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(4);
+
+    actingAsSuperAdmin();
+    $this->post(route('dsrs.stock-returns.approve', $stockReturn))->assertRedirect();
+
+    expect($stockReturn->fresh()->status)->toBe('approved')
+        ->and((int) $unit->fresh()->quantity)->toBe($warehouseStockBeforeReturn + 2)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
+        ->and(DsrStockMovement::query()->where('reference_type', $stockReturn->getMorphClass())->where('reference_id', $stockReturn->id)->exists())->toBeTrue();
+});
+
 it('restricts representative sales to currently assigned brands when brand responsibilities are configured', function (): void {
     [$representative, $profile] = makeFieldRepresentative('sr');
     $customer = makeAssignedRetailer($profile);
     $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
     $assignedBrand = Brand::factory()->create(['name' => 'Realme']);
     $otherBrand = Brand::factory()->create(['name' => 'Walton']);
-    DsrBrandAssignment::query()->create(['dsr_profile_id' => $profile->id, 'brand_id' => $assignedBrand->id, 'assigned_from' => today(), 'active' => true]);
     $assignedUnit = Unit::factory()->for(Product::factory()->create(['brand_id' => $assignedBrand->id]))->create(['quantity' => 5]);
     $restrictedUnit = Unit::factory()->for(Product::factory()->create(['brand_id' => $otherBrand->id]))->create(['quantity' => 5]);
 
     actingAsSuperAdmin();
     $this->post(route('dsrs.issues.store', $profile), ['submission_key' => (string) Str::uuid(), 'unit_id' => $assignedUnit->id, 'quantity' => 2])->assertRedirect();
     $this->post(route('dsrs.issues.store', $profile), ['submission_key' => (string) Str::uuid(), 'unit_id' => $restrictedUnit->id, 'quantity' => 2])->assertRedirect();
+    DsrBrandAssignment::query()->create(['dsr_profile_id' => $profile->id, 'brand_id' => $assignedBrand->id, 'assigned_from' => today(), 'active' => true]);
 
     $salePayload = [
         'invoice_date' => now()->format('Y-m-d H:i'),

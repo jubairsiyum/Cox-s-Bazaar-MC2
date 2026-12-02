@@ -27,6 +27,7 @@ use App\Services\DsrOperationsService;
 use App\Services\MoneyMath;
 use App\Services\NumberingService;
 use App\Services\SalesInvoiceService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -145,7 +146,9 @@ class DsrController extends Controller
                 })
                 ->orderBy('name')
                 ->get(),
-            'units' => Unit::query()->with('product')->orderBy('id')->get(),
+            'units' => $section === 'sales'
+                ? $this->availableRepresentativeUnits($dsr)
+                : Unit::query()->with('product')->orderBy('id')->get(),
             'locations' => $dsr->isDsr() || $dsr->isSr()
                 ? collect([Location::mainWarehouse()])->filter()
                 : Location::query()->active()->orderBy('name')->get(),
@@ -166,6 +169,7 @@ class DsrController extends Controller
             abort_unless($dsr->isDsr() || $request->user()->id === $dsr->user_id || $request->user()->can('dsr-stock.manage'), 403, 'SR stock visibility is limited to the representative and authorized warehouse users.');
             $data['stock'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->selectRaw('unit_id, SUM(quantity) as quantity')->groupBy('unit_id')->havingRaw('SUM(quantity) > 0')->get();
             $data['stockMovements'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with(['unit.product', 'location', 'reference'])->latest('movement_date')->limit(20)->get();
+            $data['stockReturns'] = $dsr->stockReturns()->with(['items.unit.product', 'approver', 'rejecter'])->latest('requested_at')->limit(10)->get();
         }
 
         if ($section === 'deposit') {
@@ -539,5 +543,28 @@ class DsrController extends Controller
         if ($actorProfile === null && ! $request->user()->can($managementPermission) && ! $request->user()->can('dsr.manage')) {
             abort(403, 'You are not authorized to operate this representative profile.');
         }
+    }
+
+    /**
+     * @return Collection<int, Unit>
+     */
+    private function availableRepresentativeUnits(DsrProfile $profile): Collection
+    {
+        $quantities = DsrStockMovement::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->selectRaw('unit_id, SUM(quantity) as available_quantity')
+            ->groupBy('unit_id')
+            ->havingRaw('SUM(quantity) > 0')
+            ->pluck('available_quantity', 'unit_id');
+
+        $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
+
+        return Unit::query()
+            ->with('product')
+            ->whereKey($quantities->keys())
+            ->when($assignedBrandIds->isNotEmpty(), fn ($query) => $query->whereHas('product', fn ($product) => $product->whereIn('brand_id', $assignedBrandIds)))
+            ->orderBy('id')
+            ->get()
+            ->each(fn (Unit $unit) => $unit->setAttribute('representative_available', (int) $quantities->get($unit->id, 0)));
     }
 }

@@ -12,12 +12,14 @@
         <a href="{{ route('field-reports.index', array_merge(request()->query(), ['export' => 'csv'])) }}" class="rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white">Export CSV</a>
     </div>
 
-    <form method="GET" class="grid gap-3 rounded-3xl border border-line bg-surface p-5 shadow-card sm:grid-cols-2 lg:grid-cols-6">
+    <form method="GET" class="grid gap-3 rounded-3xl border border-line bg-surface p-5 shadow-card sm:grid-cols-2 lg:grid-cols-8">
         <label class="text-xs font-semibold text-muted lg:col-span-2">Report<select name="report" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm">@foreach($reports as $key => $label)<option value="{{ $key }}" @selected($report === $key)>{{ $label }}</option>@endforeach</select></label>
         <label class="text-xs font-semibold text-muted lg:col-span-2">Representative<select name="representative_id" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"><option value="">All accessible representatives</option>@foreach($representatives as $representative)<option value="{{ $representative->id }}" @selected((int) request('representative_id') === $representative->id)>{{ $representative->user?->name }} · {{ strtoupper($representative->representative_type) }}</option>@endforeach</select></label>
+        <label class="text-xs font-semibold text-muted">Territory<select name="territory" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"><option value="">All territories</option>@foreach($territories as $territory)<option value="{{ $territory }}" @selected(request('territory') === $territory)>{{ $territory }}</option>@endforeach</select></label>
+        <label class="text-xs font-semibold text-muted">Brand<select name="brand_id" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"><option value="">All brands</option>@foreach($brands as $brand)<option value="{{ $brand->id }}" @selected((int) request('brand_id') === $brand->id)>{{ $brand->name }}</option>@endforeach</select></label>
         <label class="text-xs font-semibold text-muted">From<input type="date" name="from" value="{{ $from }}" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"></label>
         <label class="text-xs font-semibold text-muted">To<input type="date" name="to" value="{{ $to }}" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"></label>
-        <label class="text-xs font-semibold text-muted sm:col-span-2 lg:col-span-4">Search<input name="search" value="{{ request('search') }}" placeholder="Invoice, retailer, product, or payment reference" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"></label>
+        <label class="text-xs font-semibold text-muted sm:col-span-2 lg:col-span-5">Search<input name="search" value="{{ request('search') }}" placeholder="Invoice, retailer, product, or payment reference" class="mt-1 w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm"></label>
         <button class="self-end rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
     </form>
 

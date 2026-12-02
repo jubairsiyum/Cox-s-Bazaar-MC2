@@ -56,7 +56,49 @@
                 <button class="btn btn-primary">Record stock movement</button>
             </form>
         @endcan
+
+        @if(auth()->id() === $dsr->user_id && $stock->isNotEmpty())
+            <form method="POST" action="{{ route('dsrs.stock-returns.store', $dsr) }}" class="space-y-4 rounded-2xl border border-warning/30 bg-warning/5 p-5 lg:col-span-2" x-data="dsrIssueForm()">
+                @csrf
+                <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
+                <h2 class="text-lg font-semibold">Request return to Main Warehouse</h2>
+                <p class="text-sm text-muted">Returned products stay in your hand-stock ledger until Warehouse confirms receipt. Select the quantities you are physically returning.</p>
+                <div class="space-y-3">
+                    <template x-for="(item, index) in items" :key="item.key">
+                        <div class="grid gap-3 sm:grid-cols-[1fr_140px_auto]">
+                            <label class="block text-sm font-medium">Product
+                                <select :name="`items[${index}][unit_id]`" required class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
+                                    <option value="">Select held product</option>
+                                    @foreach($stock as $row)<option value="{{ $row->unit_id }}">{{ $row->unit?->product?->name }} · {{ $row->quantity }} held</option>@endforeach
+                                </select>
+                            </label>
+                            <label class="block text-sm font-medium">Return quantity
+                                <input :name="`items[${index}][quantity]`" type="number" min="1" required class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
+                            </label>
+                            <button type="button" x-show="items.length > 1" @click="remove(index)" class="self-end rounded-lg px-3 py-2 text-sm font-semibold text-danger hover:bg-danger/10">Remove</button>
+                        </div>
+                    </template>
+                </div>
+                <button type="button" @click="add()" class="rounded-lg border border-warning/40 px-3 py-2 text-sm font-semibold">+ Add return line</button>
+                <label class="block text-sm font-medium">Return note<textarea name="note" rows="2" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5"></textarea></label>
+                <button class="btn">Submit return request</button>
+            </form>
+        @endif
     </div>
+
+    @if(isset($stockReturns) && $stockReturns->isNotEmpty())
+        <section class="rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <h2 class="text-lg font-semibold">Recent return requests</h2>
+            <div class="mt-3 space-y-3">
+                @foreach($stockReturns as $stockReturn)
+                    <div class="flex flex-col gap-2 rounded-xl border border-line p-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div><p class="font-semibold">{{ $stockReturn->return_no }} · {{ ucfirst($stockReturn->status) }}</p><p class="text-xs text-muted">{{ $stockReturn->items->map(fn ($item) => ($item->unit?->product?->name ?? 'Product').' × '.$item->quantity)->join(', ') }}</p></div>
+                        @if($stockReturn->rejection_reason)<p class="text-xs text-danger">{{ $stockReturn->rejection_reason }}</p>@endif
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
 
     <section class="overflow-hidden rounded-2xl border border-line bg-surface p-5 shadow-card">
         <h2 class="text-lg font-semibold">Recent stock movements</h2>
@@ -71,7 +113,7 @@
                             <td>{{ ucfirst(str_replace('_', ' ', $movement->type)) }}</td>
                             <td>{{ $movement->quantity }}</td>
                             <td>{{ $movement->location?->name ?? 'Representative stock' }}</td>
-                            <td>{{ $movement->issue_reference ?? $movement->reference?->invoice_no ?? $movement->note ?? '—' }}</td>
+                            <td>{{ $movement->issue_reference ?? $movement->reference?->invoice_no ?? $movement->reference?->return_no ?? $movement->note ?? '—' }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="6" class="py-6 text-center text-muted">No stock movements recorded.</td></tr>

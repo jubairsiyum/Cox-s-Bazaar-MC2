@@ -287,7 +287,8 @@ Alpine.data("authStage", authStage);
 
 // Field representative operation forms. These are registered globally because
 // compact DSR operation pages are separate Blade views from the full ledger.
-Alpine.data("dsrSaleForm", () => ({
+Alpine.data("dsrSaleForm", (stockByUnit = {}) => ({
+    stockByUnit,
     items: [{ key: Date.now(), unitId: "", quantity: 1, unitPrice: 0, discount: 0 }],
     subtotal() {
         return this.items.reduce((total, item) => total + (Number(item.quantity || 0) * Number(item.unitPrice || 0)), 0);
@@ -297,6 +298,9 @@ Alpine.data("dsrSaleForm", () => ({
     },
     total() {
         return Math.max(0, this.subtotal() - this.discountTotal());
+    },
+    availability(unitId) {
+        return Number(this.stockByUnit[unitId] || 0);
     },
     add() {
         this.items.push({ key: Date.now() + this.items.length, unitId: "", quantity: 1, unitPrice: 0, discount: 0 });

@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Dsr\StoreDsrStockReturnRequest;
-use App\Models\DsrCashDeposit;
 use App\Models\DsrProfile;
-use App\Models\DsrStockMovement;
 use App\Models\DsrStockReturn;
+use App\Models\DsrStockReturnItem;
 use App\Models\Location;
 use App\Models\Unit;
 use App\Services\AuditService;
@@ -25,7 +24,10 @@ class DsrStockReturnController extends Controller
         $returns = DsrStockReturn::query()
             ->with(['representative.user', 'requester', 'items.unit.product'])
             ->when(in_array($status, ['pending', 'approved', 'rejected'], true), fn ($query) => $query->where('status', $status))
-            ->when($request->filled('search'), fn ($query) => $query->where('return_no', 'like', '%'.$request->string('search')->toString().'%')->orWhereHas('representative.user', fn ($user) => $user->where('name', 'like', '%'.$request->string('search')->toString().'%')))
+            ->when($request->filled('search'), fn ($query) => $query->where(
+                fn ($filter) => $filter->where('return_no', 'like', '%'.$request->string('search')->toString().'%')
+                    ->orWhereHas('representative.user', fn ($user) => $user->where('name', 'like', '%'.$request->string('search')->toString().'%')),
+            ))
             ->latest('requested_at')
             ->paginate(25)
             ->withQueryString();
@@ -49,7 +51,7 @@ class DsrStockReturnController extends Controller
 
             foreach ($data['items'] as $line) {
                 $unit = Unit::query()->whereKey($line['unit_id'])->lockForUpdate()->firstOrFail();
-                $pendingQuantity = (int) \App\Models\DsrStockReturnItem::query()
+                $pendingQuantity = (int) DsrStockReturnItem::query()
                     ->where('unit_id', $unit->id)
                     ->whereHas('stockReturn', fn ($query) => $query->where('dsr_profile_id', $dsr->id)->where('status', 'pending'))
                     ->sum('quantity');
