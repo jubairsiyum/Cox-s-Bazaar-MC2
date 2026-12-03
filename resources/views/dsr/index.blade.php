@@ -1,34 +1,416 @@
 @extends('layouts.app')
 
+@section('title', 'DSR / SR Dashboard — ' . config('app.name', "Cox's Bazaar Mobile Center"))
+@section('page_title', 'DSR / SR Dashboard')
+
 @section('content')
-<div class="p-6 space-y-6">
-    @if(session('success'))<div class="rounded-xl border border-success/30 bg-success/10 p-4 text-sm text-success">{{ session('success') }}</div>@endif
-    @if(session('error'))<div class="rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">{{ session('error') }}</div>@endif
-    @if(!$hasRepresentativeProfile && !auth()->user()->can('dsr.manage'))<div class="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm"><strong>Representative setup is incomplete.</strong><p class="mt-1">Your user account has DSR/SR access, but no representative profile is linked yet. Ask an administrator to enable the DSR/SR profile from Users.</p></div>@endif
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div><p class="text-sm font-semibold uppercase tracking-wider text-brand-600">Field operations</p><h1 class="text-2xl font-semibold">DSR / SR Dashboard</h1><p class="text-sm text-muted">Start today’s visit, sale, collection, stock, deposit, or settlement workflow.</p></div>
-    @can('dsr.manage')<a class="btn btn-primary" href="{{ route('users.create') }}">Create SR / DSR User</a>@endcan
-    </div>
-    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        @foreach(['total_srs'=>'SRs','total_dsrs'=>'DSRs','active_representatives'=>'Active representatives','sales_today'=>'Sales today','sales_month'=>'Sales this month','collections_today'=>'Collections today','retailer_due'=>'Retailer due','cash_held'=>'Cash held by representatives','pending_deposits'=>'Pending office deposits','pending_settlements'=>'Settlements awaiting review','stock_value'=>'Net assigned stock value'] as $field => $label)
-            <div class="rounded-2xl border border-line bg-surface p-4 shadow-card"><div class="text-xs font-semibold uppercase tracking-wide text-muted">{{ $label }}</div><div class="mt-2 text-xl font-bold tabular-nums">@if($field === 'pending_settlements'){{ number_format($metrics[$field]) }}@else @bdt($metrics[$field]) @endif</div></div>
-        @endforeach
-    </div>
-    @if($profiles->count() === 1 && ($profile = $profiles->first()))
-    <section class="rounded-2xl border border-brand-500/20 bg-brand-500/5 p-4"><div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 class="font-semibold">{{ $profile->user?->name }} <span class="text-sm font-normal text-muted">({{ strtoupper($profile->representative_type ?? 'dsr') }})</span></h2><p class="text-sm text-muted">{{ $profile->dsr_no }} · {{ $profile->settlement_frequency_label }}</p></div><a class="btn btn-primary" href="{{ route('dsrs.ledger', $profile) }}">Open field workspace</a></div></section>
+<div class="space-y-6">
+    {{-- Inline Flash Alerts --}}
+    @if(session('success'))
+        <div x-data="{ show: true }" x-show="show" class="flex items-center justify-between gap-3 rounded-2xl border border-success/30 bg-success/10 px-4 py-3.5 text-sm font-medium text-success">
+            <div class="flex items-center gap-2.5">
+                <x-icon name="check" class="size-4 shrink-0" />
+                <span>{{ session('success') }}</span>
+            </div>
+            <button type="button" @click="show = false" class="text-success/80 hover:text-success cursor-pointer" aria-label="Dismiss">&times;</button>
+        </div>
     @endif
-    <section><div class="mb-3 flex items-center justify-between"><div><h2 class="text-lg font-semibold">Daily actions</h2><p class="text-sm text-muted">Use the field workspace for transaction entry and operational history.</p></div></div><div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">@if($profiles->count() === 1 && ($profile = $profiles->first()))<a class="rounded-xl border p-4 transition hover:border-brand-500 hover:bg-soft" href="{{ route('dsrs.ledger', $profile) }}"><strong>Visit retailer</strong><p class="mt-1 text-xs text-muted">Search a retailer and record a sale or collection.</p></a><a class="rounded-xl border p-4 transition hover:border-brand-500 hover:bg-soft" href="{{ route('dsrs.ledger', $profile) }}#retailer-onboarding"><strong>New retailer</strong><p class="mt-1 text-xs text-muted">Create a provisional retailer safely in the field.</p></a>@if($profile->isDsr())<a class="rounded-xl border p-4 transition hover:border-brand-500 hover:bg-soft" href="{{ route('dsrs.ledger', $profile) }}#stock-actions"><strong>Manage hand stock</strong><p class="mt-1 text-xs text-muted">Review stock and request an issue from warehouse.</p></a><a class="rounded-xl border p-4 transition hover:border-brand-500 hover:bg-soft" href="{{ route('dsrs.ledger', $profile) }}#cash-actions"><strong>Submit deposit</strong><p class="mt-1 text-xs text-muted">Submit held field cash for office approval.</p></a>@endif @endif</div></section>
-    <div class="overflow-x-auto rounded-lg border">
-        <table class="min-w-full text-sm">
-            <thead><tr class="border-b text-left"><th class="p-3">Representative</th><th class="p-3">Type</th><th class="p-3">Settlement</th><th class="p-3">Assigned retailers</th><th class="p-3">Hand-stock units</th><th class="p-3">Sales</th><th class="p-3">Collections</th><th class="p-3">Actions</th></tr></thead>
-            <tbody>
-            @forelse ($profiles as $profile)
-                <tr class="border-b"><td class="p-3"><a href="{{ route('dsrs.ledger', $profile) }}" class="text-brand-600">{{ $profile->user?->name }} ({{ $profile->dsr_no }})</a></td><td class="p-3">{{ strtoupper($profile->representative_type ?? 'dsr') }}</td><td class="p-3">{{ $profile->settlement_frequency_label }}</td><td class="p-3">{{ $profile->retailers_count }}</td><td class="p-3">{{ $profile->stock_movements_sum_quantity ?? 0 }}</td><td class="p-3">@bdt($profile->posted_sales_total ?? 0)</td><td class="p-3">@bdt($profile->collections_sum_amount ?? 0)</td><td class="p-3"><a class="btn btn-sm" href="{{ route('dsrs.ledger', $profile) }}">Open portal</a></td></tr>
-            @empty
-                <tr><td colspan="8" class="p-6 text-center">No field representatives found.</td></tr>
-            @endforelse
-            </tbody>
-        </table>
+    @if(session('error'))
+        <div x-data="{ show: true }" x-show="show" class="flex items-center justify-between gap-3 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3.5 text-sm font-medium text-danger">
+            <div class="flex items-center gap-2.5">
+                <x-icon name="alert-triangle" class="size-4 shrink-0" />
+                <span>{{ session('error') }}</span>
+            </div>
+            <button type="button" @click="show = false" class="text-danger/80 hover:text-danger cursor-pointer" aria-label="Dismiss">&times;</button>
+        </div>
+    @endif
+
+    @if(!$hasRepresentativeProfile && !auth()->user()->can('dsr.manage'))
+        <div class="rounded-3xl border border-warning/30 bg-warning/10 p-5 shadow-2xs">
+            <div class="flex items-start gap-3.5">
+                <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/15 text-warning ring-1 ring-warning/25">
+                    <x-icon name="alert-triangle" class="size-5" />
+                </div>
+                <div class="min-w-0 flex-1">
+                    <h2 class="text-sm font-bold text-ink">Representative setup is incomplete</h2>
+                    <p class="mt-1 text-xs sm:text-sm text-muted">
+                        Your user account has DSR/SR access, but no representative profile is linked yet. Ask an administrator to enable the DSR/SR profile from Users.
+                    </p>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Top Breadcrumb & Executive Header --}}
+    <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+            <nav class="mb-2 flex items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
+                <a href="{{ route('dashboard') }}" class="inline-flex items-center gap-1 hover:text-brand-500 transition-colors">
+                    <x-icon name="dashboard" class="size-3.5" />
+                    <span>Home</span>
+                </a>
+                <span class="text-muted/60">/</span>
+                <span class="text-muted">Field Operations</span>
+                <span class="text-muted/60">/</span>
+                <span class="font-medium text-ink">DSR / SR Dashboard</span>
+            </nav>
+
+            <div class="flex items-center gap-3 flex-wrap">
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">DSR / SR Dashboard</h1>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
+                    <span class="size-1.5 rounded-full bg-brand-500"></span>
+                    {{ number_format($metrics['active_representatives']) }} active {{ Str::plural('representative', $metrics['active_representatives']) }}
+                </span>
+            </div>
+            <p class="mt-1 text-xs sm:text-sm text-muted">Start today’s visit, sale, collection, stock, deposit, or settlement workflow.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            @can('dsr-settlements.manage')
+                <a href="{{ route('dsrs.deposits.queue') }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:border-brand-500/40 transition-colors">
+                    <x-icon name="wallet" class="size-4 text-muted" />
+                    <span>Deposit Queue</span>
+                    @if(($metrics['pending_deposits'] ?? 0) > 0)
+                        <span class="rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-bold text-warning tabular-nums">@bdt($metrics['pending_deposits'])</span>
+                    @endif
+                </a>
+                <a href="{{ route('dsrs.settlements.queue') }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:border-brand-500/40 transition-colors">
+                    <x-icon name="taxes" class="size-4 text-muted" />
+                    <span>Settlements</span>
+                    @if(($metrics['pending_settlements'] ?? 0) > 0)
+                        <span class="rounded-full bg-brand-500/15 px-2 py-0.5 text-[11px] font-bold text-brand-500 tabular-nums">{{ number_format($metrics['pending_settlements']) }}</span>
+                    @endif
+                </a>
+            @endcan
+            @can('dsr-stock.manage')
+                <a href="{{ route('dsrs.stock-returns.index') }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:border-brand-500/40 transition-colors">
+                    <x-icon name="box" class="size-4 text-muted" />
+                    <span>Stock Returns</span>
+                </a>
+            @endcan
+            @can('dsr.manage')
+                <a href="{{ route('users.create') }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
+                    <x-icon name="plus" class="size-4" />
+                    <span>Create SR / DSR User</span>
+                </a>
+            @endcan
+        </div>
     </div>
-    {{ $profiles->links() }}
+
+    {{-- 4-Card Field Intelligence Strip --}}
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {{-- Card 1: Field Force --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">Active Representatives</span>
+                    <p class="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-ink tabular-nums">
+                        {{ number_format($metrics['active_representatives']) }}
+                    </p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                    <x-icon name="drivers" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span class="inline-flex items-center rounded-full bg-brand-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-brand-500 tabular-nums">
+                    {{ number_format($metrics['total_dsrs']) }} DSR
+                </span>
+                <span class="inline-flex items-center rounded-full bg-soft px-2.5 py-0.5 text-[11px] font-semibold text-ink tabular-nums">
+                    {{ number_format($metrics['total_srs']) }} SR
+                </span>
+                <span>· {{ number_format($metrics['pending_settlements']) }} awaiting review</span>
+            </div>
+        </div>
+
+        {{-- Card 2: Field Sales --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">Sales Today</span>
+                    <p class="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-ink tabular-nums">
+                        @bdt($metrics['sales_today'] ?? 0)
+                    </p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
+                    <x-icon name="trend-up" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-between text-xs text-muted">
+                <span>This month</span>
+                <strong class="font-semibold text-ink tabular-nums">@bdt($metrics['sales_month'] ?? 0)</strong>
+            </div>
+        </div>
+
+        {{-- Card 3: Collections & Cash Held --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">Cash Held by Reps</span>
+                    <p class="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-ink tabular-nums">
+                        @bdt($metrics['cash_held'] ?? 0)
+                    </p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
+                    <x-icon name="wallet" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+                <span>Today’s collections: <strong class="text-success tabular-nums">@bdt($metrics['collections_today'] ?? 0)</strong></span>
+                @if(($metrics['pending_deposits'] ?? 0) > 0)
+                    <span class="rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning tabular-nums">@bdt($metrics['pending_deposits']) pending</span>
+                @endif
+            </div>
+        </div>
+
+        {{-- Card 4: Stock & Retailer Due --}}
+        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card lift flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">Retailer Due</span>
+                    <p class="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-danger tabular-nums">
+                        @bdt($metrics['retailer_due'] ?? 0)
+                    </p>
+                </div>
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-danger/10 text-danger ring-1 ring-danger/20">
+                    <x-icon name="box" class="size-5" />
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-between text-xs text-muted">
+                <span>Assigned stock value</span>
+                <strong class="font-semibold text-ink tabular-nums">@bdt($metrics['stock_value'] ?? 0)</strong>
+            </div>
+        </div>
+    </div>
+
+    {{-- Single-Representative Featured Workspace & Quick Actions --}}
+    @if($profiles->count() === 1 && ($profile = $profiles->first()))
+        <section class="rounded-3xl border border-brand-500/25 bg-surface p-5 sm:p-6 shadow-card">
+            <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex items-center gap-4 min-w-0">
+                    <x-avatar :name="$profile->user?->name ?? 'Rep'" size="lg" />
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h2 class="text-lg font-bold text-ink truncate">{{ $profile->user?->name }}</h2>
+                            <span class="inline-flex items-center rounded-full bg-brand-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-brand-500">
+                                {{ strtoupper($profile->representative_type ?? 'dsr') }}
+                            </span>
+                            <span class="inline-flex items-center rounded-full bg-soft px-2.5 py-0.5 text-[11px] font-semibold text-muted border border-line">
+                                {{ $profile->dsr_no }}
+                            </span>
+                        </div>
+                        <p class="mt-1 text-xs sm:text-sm text-muted">
+                            {{ $profile->settlement_frequency_label }} settlement
+                            @if($profile->territory)
+                                · Territory: <strong class="text-ink">{{ $profile->territory }}</strong>
+                            @endif
+                        </p>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <a href="{{ route('dsrs.settlement', $profile) }}"
+                       class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft transition-colors">
+                        <x-icon name="taxes" class="size-4 text-muted" />
+                        <span>Settlement</span>
+                    </a>
+                    <a href="{{ route('dsrs.ledger', $profile) }}"
+                       class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
+                        <span>Open field workspace</span>
+                        <x-icon name="arrow-up-right" class="size-4" />
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <section class="space-y-3">
+            <div>
+                <h2 class="text-base sm:text-lg font-bold text-ink">Daily actions</h2>
+                <p class="text-xs sm:text-sm text-muted">Jump directly into a field task or use the full field workspace for transaction history.</p>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                @can('dsr-sales.manage')
+                    <a href="{{ route('dsrs.sales', $profile) }}"
+                       class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                        <div class="flex items-center justify-between">
+                            <span class="flex size-10 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                                <x-icon name="cart" class="size-5" />
+                            </span>
+                            <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                        </div>
+                        <h3 class="mt-4 text-sm font-bold text-ink">Visit retailer</h3>
+                        <p class="mt-1 text-xs text-muted">Search a retailer and record a field sale.</p>
+                    </a>
+
+                    <a href="{{ route('dsrs.collections', $profile) }}"
+                       class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                        <div class="flex items-center justify-between">
+                            <span class="flex size-10 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
+                                <x-icon name="payments" class="size-5" />
+                            </span>
+                            <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                        </div>
+                        <h3 class="mt-4 text-sm font-bold text-ink">Record collection</h3>
+                        <p class="mt-1 text-xs text-muted">Allocate payments against open retailer invoices.</p>
+                    </a>
+
+                    <a href="{{ route('dsrs.retailers.create', $profile) }}"
+                       class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                        <div class="flex items-center justify-between">
+                            <span class="flex size-10 items-center justify-center rounded-2xl bg-soft text-brand-500 ring-1 ring-brand-500/20">
+                                <x-icon name="store" class="size-5" />
+                            </span>
+                            <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                        </div>
+                        <h3 class="mt-4 text-sm font-bold text-ink">New retailer</h3>
+                        <p class="mt-1 text-xs text-muted">Create a provisional retailer safely in the field.</p>
+                    </a>
+                @else
+                    <a href="{{ route('dsrs.ledger', $profile) }}"
+                       class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                        <div class="flex items-center justify-between">
+                            <span class="flex size-10 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                                <x-icon name="cart" class="size-5" />
+                            </span>
+                            <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                        </div>
+                        <h3 class="mt-4 text-sm font-bold text-ink">Visit retailer</h3>
+                        <p class="mt-1 text-xs text-muted">Search a retailer and review sales &amp; collections.</p>
+                    </a>
+                @endcan
+
+                @if($profile->isDsr())
+                    @can('inventory.view')
+                        <a href="{{ route('dsrs.stock', $profile) }}"
+                           class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                            <div class="flex items-center justify-between">
+                                <span class="flex size-10 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
+                                    <x-icon name="box" class="size-5" />
+                                </span>
+                                <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                            </div>
+                            <h3 class="mt-4 text-sm font-bold text-ink">Manage hand stock</h3>
+                            <p class="mt-1 text-xs text-muted">Review stock and submit warehouse return requests.</p>
+                        </a>
+                    @endcan
+
+                    @canany(['dsr-deposits.submit', 'dsr-settlements.manage'])
+                        <a href="{{ route('dsrs.deposits', $profile) }}"
+                           class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
+                            <div class="flex items-center justify-between">
+                                <span class="flex size-10 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
+                                    <x-icon name="wallet" class="size-5" />
+                                </span>
+                                <x-icon name="arrow-up-right" class="size-4 text-muted group-hover:text-brand-500 transition-colors" />
+                            </div>
+                            <h3 class="mt-4 text-sm font-bold text-ink">Submit deposit</h3>
+                            <p class="mt-1 text-xs text-muted">Submit held field cash for office approval.</p>
+                        </a>
+                    @endcanany
+                @endif
+            </div>
+        </section>
+    @endif
+
+    {{-- Representatives Table --}}
+    <section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
+        <div class="flex flex-col gap-2 border-b border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div>
+                <h2 class="text-base sm:text-lg font-bold text-ink">Field Representatives</h2>
+                <p class="text-xs text-muted">Performance overview, assigned retailers, hand stock, and quick workspace access.</p>
+            </div>
+            @can('reports.view')
+                <a href="{{ route('field-reports.index') }}"
+                   class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-500 hover:text-brand-600 transition-colors">
+                    <span>Field Operations Report</span>
+                    <x-icon name="arrow-up-right" class="size-3.5" />
+                </a>
+            @endcan
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="min-w-full text-left text-sm">
+                <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">
+                    <tr>
+                        <th class="px-5 py-3.5">Representative</th>
+                        <th class="px-4 py-3.5">Type</th>
+                        <th class="px-4 py-3.5">Settlement</th>
+                        <th class="px-4 py-3.5 text-right">Assigned Retailers</th>
+                        <th class="px-4 py-3.5 text-right">Hand Stock</th>
+                        <th class="px-4 py-3.5 text-right">Posted Sales</th>
+                        <th class="px-4 py-3.5 text-right">Collections</th>
+                        <th class="px-5 py-3.5 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                    @forelse ($profiles as $profile)
+                        <tr class="hover:bg-soft/40 transition-colors">
+                            <td class="px-5 py-4">
+                                <div class="flex items-center gap-3">
+                                    <x-avatar :name="$profile->user?->name ?? 'Rep'" size="md" />
+                                    <div class="min-w-0">
+                                        <a href="{{ route('dsrs.ledger', $profile) }}" class="block truncate font-semibold text-ink hover:text-brand-500 transition-colors">
+                                            {{ $profile->user?->name }}
+                                        </a>
+                                        <p class="text-xs text-muted tabular-nums">
+                                            {{ $profile->dsr_no }}@if($profile->territory) · {{ $profile->territory }}@endif
+                                        </p>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="px-4 py-4">
+                                @php $repType = strtoupper($profile->representative_type ?? 'dsr'); @endphp
+                                <span class="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider {{ $repType === 'DSR' ? 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20' : 'bg-soft text-ink ring-1 ring-line' }}">
+                                    {{ $repType }}
+                                </span>
+                            </td>
+                            <td class="px-4 py-4 text-muted">
+                                {{ $profile->settlement_frequency_label }}
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
+                                {{ number_format((int) $profile->retailers_count) }}
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
+                                {{ number_format((int) ($profile->stock_movements_sum_quantity ?? 0)) }} <span class="text-xs font-normal text-muted">units</span>
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
+                                @bdt($profile->posted_sales_total ?? 0)
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-success tabular-nums">
+                                @bdt($profile->collections_sum_amount ?? 0)
+                            </td>
+                            <td class="px-5 py-4 text-right">
+                                <div class="inline-flex items-center justify-end gap-2">
+                                    <a href="{{ route('dsrs.settlement', $profile) }}"
+                                       class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-soft transition-colors">
+                                        Settlement
+                                    </a>
+                                    <a href="{{ route('dsrs.ledger', $profile) }}"
+                                       class="rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-brand-600 transition-colors">
+                                        Open portal
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="8" class="px-5 py-12 text-center">
+                                <x-empty-state message="No field representatives found." />
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if($profiles->hasPages())
+            <div class="border-t border-line px-5 py-4">
+                <x-pagination :paginator="$profiles" />
+            </div>
+        @endif
+    </section>
 </div>
 @endsection

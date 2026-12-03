@@ -81,6 +81,7 @@
          phone: @js($initialPhone),
          isDsr: @js($isDsr),
          settlementFrequency: @js(old('settlement_frequency', $dsrProfile?->settlement_frequency ?? 'weekly')),
+         retailerSearch: '',
         showPassword: false,
         showConfirm: false,
         branchScopedRoles: ['Outlet Manager', 'Manager', 'Sales Staff', 'Storekeeper', 'Accountant'],
@@ -336,72 +337,148 @@
 
     </div>
 
-    <div class="rounded-3xl border border-line bg-surface p-6 sm:p-7 shadow-card space-y-5">
-        <div class="flex items-center justify-between gap-4">
-            <div>
-                <h2 class="text-base font-bold text-ink">Field Representative Setup</h2>
-                <p class="text-xs text-muted">Configure the field representative profile, settlement cadence, territory, and retailer route assignments.</p>
+    <div class="rounded-3xl border border-line bg-surface p-6 sm:p-7 shadow-card space-y-6"
+         x-effect="if (selectedRoles.includes('DSR') || selectedRoles.includes('SR')) { isDsr = true; }">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-line">
+            <div class="flex items-center gap-3">
+                <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                    <x-icon name="trips" class="size-5" />
+                </div>
+                <div>
+                    <h2 class="text-base font-bold text-ink">Field Representative Setup</h2>
+                    <p class="text-xs text-muted">Configure the field representative profile, settlement cadence, territory, brand scope, and retailer route assignments.</p>
+                </div>
             </div>
-            <label class="inline-flex items-center gap-2 text-sm font-semibold"><input type="checkbox" x-model="isDsr"> Configure field representative settings</label>
+
+            <label class="inline-flex items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-xs sm:text-sm font-semibold text-ink shadow-2xs cursor-pointer hover:border-brand-500/40 transition-colors shrink-0">
+                <input type="checkbox" x-model="isDsr" class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/30 cursor-pointer">
+                <span>Configure field representative settings</span>
+            </label>
         </div>
-        <div x-show="isDsr" x-cloak class="space-y-4">
-            <label class="block text-xs font-semibold uppercase tracking-wider">Settlement frequency
-                <select name="settlement_frequency" x-model="settlementFrequency" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
-                    <option value="weekly">Weekly</option>
-                    <option value="daily">Daily</option>
-                    <option value="custom">Custom</option>
-                </select>
-            </label>
-            <div class="grid gap-4 sm:grid-cols-2">
-                <label class="block text-xs font-semibold uppercase tracking-wider">Assigned territory / area
-                    <input name="territory" value="{{ old('territory', $dsrProfile?->territory ?? '') }}" placeholder="e.g. Cox's Bazar Sadar" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
-                </label>
-                <label class="block text-xs font-semibold uppercase tracking-wider">Joining date
-                    <input type="date" name="joined_at" value="{{ old('joined_at', $dsrProfile?->joined_at?->format('Y-m-d') ?? '') }}" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
-                </label>
+
+        <div x-show="isDsr" x-cloak class="space-y-5">
+            <div class="grid gap-5 sm:grid-cols-3">
+                <div>
+                    <label for="settlement_frequency" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Settlement Frequency
+                    </label>
+                    <select id="settlement_frequency" name="settlement_frequency" x-model="settlementFrequency"
+                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                        <option value="weekly">Weekly</option>
+                        <option value="daily">Daily</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="territory" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Assigned Territory / Area
+                    </label>
+                    <input id="territory" name="territory" value="{{ old('territory', $dsrProfile?->territory ?? '') }}"
+                           placeholder="e.g. Cox's Bazar Sadar"
+                           class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                </div>
+
+                <div>
+                    <label for="joined_at" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Joining Date
+                    </label>
+                    <input id="joined_at" type="date" name="joined_at" value="{{ old('joined_at', $dsrProfile?->joined_at?->format('Y-m-d') ?? '') }}"
+                           class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                </div>
             </div>
-            <label class="block text-xs font-semibold uppercase tracking-wider">Representative address
-                <textarea name="representative_address" rows="2" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">{{ old('representative_address', $dsrProfile?->address ?? '') }}</textarea>
-            </label>
-            <label class="block text-xs font-semibold uppercase tracking-wider">Representative notes
-                <textarea name="profile_note" rows="2" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">{{ old('profile_note', $dsrProfile?->note ?? '') }}</textarea>
-            </label>
-            <div class="rounded-2xl border border-line bg-canvas p-4">
-                <p class="text-sm font-bold text-ink">Assigned product brands <span class="font-normal text-muted">(optional)</span></p>
-                <p class="mt-1 text-xs text-muted">When brands are selected, the representative can only sell products from those brands. Leave blank for existing representatives with no brand restriction.</p>
-                <div class="mt-3 flex flex-wrap gap-3">
+
+            <div x-show="settlementFrequency === 'custom'" x-cloak>
+                <label for="custom_settlement_frequency" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                    Custom Settlement Schedule
+                </label>
+                <input id="custom_settlement_frequency" name="custom_settlement_frequency"
+                       value="{{ old('custom_settlement_frequency', $dsrProfile?->custom_settlement_frequency ?? '') }}"
+                       placeholder="e.g. Every 10 days or Month-end"
+                       class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                <p class="mt-1 text-xs text-muted">Describe when the representative must settle collected cash and outstanding stock.</p>
+            </div>
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <div>
+                    <label for="representative_address" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Representative Address
+                    </label>
+                    <textarea id="representative_address" name="representative_address" rows="2" placeholder="Home or operational hub address"
+                              class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">{{ old('representative_address', $dsrProfile?->address ?? '') }}</textarea>
+                </div>
+
+                <div>
+                    <label for="profile_note" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        Representative Notes
+                    </label>
+                    <textarea id="profile_note" name="profile_note" rows="2" placeholder="Route notes or commission instructions"
+                              class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">{{ old('profile_note', $dsrProfile?->note ?? '') }}</textarea>
+                </div>
+            </div>
+
+            {{-- Assigned Product Brands --}}
+            <div class="rounded-2xl border border-line bg-soft/35 p-4 sm:p-5 space-y-3">
+                <div>
+                    <p class="text-sm font-bold text-ink">Assigned product brands <span class="text-xs font-normal text-muted">(optional)</span></p>
+                    <p class="mt-0.5 text-xs text-muted">When brands are selected, the representative can only sell products from those brands. Leave blank for no brand restriction.</p>
+                </div>
+                <div class="flex flex-wrap gap-2.5">
                     @forelse(($brands ?? collect()) as $brand)
-                        <label class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm"><input type="checkbox" name="brand_ids[]" value="{{ $brand->id }}" @checked(in_array($brand->id, $dsrBrandIds))>{{ $brand->name }}</label>
-                    @empty
-                        <p class="text-sm text-muted">Create brands in Master Data before assigning product responsibilities.</p>
-                    @endforelse
-                </div>
-            </div>
-            <label x-show="settlementFrequency === 'custom'" x-cloak class="block text-xs font-semibold uppercase tracking-wider">Custom settlement schedule
-                <input name="custom_settlement_frequency" value="{{ old('custom_settlement_frequency', $dsrProfile?->custom_settlement_frequency ?? '') }}" placeholder="e.g. Every 10 days or Month-end" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
-                <span class="mt-1 block text-xs normal-case font-normal text-muted">Describe when the representative must settle collected cash and outstanding stock.</span>
-            </label>
-            <div class="rounded-2xl border border-line bg-canvas p-4">
-                <div class="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
-                    <div><p class="text-sm font-bold text-ink">Assigned route retailers <span class="font-normal text-muted">(optional)</span></p><p class="mt-1 text-xs text-muted">DSR sales are limited to active assigned retailers. SRs may serve retailers outside their suggested route.</p></div>
-                    <a href="{{ route('retailers.index') }}" target="_blank" class="text-xs font-semibold text-brand-500 hover:text-brand-600">Open Retailer Directory ↗</a>
-                </div>
-                <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    @forelse(($retailers ?? collect()) as $retailer)
-                        <label class="flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3 text-sm transition hover:border-brand-500/40">
-                            <input type="checkbox" name="retailer_ids[]" value="{{ $retailer->id }}" @checked(in_array($retailer->id, $dsrRetailerIds)) class="mt-0.5">
-                            <span class="min-w-0"><span class="block truncate font-semibold text-ink">{{ $retailer->customer?->name }}</span><span class="mt-0.5 block truncate text-xs text-muted">{{ $retailer->retailer_code }} · {{ $retailer->customer?->mobile ?: 'No mobile' }}</span><span class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $retailer->customer?->is_provisional ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success' }}">{{ $retailer->customer?->is_provisional ? 'Provisional' : 'Verified' }}</span></span>
+                        <label class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink cursor-pointer hover:border-brand-500/40 transition-colors">
+                            <input type="checkbox" name="brand_ids[]" value="{{ $brand->id }}" @checked(in_array($brand->id, $dsrBrandIds)) class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/30">
+                            <span>{{ $brand->name }}</span>
                         </label>
                     @empty
-                        <div class="sm:col-span-2 lg:col-span-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No active retailers are available yet. Create or activate an accounting customer, then manage it from the Retailer Directory.</div>
+                        <p class="text-xs text-muted">Create brands in Master Data before assigning product responsibilities.</p>
+                    @endforelse
+                </div>
+            </div>
+
+            {{-- Assigned Route Retailers --}}
+            <div class="rounded-2xl border border-line bg-soft/35 p-4 sm:p-5 space-y-4">
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <p class="text-sm font-bold text-ink">Assigned route retailers <span class="text-xs font-normal text-muted">(optional)</span></p>
+                        <p class="mt-0.5 text-xs text-muted">DSR sales are limited to active assigned retailers. SRs may serve retailers outside their suggested route.</p>
+                    </div>
+                    <div class="flex items-center gap-3 shrink-0">
+                        @if(($retailers ?? collect())->isNotEmpty())
+                            <input type="search" x-model="retailerSearch" placeholder="Filter retailers..."
+                                   class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:border-brand-500 focus:outline-hidden">
+                        @endif
+                        <a href="{{ route('retailers.index') }}" target="_blank" class="text-xs font-semibold text-brand-500 hover:text-brand-600 whitespace-nowrap">Open Retailer Directory ↗</a>
+                    </div>
+                </div>
+
+                <div class="grid max-h-80 gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3 custom-scrollbar">
+                    @forelse(($retailers ?? collect()) as $retailer)
+                        @php
+                            $searchHaystack = strtolower(trim(($retailer->customer?->name ?? '') . ' ' . $retailer->retailer_code . ' ' . ($retailer->customer?->mobile ?? '')));
+                        @endphp
+                        <label x-show="!retailerSearch || @js($searchHaystack).includes(retailerSearch.toLowerCase())"
+                               class="flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3 text-sm transition hover:border-brand-500/40">
+                            <input type="checkbox" name="retailer_ids[]" value="{{ $retailer->id }}" @checked(in_array($retailer->id, $dsrRetailerIds)) class="mt-0.5 size-4 rounded border-line text-brand-500 focus:ring-brand-500/30 shrink-0">
+                            <span class="min-w-0">
+                                <span class="block truncate font-semibold text-ink">{{ $retailer->customer?->name }}</span>
+                                <span class="mt-0.5 block truncate text-xs text-muted tabular-nums">{{ $retailer->retailer_code }} · {{ $retailer->customer?->mobile ?: 'No mobile' }}</span>
+                                <span class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $retailer->customer?->is_provisional ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success' }}">
+                                    {{ $retailer->customer?->is_provisional ? 'Provisional' : 'Verified' }}
+                                </span>
+                            </span>
+                        </label>
+                    @empty
+                        <div class="sm:col-span-2 lg:col-span-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">
+                            No active retailers are available yet. Create or activate an accounting customer, then manage it from the Retailer Directory.
+                        </div>
                     @endforelse
                 </div>
             </div>
         </div>
-        @error('is_dsr')<p class="text-xs text-danger">{{ $message }}</p>@enderror
-        @error('settlement_frequency')<p class="text-xs text-danger">{{ $message }}</p>@enderror
-        @error('retailer_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
-        @error('brand_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
+        @error('is_dsr')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
+        @error('settlement_frequency')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
+        @error('retailer_ids')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
+        @error('brand_ids')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
     </div>
 
     {{-- Form Footer Actions --}}
