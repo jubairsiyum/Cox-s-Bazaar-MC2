@@ -32,6 +32,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -1189,18 +1190,60 @@ class StockTransferController extends Controller
         $fromLocationId = (int) $validated['from_location_id'];
         $this->abortUnlessAccessibleLocation($request, $fromLocationId);
 
-        $units = $this->transferableUnitsAt($fromLocationId, $validated['stock_transfer_id'] ?? null)
-            ->when(filled($validated['q'] ?? null), fn (Builder $query) => $this->matchingProductUnits($query, (string) $validated['q']))
+        $term = trim((string) ($validated['q'] ?? ''));
+        $availableQuantities = StockService::availableQuantitiesByUnitAt($fromLocationId);
+
+        $transferableUnits = $this->transferableUnitsAt($fromLocationId, $validated['stock_transfer_id'] ?? null);
+        $matchingProductIds = (clone $transferableUnits)
+            ->when($term !== '', fn (Builder $query) => $this->matchingProductUnits($query, $term))
+            ->select('product_id')
+            ->distinct()
+            ->limit(300)
+            ->pluck('product_id');
+
+        $availableProductIds = $term === ''
+            ? (clone $transferableUnits)->select('product_id')->distinct()->limit(300)->pluck('product_id')
+            : $matchingProductIds;
+
+        $stockUnits = Unit::query()
+            ->with(['product.brand'])
+            ->where(function (Builder $query) use ($availableQuantities, $availableProductIds, $matchingProductIds, $term): void {
+                $query->whereIn('id', array_keys($availableQuantities))
+                    ->orWhereIn('product_id', $availableProductIds);
+
+                if ($term !== '') {
+                    $query->where(function (Builder $products) use ($term, $matchingProductIds): void {
+                        $products
+                            ->whereHas('product', fn (Builder $product) => $product->search($term))
+                            ->orWhereIn('product_id', $matchingProductIds);
+                    });
+                }
+            })
+            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
+            ->orderBy('units.id')
+            ->limit(100)
+            ->get()
+            ->filter(fn (Unit $unit): bool => ($availableQuantities[$unit->id] ?? 0) > 0 || $availableProductIds->contains($unit->product_id))
+            ->values();
+
+        $productIds = $stockUnits->pluck('product_id')->unique()->values();
+        $productUnits = $this->transferableUnitsAt($fromLocationId, $validated['stock_transfer_id'] ?? null)
+            ->whereIn('product_id', $productIds)
+            ->when($term !== '', fn (Builder $query) => $this->matchingProductUnits($query, $term))
             ->with(['product.brand', 'product.stockRow', 'location:id,name'])
-            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'product_units.product_id'))
             ->orderBy('product_units.id')
-            ->limit(200)
-            ->get();
+            ->limit(500)
+            ->get()
+            ->groupBy('product_id');
 
         return response()->json([
             'success' => true,
-            'groups' => $units->groupBy('product_id')
-                ->map(fn ($group) => $this->presentProductUnitGroup(array_values($group->all())))
+            'groups' => $stockUnits
+                ->map(fn (Unit $unit): array => $this->presentTransferProductGroup(
+                    $unit,
+                    (int) ($availableQuantities[$unit->id] ?? 0),
+                    $productUnits->get($unit->product_id, collect()),
+                ))
                 ->values()
                 ->all(),
         ]);
@@ -1566,6 +1609,38 @@ class StockTransferController extends Controller
                 'status' => $unit->status->value,
                 'location_name' => $unit->location?->name ?? 'Central pool',
             ], $units),
+        ];
+    }
+
+    /**
+     * Present one product stock row with optional exact IMEI units.
+     *
+     * @param  SupportCollection<int, ProductUnit>  $productUnits
+     * @return array<string, mixed>
+     */
+    private function presentTransferProductGroup(Unit $unit, int $availableQuantity, SupportCollection $productUnits): array
+    {
+        $product = $unit->product;
+
+        return [
+            'product_id' => (int) $product?->id,
+            'unit_id' => (int) $unit->id,
+            'product_name' => $product?->name ?? 'Unknown product',
+            'brand' => $product?->brand?->name,
+            'model' => $product?->model,
+            'variant' => $this->variantLabel($product),
+            'unit' => $unit->unit,
+            'purchase_price' => (float) ($product?->purchase_price ?? 0),
+            'available_count' => $productUnits->isNotEmpty() ? $productUnits->count() : $availableQuantity,
+            'stock_quantity' => $availableQuantity,
+            'has_imei' => $productUnits->isNotEmpty(),
+            'units' => $productUnits->map(fn (ProductUnit $productUnit): array => [
+                'id' => (int) $productUnit->id,
+                'imei_1' => $productUnit->imei_1,
+                'imei_2' => $productUnit->imei_2,
+                'status' => $productUnit->status->value,
+                'location_name' => $productUnit->location?->name ?? 'Central pool',
+            ])->values()->all(),
         ];
     }
 

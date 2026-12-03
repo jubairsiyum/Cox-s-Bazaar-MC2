@@ -199,6 +199,35 @@ it('lists the in-stock IMEI units of the source branch only, grouped by product'
         ->assertJsonPath('groups.0.units.0.imei_2', '222222222222223');
 });
 
+it('lists available quantity products and searches by product details', function () {
+    actingAsSuperAdmin();
+
+    $from = Location::factory()->create();
+    $product = Product::factory()->create([
+        'name' => 'Galaxy A55',
+        'model' => 'SM-A556E',
+        'barcode' => '8801234567890',
+    ]);
+    $stockRow = Unit::factory()->for($product)->create([
+        'quantity' => 7,
+        'unit' => 'Pcs',
+    ]);
+    stockAtLocation($stockRow, 7, $from->id);
+
+    $this->getJson(route('stock-transfers.product-units.search', [
+        'q' => 'A556E',
+        'from_location_id' => $from->id,
+    ]))->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonCount(1, 'groups')
+        ->assertJsonPath('groups.0.product_id', $product->id)
+        ->assertJsonPath('groups.0.product_name', 'Galaxy A55')
+        ->assertJsonPath('groups.0.stock_quantity', 7)
+        ->assertJsonPath('groups.0.available_count', 7)
+        ->assertJsonPath('groups.0.has_imei', false)
+        ->assertJsonPath('groups.0.unit', 'Pcs');
+});
+
 it('finds one exact unit by IMEI at the source branch', function () {
     actingAsSuperAdmin();
 

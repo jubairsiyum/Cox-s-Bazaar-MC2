@@ -9,7 +9,7 @@
         shipping: {{ (float) old('shipping_charges', $isEdit ? $stockTransfer->shipping_charges : 0) }},
         editable: {{ $itemsEditable ? 'true' : 'false' }},
         transferId: {{ $isEdit ? (int) $stockTransfer->id : 'null' }}
-    })" class="space-y-6">
+    })" x-init="sourceChanged()" class="space-y-6">
 
     {{-- Validation Summary --}}
     @if ($errors->any())
@@ -47,6 +47,7 @@
                     Location (From) <span class="text-danger">*</span>
                 </label>
                 <select id="from_location_id" name="from_location_id" required
+                        @change="sourceChanged()"
                         class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-medium text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all cursor-pointer @error('from_location_id') border-danger @enderror">
                     <option value="">Please Select</option>
                     @foreach($locations as $location)
@@ -173,6 +174,7 @@
                         <input type="text" id="unit-search"
                                x-model="unitSearch"
                                @input.debounce.300ms="searchUnits()"
+                               @keydown.enter.prevent="searchUnits()"
                                @keydown.escape="clearUnitSearch()"
                                autocomplete="off"
                                placeholder="Search a model or an IMEI..."
@@ -184,23 +186,34 @@
                     <p x-show="unitSearchError" x-cloak x-text="unitSearchError" class="mt-1.5 text-xs font-medium text-danger"></p>
                     <p x-show="pickError" x-cloak x-text="pickError" class="mt-1.5 text-xs font-medium text-danger"></p>
 
-                    <div x-show="unitGroups.length > 0" x-cloak class="mt-3 rounded-2xl border border-line bg-surface shadow-card max-h-96 overflow-auto p-2 space-y-2">
+                    <div x-show="unitSearching || unitGroups.length > 0 || unitSearch.length > 0" x-cloak class="mt-3 rounded-2xl border border-line bg-surface shadow-card max-h-96 overflow-auto p-2 space-y-2">
+                        <div x-show="unitSearching" x-cloak class="flex items-center justify-center gap-2 px-3 py-6 text-xs font-medium text-muted">
+                            <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
+                            Loading available products...
+                        </div>
+
+                        <div x-show="!unitSearching && unitGroups.length === 0" x-cloak class="px-3 py-6 text-center text-xs text-muted">
+                            No available products match your search.
+                        </div>
+
                         <template x-for="group in unitGroups" :key="group.product_id">
                             <div class="rounded-xl border border-line overflow-hidden">
                                 <div class="flex flex-wrap items-center justify-between gap-2 bg-canvas/40 px-3.5 py-2.5">
                                     <button type="button" @click="toggleGroup(group.product_id)"
                                             class="min-w-0 flex-1 text-left cursor-pointer">
                                         <span class="block text-sm font-semibold text-ink truncate" x-text="groupTitle(group)"></span>
-                                        <span class="block text-[11px] text-muted tabular-nums"
+                                        <span x-show="group.has_imei" x-cloak class="block text-[11px] text-muted tabular-nums"
                                               x-text="`${group.available_count} in stock here · ${isGroupOpen(group.product_id) ? 'Hide IMEIs' : 'Show IMEIs'}`"></span>
+                                        <span x-show="!group.has_imei" x-cloak class="block text-[11px] text-muted tabular-nums"
+                                              x-text="group.available_count + ' ' + (group.unit || 'Pcs') + ' available here'"></span>
                                     </button>
-                                    <button type="button" @click="selectAllInGroup(group)"
+                                    <button type="button" @click="group.has_imei ? selectAllInGroup(group) : addQuantityGroup(group)"
                                             class="shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-brand-500 hover:bg-soft transition-colors cursor-pointer">
-                                        Select all of this model
+                                        <span x-text="group.has_imei ? 'Select all IMEIs' : 'Add product'"></span>
                                     </button>
                                 </div>
 
-                                <div x-show="isGroupOpen(group.product_id)" x-cloak class="divide-y divide-line">
+                                <div x-show="group.has_imei && isGroupOpen(group.product_id)" x-cloak class="divide-y divide-line">
                                     <template x-for="unit in group.units" :key="unit.id">
                                         <label class="flex items-center gap-3 px-3.5 py-2 cursor-pointer hover:bg-soft/50 transition-colors"
                                                :class="isInTransfer(unit.id) ? 'opacity-60' : ''">
@@ -466,6 +479,9 @@ function transferForm(state) {
         unitSearch: '',
         unitGroups: [],
         unitSearching: false,
+        searchRequestId: 0,
+        searchController: null,
+        lastSourceLocationId: '',
         unitSearchError: '',
         openGroups: {},
         pending: [],
@@ -499,14 +515,26 @@ function transferForm(state) {
             this.unitSearchError = '';
         },
 
+        sourceChanged() {
+            const sourceLocationId = this.sourceLocationId();
+
+            if (this.lastSourceLocationId !== '' && this.lastSourceLocationId !== sourceLocationId) {
+                this.items = [];
+                this.pending = [];
+                this.pickError = '';
+            }
+
+            this.lastSourceLocationId = sourceLocationId;
+            this.clearUnitSearch();
+
+            if (sourceLocationId !== '') {
+                this.searchUnits();
+            }
+        },
+
         async searchUnits() {
             const query = this.unitSearch.trim();
             this.unitSearchError = '';
-
-            if (query.length === 0) {
-                this.unitGroups = [];
-                return;
-            }
 
             if (this.sourceLocationId() === '') {
                 this.unitGroups = [];
@@ -514,12 +542,20 @@ function transferForm(state) {
                 return;
             }
 
+            const requestId = ++this.searchRequestId;
+            this.searchController?.abort();
+            this.searchController = new AbortController();
             this.unitSearching = true;
             try {
                 const response = await fetch(@js(route('stock-transfers.product-units.search')) + '?' + this.requestParams({ q: query }), {
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: this.searchController.signal
                 });
                 const data = await response.json();
+
+                if (requestId !== this.searchRequestId) {
+                    return;
+                }
 
                 if (!response.ok) {
                     this.unitGroups = [];
@@ -530,10 +566,20 @@ function transferForm(state) {
                 this.unitGroups = data.groups || [];
                 this.openGroups = Object.fromEntries(this.unitGroups.map(group => [group.product_id, true]));
             } catch (error) {
+                if (error.name === 'AbortError') {
+                    return;
+                }
+
+                if (requestId !== this.searchRequestId) {
+                    return;
+                }
+
                 this.unitGroups = [];
                 this.unitSearchError = 'Search failed. Try again.';
             } finally {
-                this.unitSearching = false;
+                if (requestId === this.searchRequestId) {
+                    this.unitSearching = false;
+                }
             }
         },
 
@@ -653,6 +699,25 @@ function transferForm(state) {
 
             this.pending = this.pending.filter(item => !this.isInTransfer(item.id));
             this.pickError = errors[0] || '';
+        },
+
+        addQuantityGroup(group) {
+            this.pickError = '';
+
+            if (this.items.some(item => item.unit_id === group.unit_id)) {
+                return;
+            }
+
+            this.items.push({
+                unit_id: group.unit_id,
+                product_name: group.variant ? group.product_name + ' (' + group.variant + ')' : group.product_name,
+                unit: group.unit || 'Pcs',
+                stock: group.stock_quantity,
+                quantity: 1,
+                unit_price: parseFloat(group.purchase_price) || 0,
+                product_units: [],
+                error: null
+            });
         },
 
         addUnit(unit) {

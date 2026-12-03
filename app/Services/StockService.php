@@ -310,6 +310,30 @@ class StockService
     }
 
     /**
+     * Stock quantities at a location, including the unassigned central pool
+     * when the location is the Main Warehouse.
+     *
+     * @return array<int, int>
+     */
+    public static function availableQuantitiesByUnitAt(int $locationId): array
+    {
+        return StockMovement::query()
+            ->where(function (Builder $query) use ($locationId): void {
+                $query->where('location_id', $locationId);
+
+                if (self::holdsCentralPool($locationId)) {
+                    $query->orWhereNull('location_id');
+                }
+            })
+            ->groupBy('unit_id')
+            ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) as total')
+            ->havingRaw('COALESCE(SUM(quantity), 0) > 0')
+            ->pluck('total', 'unit_id')
+            ->map(fn ($total): int => (int) $total)
+            ->all();
+    }
+
+    /**
      * Branch-wise availability of the given stock rows in one aggregate
      * query: every (unit, location) pair with stock, with its location name.
      *
