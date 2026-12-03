@@ -126,7 +126,18 @@ class DsrController extends Controller
             ? collect([Location::mainWarehouse()])->filter()->values()
             : Location::query()->active()->orderBy('name')->get();
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits]);
+        // Issue 2.1: Use availableRepresentativeUnits() to include stock quantities with brand filtering
+        $units = $this->availableRepresentativeUnits($dsr);
+
+        // Issue 3.4: Calculate current cash held from custody account
+        $cashHeld = MoneyMath::max('0.00', (string) Account::query()
+            ->where('name', "Representative Cash Custody — {$dsr->dsr_no}")
+            ->value('current_balance'));
+
+        // Issue 4.2: Check if representative can operate
+        $canOperate = app(DsrOperationsService::class)->canOperate($dsr);
+
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -328,6 +339,12 @@ class DsrController extends Controller
                 return $existingCollection;
             }
 
+            // Issue 4.4: Move reference_no duplicate check inside transaction with lock
+            $reference = trim((string) ($data['reference_no'] ?? ''));
+            if ($reference !== '') {
+                abort_if(CustomerCollection::withTrashed()->where('reference_no', $reference)->lockForUpdate()->exists(), 422, 'This payment reference has already been used.');
+            }
+
             $lockedInvoices = SalesInvoice::query()
                 ->whereIn('id', collect($data['allocations'])->pluck('sales_invoice_id'))
                 ->orderBy('id')
@@ -337,11 +354,6 @@ class DsrController extends Controller
             foreach ($data['allocations'] as $allocation) {
                 $invoice = $lockedInvoices->get((int) $allocation['sales_invoice_id']);
                 abort_if($invoice === null || MoneyMath::comp((string) $allocation['amount'], (string) $invoice->due_amount) > 0, 422, 'Invoice outstanding changed; refresh and retry the allocation.');
-            }
-
-            $reference = trim((string) ($data['reference_no'] ?? ''));
-            if ($reference !== '') {
-                abort_if(CustomerCollection::query()->where('reference_no', $reference)->exists(), 422, 'This payment reference has already been used.');
             }
 
             $collection = CustomerCollection::create([

@@ -21,6 +21,7 @@ use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
 use App\Models\Unit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -213,6 +214,18 @@ class DsrOperationsService
         });
     }
 
+    /**
+     * Consumes representative hand stock for a posted field sale.
+     *
+     * Business rules enforced:
+     * - Locks each unit row to prevent race conditions on stock reads
+     * - Validates sufficient stock available before consumption
+     * - Enforces brand restrictions when brand assignments exist
+     * - Creates negative stock movement records for each line item
+     * - Throws InsufficientStockException if stock unavailable
+     *
+     * @throws InsufficientStockException When representative lacks sufficient stock
+     */
     public function consumeForSale(SalesInvoice $invoice): void
     {
         if ($invoice->dsr_profile_id === null) {
@@ -232,6 +245,7 @@ class DsrOperationsService
                 throw InsufficientStockException::for($stockName, $available, (int) $item->quantity);
             }
 
+            // Enforce brand assignment restriction when configured
             if ($assignedBrandIds->isNotEmpty()) {
                 $brandId = $item->unit?->product?->brand_id;
                 abort_unless($brandId !== null && $assignedBrandIds->contains((int) $brandId), 403, 'This representative is not assigned to the selected product brand.');
@@ -320,22 +334,49 @@ class DsrOperationsService
             ->value('value'), 2);
     }
 
+    /**
+     * Validates whether the DSR/SR can operate based on status.
+     *
+     * @return bool True if representative and their user account are both active
+     */
     public function canOperate(DsrProfile $dsr): bool
     {
         return $dsr->status === 'active'
             && $dsr->user?->isActive();
     }
 
+    /**
+     * Validates whether the representative can handle cash custody operations.
+     *
+     * @return bool True if representative is active and is DSR or SR type
+     */
     public function canHandleCash(DsrProfile $dsr): bool
     {
         return $this->canOperate($dsr) && ($dsr->isDsr() || $dsr->isSr());
     }
 
+    /**
+     * Validates whether the representative can record customer collections.
+     *
+     * @return bool True if representative is active and is DSR or SR type
+     */
     public function canCollect(DsrProfile $profile): bool
     {
         return $this->canOperate($profile) && in_array($profile->representative_type, ['dsr', 'sr'], true);
     }
 
+    /**
+     * Validates whether a retailer is assigned to the representative.
+     *
+     * Business rules:
+     * - SR users: can work with ANY active retailer (no assignment restriction)
+     * - DSR users: only retailers with active assignment records in dsr_retailers table
+     * - Inactive retailers or customers are excluded regardless of assignment
+     *
+     * @param  DsrProfile  $profile  The representative profile
+     * @param  int  $customerId  The customer ID to validate
+     * @return bool True if the retailer is accessible by this representative
+     */
     public function retailerIsAssigned(DsrProfile $profile, int $customerId): bool
     {
         $retailerQuery = Retailer::query()
@@ -343,15 +384,29 @@ class DsrOperationsService
             ->where('status', 'active')
             ->whereHas('customer', fn ($query) => $query->active());
 
+        // SR can work with any active retailer
         if ($profile->isSr()) {
             return $retailerQuery->exists();
         }
 
+        // DSR requires explicit assignment
         return $retailerQuery
             ->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))
             ->exists();
     }
 
+    /**
+     * Validates whether the representative is allowed to handle the product brand.
+     *
+     * Business rules:
+     * - If NO brand assignments exist for the profile, ALL brands are allowed
+     * - If brand assignments exist, only products matching assigned brands are allowed
+     * - Used to enforce brand-based territory or product line restrictions
+     *
+     * @param  DsrProfile  $profile  The representative profile
+     * @param  Unit  $unit  The product unit to validate
+     * @return bool True if the brand is allowed
+     */
     private function isBrandAllowed(DsrProfile $profile, Unit $unit): bool
     {
         $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
@@ -376,6 +431,21 @@ class DsrOperationsService
         });
     }
 
+    /**
+     * Approves a pending DSR cash deposit and transfers custody to office account.
+     *
+     * Business rules enforced:
+     * - Validates deposit amount does not exceed current cash custody balance
+     * - Creates AccountTransfer from custody account to target office account (NOT revenue)
+     * - Creates negative DsrCashMovement to track custody reduction
+     * - Deposit is a custody transfer, NOT an income/revenue transaction
+     * - Only processes deposits with 'pending' status (idempotent)
+     *
+     * @param  DsrCashDeposit  $deposit  The pending deposit to approve
+     * @param  int  $userId  The user ID approving the deposit
+     *
+     * @throws HttpResponseException When validation fails
+     */
     public function approveDeposit(DsrCashDeposit $deposit, int $userId): void
     {
         DB::transaction(function () use ($deposit, $userId): void {

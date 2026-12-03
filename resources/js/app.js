@@ -289,6 +289,9 @@ Alpine.data("authStage", authStage);
 // compact DSR operation pages are separate Blade views from the full ledger.
 Alpine.data("dsrSaleForm", (stockByUnit = {}) => ({
     stockByUnit,
+    selectedCustomerId: null,
+    provisionalCustomers: [],
+    paidAmount: 0,
     items: [{ key: Date.now(), unitId: "", quantity: 1, unitPrice: 0, discount: 0 }],
     subtotal() {
         return this.items.reduce((total, item) => total + (Number(item.quantity || 0) * Number(item.unitPrice || 0)), 0);
@@ -301,6 +304,9 @@ Alpine.data("dsrSaleForm", (stockByUnit = {}) => ({
     },
     availability(unitId) {
         return Number(this.stockByUnit[unitId] || 0);
+    },
+    hasStockError() {
+        return this.items.some(item => item.unitId && item.quantity > this.availability(item.unitId));
     },
     add() {
         this.items.push({ key: Date.now() + this.items.length, unitId: "", quantity: 1, unitPrice: 0, discount: 0 });
