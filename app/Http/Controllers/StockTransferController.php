@@ -156,6 +156,10 @@ class StockTransferController extends Controller
 
                 $this->saveItems($transfer, $items);
 
+                if ($transfer->status->hasLeftSource()) {
+                    $this->syncDispatchedQuantities($transfer);
+                }
+
                 StockTransferService::applyStatusChange($transfer, null, $transfer->status);
 
                 return $transfer;
@@ -257,6 +261,10 @@ class StockTransferController extends Controller
                     'total_amount' => $itemsTotal + $shipping,
                     'additional_notes' => $validated['additional_notes'] ?? null,
                 ]);
+
+                if (! $lockedFromStatus->hasLeftSource() && $locked->status->hasLeftSource()) {
+                    $this->syncDispatchedQuantities($locked);
+                }
 
                 StockTransferService::applyStatusChange($locked, $lockedFromStatus, $locked->status);
 
@@ -1537,6 +1545,15 @@ class StockTransferController extends Controller
                 $line->productUnits()->attach(array_map('intval', $item['product_unit_ids']));
             }
         }
+    }
+
+    /**
+     * Keep receipt quantities aligned when a transfer leaves the source
+     * immediately at creation or through a direct status update.
+     */
+    private function syncDispatchedQuantities(StockTransfer $transfer): void
+    {
+        $transfer->items()->update(['dispatched_quantity' => DB::raw('quantity')]);
     }
 
     /**

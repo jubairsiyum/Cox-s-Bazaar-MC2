@@ -170,6 +170,43 @@ it('lets an SR or DSR receive a stock transfer with actual quantities', function
         ->assertSee('Recent stock movements');
 });
 
+it('pre-fills the actual received quantity for a transfer created directly in transit', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 2]);
+    stockAtLocation($unit, 2, $warehouse->id);
+
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\\TH:i'),
+        'status' => StockTransferStatus::InTransit->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 100],
+        ],
+    ])->assertRedirect();
+
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+
+    $this->actingAs($user)
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertSee('value="2"', false)
+        ->assertSee('max="2"', false);
+
+    $this->actingAs($user)
+        ->patch(route('stock-transfers.approve', $transfer), [
+            'received_quantities' => [$transfer->items()->firstOrFail()->id => 2],
+        ])
+        ->assertRedirect(route('dsrs.stock-transfers', $profile));
+
+    expect($transfer->fresh()->items()->firstOrFail()->dispatchedQty())->toBe(2)
+        ->and($transfer->fresh()->items()->firstOrFail()->receivedQty())->toBe(2)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2);
+});
+
 it('does not create a DSR transfer when the selected branch has no source stock', function (): void {
     [, $profile] = makeFieldRepresentative('sr');
     $source = Location::factory()->create(['name' => 'Bandarban Branch']);
