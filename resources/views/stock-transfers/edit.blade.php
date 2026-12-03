@@ -61,6 +61,7 @@
             'stockTransfer' => $stockTransfer,
             'locations' => $locations,
             'destinationLocations' => $destinationLocations,
+            'representatives' => $representatives,
             'statuses' => $statuses,
             'items' => $items,
             'itemsEditable' => $itemsEditable,

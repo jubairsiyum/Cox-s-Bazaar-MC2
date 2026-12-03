@@ -129,6 +129,7 @@ class DsrController extends Controller
 
         // Issue 2.1: Use availableRepresentativeUnits() to include stock quantities with brand filtering
         $units = $this->availableRepresentativeUnits($dsr);
+        $issueUnits = Unit::query()->with('product')->orderBy('id')->get();
 
         // Issue 3.4: Calculate current cash held from custody account
         // Finding 4: Use DsrOperationsService::cashHeld instead of string query
@@ -137,7 +138,7 @@ class DsrController extends Controller
         // Issue 4.2: Check if representative can operate
         $canOperate = app(DsrOperationsService::class)->canOperate($dsr);
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -495,8 +496,10 @@ class DsrController extends Controller
     public function settlement(Request $request, DsrProfile $dsr, DsrOperationsService $operations): View
     {
         $this->authorize('view', $dsr);
-        $defaultFrom = $dsr->settlement_frequency === 'daily' ? today()->toDateString() : now()->startOfWeek()->toDateString();
-        $defaultTo = $dsr->settlement_frequency === 'daily' ? today()->toDateString() : now()->endOfWeek()->toDateString();
+        // Representatives reconcile hand stock and collections at the end of each day.
+        // The date range remains editable for authorized weekly/custom reviews.
+        $defaultFrom = today()->toDateString();
+        $defaultTo = today()->toDateString();
         $dates = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date', 'after_or_equal:from']]);
         $from = $dates['from'] ?? $defaultFrom;
         $to = $dates['to'] ?? $defaultTo;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\AccountEntryStatus;
+use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
@@ -16,14 +17,17 @@ use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
 use App\Models\DsrStockReturn;
 use App\Models\Location;
+use App\Models\ProductUnit;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
+use App\Models\StockTransfer;
 use App\Models\Unit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
@@ -32,6 +36,73 @@ use InvalidArgumentException;
  */
 class DsrOperationsService
 {
+    /**
+     * Post the actual quantities accepted by an SR/DSR for a dispatched
+     * transfer. The source was already deducted at dispatch; any shortage is
+     * returned to that source before the representative ledger is credited.
+     *
+     * @param  array<int|string, int|string>  $receivedQuantities
+     */
+    public function receiveTransfer(StockTransfer $transfer, array $receivedQuantities, int $approverId): void
+    {
+        $profile = DsrProfile::query()->whereKey($transfer->to_dsr_profile_id)->lockForUpdate()->firstOrFail();
+        abort_unless($this->canOperate($profile), 422, 'The representative is inactive; stock cannot be received.');
+
+        $items = $transfer->items()->with(['unit.product', 'productUnits'])->lockForUpdate()->get();
+
+        foreach ($items as $item) {
+            $received = max(0, (int) ($receivedQuantities[$item->id] ?? 0));
+            $dispatched = $item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity;
+
+            if ($received > $dispatched) {
+                throw ValidationException::withMessages([
+                    "received_quantities.{$item->id}" => 'Received quantity cannot exceed the dispatched quantity.',
+                ]);
+            }
+
+            $difference = $dispatched - $received;
+            if ($difference > 0) {
+                StockService::transferIn(
+                    $item->unit,
+                    $difference,
+                    $transfer,
+                    "Short receipt returned to {$transfer->fromLocation?->name}.",
+                    $transfer->from_location_id,
+                );
+            }
+
+            if ($received > 0) {
+                $item->unit->loadMissing('product');
+                DsrStockMovement::create([
+                    'dsr_profile_id' => $profile->id,
+                    'unit_id' => $item->unit_id,
+                    'location_id' => $transfer->from_location_id,
+                    'type' => 'issue',
+                    'quantity' => $received,
+                    'unit_value' => MoneyMath::clean((string) ($item->unit->product?->purchase_price ?? '0.00')),
+                    'issue_reference' => $transfer->reference_no,
+                    'reference_type' => $transfer->getMorphClass(),
+                    'reference_id' => $transfer->id,
+                    'movement_date' => now(),
+                    'note' => "Received by {$profile->representative_type} {$profile->dsr_no} from stock transfer {$transfer->reference_no}.",
+                    'created_by' => $approverId,
+                ]);
+
+                abort_unless($this->isBrandAllowed($profile, $item->unit), 422, 'The representative is not assigned to this product brand.');
+            }
+
+            $productUnits = $item->productUnits->values();
+            $productUnits->each(function (ProductUnit $productUnit, int $index) use ($received, $transfer): void {
+                $productUnit->update([
+                    'status' => $index < $received ? ProductUnitStatus::InStock->value : ProductUnitStatus::InStock->value,
+                    'location_id' => $index < $received ? null : $transfer->from_location_id,
+                ]);
+            });
+
+            $item->update(['received_quantity' => $received]);
+        }
+    }
+
     public function issue(DsrProfile $dsr, Unit $unit, int $quantity, ?int $locationId = null, ?Model $reference = null, ?string $issueReference = null): DsrStockMovement
     {
         if ($quantity < 1) {
@@ -516,7 +587,19 @@ class DsrOperationsService
         $deposited = $dsr->cashDeposits()->where('status', 'approved')->whereBetween('deposit_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
         $cashHeld = MoneyMath::max('0.00', (string) $dsr->cashMovements()->where('movement_date', '<=', $periodEnd)->sum('amount'));
 
-        $settlement = DsrSettlement::query()->firstOrNew(['dsr_profile_id' => $dsr->id, 'period_from' => $from, 'period_to' => $to]);
+        $settlement = DsrSettlement::query()
+            ->where('dsr_profile_id', $dsr->id)
+            ->whereDate('period_from', $from)
+            ->whereDate('period_to', $to)
+            ->first();
+
+        if ($settlement === null) {
+            $settlement = new DsrSettlement([
+                'dsr_profile_id' => $dsr->id,
+                'period_from' => $from,
+                'period_to' => $to,
+            ]);
+        }
         if ($settlement->exists && in_array($settlement->status, ['approved', 'submitted', 'under_review'], true)) {
             return $settlement;
         }

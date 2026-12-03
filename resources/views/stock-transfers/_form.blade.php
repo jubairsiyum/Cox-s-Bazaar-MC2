@@ -65,17 +65,26 @@
             </div>
 
             <div class="md:col-span-5">
-                <label for="to_location_id" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                <label for="to_recipient" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                     Location (To) <span class="text-danger">*</span>
                 </label>
-                <select id="to_location_id" name="to_location_id" required
-                        class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-medium text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all cursor-pointer @error('to_location_id') border-danger @enderror">
+                <select id="to_recipient" name="to_recipient" required
+                        class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-medium text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all cursor-pointer @error('to_recipient') border-danger @enderror">
                     <option value="">Please Select</option>
+                    <optgroup label="SR / DSR">
+                        @foreach($representatives as $representative)
+                            <option value="dsr:{{ $representative->id }}" @selected(old('to_recipient', $stockTransfer->to_dsr_profile_id ? 'dsr:'.$stockTransfer->to_dsr_profile_id : '') === 'dsr:'.$representative->id)>
+                                {{ strtoupper($representative->representative_type) }} · {{ $representative->dsr_no }} · {{ $representative->user?->name }}
+                            </option>
+                        @endforeach
+                    </optgroup>
+                    <optgroup label="Branches / Brand Shops">
                     @foreach($destinationLocations as $location)
-                        <option value="{{ $location->id }}" @selected(old('to_location_id', $stockTransfer->to_location_id) == $location->id)>{{ $location->name }}</option>
+                        <option value="location:{{ $location->id }}" @selected(old('to_recipient', $stockTransfer->to_location_id ? 'location:'.$stockTransfer->to_location_id : '') === 'location:'.$location->id)>{{ $location->name }}</option>
                     @endforeach
+                    </optgroup>
                 </select>
-                @error('to_location_id')
+                @error('to_recipient')
                     <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                 @enderror
             </div>

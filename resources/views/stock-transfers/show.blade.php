@@ -15,9 +15,7 @@
     $totalDispatchedUnits = $hasDispatches
         ? $transfer->items->sum(fn ($item) => $item->dispatchedQty())
         : ($transfer->status->hasLeftSource() ? $totalUnits : $transfer->items->sum(fn ($item) => $item->dispatchedQty()));
-    $totalReceivedUnits = $transfer->status === \App\Enums\StockTransferStatus::Received
-        ? $totalUnits
-        : $transfer->items->sum(fn ($item) => $item->receivedQty());
+    $totalReceivedUnits = $transfer->items->sum(fn ($item) => $item->receivedQty());
     $totalInTransitUnits = max(0, $totalDispatchedUnits - $totalReceivedUnits);
     $totalRemainingUnits = max(0, $totalRequestedUnits - $totalDispatchedUnits);
 
@@ -27,6 +25,7 @@
     $canCancel = auth()->user()?->can('cancel', $transfer) && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true) && ! $hasDispatches;
     $isRequestDispatchStep = $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested;
     $isReceiveStep = $transfer->status === \App\Enums\StockTransferStatus::InTransit;
+    $isRepresentativeReceipt = $isReceiveStep && $transfer->isRepresentativeTransfer();
     $companyName = \App\Models\Setting::get('company_name', config('app.name', "Cox's Bazaar Mobile Center"));
     $companyAddress = \App\Models\Setting::get('company_address', "Cox's Bazaar, Chittagong, Bangladesh");
     $companyPhone = \App\Models\Setting::get('company_phone', '+880 1800-000000');
@@ -136,7 +135,7 @@
                         <span>Adjust &amp; Send ({{ number_format($stockVerification['total_available_to_transfer']) }})</span>
                     </button>
                 @endif
-                @if(! $isRequestDispatchStep || $stockVerification === null || $stockVerification['all_covered'])
+                @if(! $isRepresentativeReceipt && (! $isRequestDispatchStep || $stockVerification === null || $stockVerification['all_covered']))
                     <button type="button"
                             @click="confirmModal = { open: true, kind: 'approve' }"
                             class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-success px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
@@ -294,7 +293,7 @@
                     <span class="block text-[10px] font-bold uppercase tracking-wider text-brand-500">Location (To)</span>
                     <div class="mt-1.5 flex items-center gap-2">
                         <x-icon name="store" class="size-4 shrink-0 text-brand-500" />
-                        <span class="text-sm font-bold text-ink">{{ $transfer->toLocation?->name ?? '—' }}</span>
+                        <span class="text-sm font-bold text-ink">{{ $transfer->recipientName() }}</span>
                     </div>
                     @if($transfer->toLocation?->code)
                         <span class="mt-1 inline-block text-[11px] text-muted">Code: {{ $transfer->toLocation->code }}</span>
@@ -717,6 +716,43 @@
         </div>
     @endif
 
+    @if($canApprove && $isRepresentativeReceipt)
+        <section class="mb-6 rounded-3xl border border-brand-500/25 bg-brand-500/5 p-6 shadow-card no-print">
+            <div class="flex items-start gap-3">
+                <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                    <x-icon name="clipboard-check" class="size-5" />
+                </div>
+                <div>
+                    <h2 class="text-base font-bold text-ink">Confirm received stock</h2>
+                    <p class="mt-1 text-xs text-muted">Check the product model and enter the actual quantity received. Only the confirmed quantity will become your assigned stock.</p>
+                </div>
+            </div>
+            <form method="POST" action="{{ route('stock-transfers.approve', $transfer) }}" class="mt-5 space-y-3">
+                @csrf
+                @method('PATCH')
+                @foreach($transfer->items as $item)
+                    <div class="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <p class="text-sm font-bold text-ink">{{ $item->unit?->displayName() ?? 'Unknown product' }}</p>
+                            <p class="mt-1 text-xs text-muted">Dispatched: <strong class="text-ink">{{ number_format($item->dispatchedQty()) }}</strong> {{ $item->unit?->unit ?? 'Pcs' }}</p>
+                        </div>
+                        <label class="flex items-center gap-2 text-xs font-semibold text-muted">
+                            Actual received
+                            <input type="number" name="received_quantities[{{ $item->id }}]" value="{{ old('received_quantities.'.$item->id, $item->dispatchedQty()) }}" min="0" max="{{ $item->dispatchedQty() }}" required
+                                   class="w-24 rounded-xl border border-line bg-surface px-3 py-2 text-center text-sm font-bold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                        </label>
+                    </div>
+                @endforeach
+                <div class="flex justify-end pt-2">
+                    <button type="submit" class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-success px-5 py-2.5 text-xs font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
+                        <x-icon name="check" class="size-3.5" />
+                        Confirm receipt &amp; update my stock
+                    </button>
+                </div>
+            </form>
+        </section>
+    @endif
+
     {{-- Accept / Reject / Cancel Confirmation Modal --}}
     <div x-show="confirmModal.open" x-cloak
          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-overlay backdrop-blur-xs no-print"
@@ -764,7 +800,7 @@
                         class="btn-scale rounded-xl border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
                     Close
                 </button>
-                @if($canApprove)
+                @if($canApprove && ! $isRepresentativeReceipt)
                     <form x-show="confirmModal.kind === 'approve'" method="POST" action="{{ route('stock-transfers.approve', $transfer) }}">
                         @csrf
                         @method('PATCH')
