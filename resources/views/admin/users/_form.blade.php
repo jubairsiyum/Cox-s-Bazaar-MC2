@@ -52,7 +52,6 @@
     $dsrProfile = $isEdit ? $user->dsrProfile : null;
     $isDsr = (bool) old('is_dsr', collect($selectedRoles)->intersect(['DSR', 'SR'])->isNotEmpty());
     $dsrRetailerIds = old('retailer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('retailer_id')->all() ?? []);
-    $dsrBrandIds = old('brand_ids', $dsrProfile?->brandAssignments()->where('active', true)->pluck('brand_id')->all() ?? []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -346,7 +345,7 @@
                 </div>
                 <div>
                     <h2 class="text-base font-bold text-ink">Field Representative Setup</h2>
-                    <p class="text-xs text-muted">Configure the field representative profile, settlement cadence, territory, brand scope, and retailer route assignments.</p>
+                    <p class="text-xs text-muted">Configure the field representative profile, settlement cadence, territory, and retailer route assignments.</p>
                 </div>
             </div>
 
@@ -387,7 +386,6 @@
                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
                 </div>
             </div>
-
             <div x-show="settlementFrequency === 'custom'" x-cloak>
                 <label for="custom_settlement_frequency" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                     Custom Settlement Schedule
@@ -414,24 +412,6 @@
                     </label>
                     <textarea id="profile_note" name="profile_note" rows="2" placeholder="Route notes or commission instructions"
                               class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">{{ old('profile_note', $dsrProfile?->note ?? '') }}</textarea>
-                </div>
-            </div>
-
-            {{-- Assigned Product Brands --}}
-            <div class="rounded-2xl border border-line bg-soft/35 p-4 sm:p-5 space-y-3">
-                <div>
-                    <p class="text-sm font-bold text-ink">Assigned product brands <span class="text-xs font-normal text-muted">(optional)</span></p>
-                    <p class="mt-0.5 text-xs text-muted">When brands are selected, the representative can only sell products from those brands. Leave blank for no brand restriction.</p>
-                </div>
-                <div class="flex flex-wrap gap-2.5">
-                    @forelse(($brands ?? collect()) as $brand)
-                        <label class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink cursor-pointer hover:border-brand-500/40 transition-colors">
-                            <input type="checkbox" name="brand_ids[]" value="{{ $brand->id }}" @checked(in_array($brand->id, $dsrBrandIds)) class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/30">
-                            <span>{{ $brand->name }}</span>
-                        </label>
-                    @empty
-                        <p class="text-xs text-muted">Create brands in Master Data before assigning product responsibilities.</p>
-                    @endforelse
                 </div>
             </div>
 
@@ -478,7 +458,6 @@
         @error('is_dsr')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
         @error('settlement_frequency')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
         @error('retailer_ids')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
-        @error('brand_ids')<p class="text-xs font-medium text-danger">{{ $message }}</p>@enderror
     </div>
 
     {{-- Form Footer Actions --}}

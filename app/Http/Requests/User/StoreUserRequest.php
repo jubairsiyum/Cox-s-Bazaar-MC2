@@ -56,8 +56,6 @@ class StoreUserRequest extends FormRequest
             'profile_note' => ['nullable', 'string', 'max:2000'],
             'retailer_ids' => ['nullable', 'array'],
             'retailer_ids.*' => ['integer', 'distinct', Rule::exists('retailers', 'id')->where(fn ($query) => $query->where('status', 'active'))],
-            'brand_ids' => ['nullable', 'array'],
-            'brand_ids.*' => ['integer', 'distinct', Rule::exists('brands', 'id')->whereNull('deleted_at')],
         ];
     }
 

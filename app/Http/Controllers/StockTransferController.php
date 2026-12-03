@@ -11,6 +11,7 @@ use App\Exports\StockTransferExport;
 use App\Helpers\Money;
 use App\Http\Requests\StockTransfer\StoreStockTransferRequest;
 use App\Http\Requests\StockTransfer\UpdateStockTransferRequest;
+use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductUnit;
@@ -19,6 +20,7 @@ use App\Models\StockTransfer;
 use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Services\AuditService;
+use App\Services\DsrOperationsService;
 use App\Services\LocationScope;
 use App\Services\NotificationService;
 use App\Services\PurchaseApprovalNotifier;
@@ -117,6 +119,7 @@ class StockTransferController extends Controller
             'stockTransfer' => $stockTransfer,
             'locations' => $this->scopedLocations(),
             'destinationLocations' => Location::query()->active()->orderBy('name')->get(),
+            'representatives' => DsrProfile::query()->with('user')->where('status', 'active')->whereHas('user', fn ($query) => $query->where('status', 'active'))->orderBy('representative_type')->orderBy('dsr_no')->get(),
             'statuses' => collect(StockTransferStatus::options())
                 ->only(collect(StockTransferStatus::creatable())->map(fn (StockTransferStatus $status) => $status->value)->all())
                 ->all(),
@@ -141,6 +144,7 @@ class StockTransferController extends Controller
                     'status' => $validated['status'],
                     'from_location_id' => $validated['from_location_id'],
                     'to_location_id' => $validated['to_location_id'],
+                    'to_dsr_profile_id' => $validated['to_dsr_profile_id'] ?? null,
                     'shipping_charges' => $shipping,
                     'total_amount' => $this->itemsTotal($items) + $shipping,
                     'additional_notes' => $validated['additional_notes'] ?? null,
@@ -167,7 +171,7 @@ class StockTransferController extends Controller
             sprintf(
                 '%s → %s · %d line(s) · %s, submitted by %s.',
                 $transfer->fromLocation?->name ?? 'Unknown location',
-                $transfer->toLocation?->name ?? 'Unknown location',
+                $transfer->recipientName(),
                 $transfer->items()->count(),
                 Money::format($transfer->total_amount),
                 $request->user()?->name ?? 'Unknown user'
@@ -204,6 +208,7 @@ class StockTransferController extends Controller
             'stockTransfer' => $stockTransfer,
             'locations' => $this->scopedLocations(),
             'destinationLocations' => Location::query()->active()->orderBy('name')->get(),
+            'representatives' => DsrProfile::query()->with('user')->where('status', 'active')->whereHas('user', fn ($query) => $query->where('status', 'active'))->orderBy('representative_type')->orderBy('dsr_no')->get(),
             'statuses' => $statuses,
             'itemsEditable' => $itemsEditable,
             'items' => $items,
@@ -246,6 +251,7 @@ class StockTransferController extends Controller
                     'status' => $validated['status'],
                     'from_location_id' => $validated['from_location_id'],
                     'to_location_id' => $validated['to_location_id'],
+                    'to_dsr_profile_id' => $validated['to_dsr_profile_id'] ?? null,
                     'shipping_charges' => $shipping,
                     'total_amount' => $itemsTotal + $shipping,
                     'additional_notes' => $validated['additional_notes'] ?? null,
@@ -342,10 +348,8 @@ class StockTransferController extends Controller
                     'status' => StockTransferStatus::InTransit,
                 ]);
 
-                if ($locked->is_request) {
-                    foreach ($locked->items as $item) {
-                        $item->update(['dispatched_quantity' => $item->requestedQty()]);
-                    }
+                foreach ($locked->items as $item) {
+                    $item->update(['dispatched_quantity' => $locked->is_request ? $item->requestedQty() : (int) $item->quantity]);
                 }
 
                 StockTransferService::applyStatusChange($locked, $fromStatus, StockTransferStatus::InTransit);
@@ -398,14 +402,14 @@ class StockTransferController extends Controller
      *   syncs parent request received quantities if it is a partial shipment).
      * - For a Draft transfer: receives directly as before.
      */
-    public function approve(StockTransfer $stockTransfer): RedirectResponse
+    public function approve(Request $request, StockTransfer $stockTransfer, DsrOperationsService $dsrOperations): RedirectResponse
     {
         $this->authorize('approve', $stockTransfer);
 
         $original = $stockTransfer->getOriginal();
 
         try {
-            $result = DB::transaction(function () use ($stockTransfer): array {
+            $result = DB::transaction(function () use ($stockTransfer, $request, $dsrOperations): array {
                 $locked = StockTransfer::query()->whereKey($stockTransfer->id)->lockForUpdate()->firstOrFail();
 
                 if (! in_array($locked->status, [StockTransferStatus::Draft, StockTransferStatus::InTransit, StockTransferStatus::Requested], true)) {
@@ -413,6 +417,31 @@ class StockTransferController extends Controller
                 }
 
                 $lockedFromStatus = StockTransferStatus::from((string) $locked->getRawOriginal('status'));
+
+                if ($locked->isRepresentativeTransfer() && in_array($lockedFromStatus, [StockTransferStatus::Draft, StockTransferStatus::InTransit], true)) {
+                    if ($lockedFromStatus === StockTransferStatus::Draft) {
+                        $items = $locked->items()->orderBy('id')->with('productUnits')->get();
+                        StockTransferService::assertAvailableAtSource(
+                            (int) $locked->from_location_id,
+                            $items->map(fn (StockTransferItem $item) => $this->sourceCheckRow($item, (int) $item->quantity))->values()->all(),
+                            $locked->id
+                        );
+                        $locked->update(['status' => StockTransferStatus::InTransit]);
+                        foreach ($items as $item) {
+                            $item->update(['dispatched_quantity' => (int) $item->quantity]);
+                        }
+                        StockTransferService::applyStatusChange($locked, StockTransferStatus::Draft, StockTransferStatus::InTransit);
+                    }
+
+                    $dsrOperations->receiveTransfer($locked, $request->input('received_quantities', []), (int) Auth::id());
+                    $locked->update([
+                        'status' => StockTransferStatus::Received,
+                        'approved_by' => Auth::id(),
+                        'approved_at' => now(),
+                    ]);
+
+                    return ['from' => $lockedFromStatus, 'to' => StockTransferStatus::Received, 'shipment' => $locked];
+                }
 
                 // Stock request approved by source/SA: dispatch (In Transit), never skip to Received!
                 if ($lockedFromStatus === StockTransferStatus::Requested) {
@@ -1038,6 +1067,7 @@ class StockTransferController extends Controller
             'items.productUnits',
             'fromLocation',
             'toLocation',
+            'toDsrProfile.user',
             'creator',
             'approver',
             'parentRequest',

@@ -31,7 +31,9 @@ class StoreStockTransferRequest extends FormRequest
             'reference_no' => ['nullable', 'string', 'max:50', Rule::unique('stock_transfers', 'reference_no')->whereNull('deleted_at')],
             'status' => ['required', Rule::in(collect(StockTransferStatus::creatable())->map(fn (StockTransferStatus $status) => $status->value)->all())],
             'from_location_id' => ['required', 'integer', 'exists:locations,id', $this->accessibleFromLocationRule()],
-            'to_location_id' => ['required', 'integer', 'exists:locations,id', 'different:from_location_id'],
+            'to_recipient' => ['required', 'string', 'max:30'],
+            'to_location_id' => ['nullable', 'integer', 'exists:locations,id', 'different:from_location_id', 'required_if:to_recipient_type,location'],
+            'to_dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id', 'required_if:to_recipient_type,dsr'],
             'shipping_charges' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'additional_notes' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
@@ -41,6 +43,21 @@ class StoreStockTransferRequest extends FormRequest
             'items.*.product_unit_ids' => ['nullable', 'array', 'min:1'],
             'items.*.product_unit_ids.*' => ['integer', 'distinct', 'exists:product_units,id'],
         ];
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if (blank($this->input('to_recipient')) && filled($this->input('to_location_id'))) {
+            $this->merge(['to_recipient' => 'location:'.$this->input('to_location_id')]);
+        }
+
+        [$type, $id] = array_pad(explode(':', (string) $this->input('to_recipient'), 2), 2, null);
+
+        $this->merge([
+            'to_recipient_type' => $type,
+            'to_location_id' => $type === 'location' ? (int) $id : null,
+            'to_dsr_profile_id' => $type === 'dsr' ? (int) $id : null,
+        ]);
     }
 
     /**

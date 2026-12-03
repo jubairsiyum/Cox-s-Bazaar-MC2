@@ -24,6 +24,7 @@ class StockTransfer extends Model
         'status',
         'from_location_id',
         'to_location_id',
+        'to_dsr_profile_id',
         'shipping_charges',
         'total_amount',
         'additional_notes',
@@ -40,6 +41,7 @@ class StockTransfer extends Model
         return [
             'from_location_id' => 'integer',
             'to_location_id' => 'integer',
+            'to_dsr_profile_id' => 'integer',
             'parent_transfer_id' => 'integer',
             'transfer_date' => 'datetime',
             'status' => StockTransferStatus::class,
@@ -74,6 +76,23 @@ class StockTransfer extends Model
     public function toLocation(): BelongsTo
     {
         return $this->belongsTo(Location::class, 'to_location_id');
+    }
+
+    public function toDsrProfile(): BelongsTo
+    {
+        return $this->belongsTo(DsrProfile::class, 'to_dsr_profile_id');
+    }
+
+    public function recipientName(): string
+    {
+        return $this->toDsrProfile?->user?->name
+            ? $this->toDsrProfile->dsr_no.' · '.$this->toDsrProfile->user->name
+            : ($this->toLocation?->name ?? 'Destination');
+    }
+
+    public function isRepresentativeTransfer(): bool
+    {
+        return $this->to_dsr_profile_id !== null;
     }
 
     public function creator(): BelongsTo
@@ -113,10 +132,12 @@ class StockTransfer extends Model
     {
         $senderSide = $user !== null
             && LocationScope::canAccess($user, $this->from_location_id)
-            && ! LocationScope::canAccess($user, $this->to_location_id);
+            && ($this->isRepresentativeTransfer() || ! LocationScope::canAccess($user, $this->to_location_id));
 
         $receiverSide = $user !== null
-            && LocationScope::canAccess($user, $this->to_location_id)
+            && ($this->isRepresentativeTransfer()
+                ? $this->toDsrProfile?->user_id === $user->id
+                : LocationScope::canAccess($user, $this->to_location_id))
             && ! LocationScope::canAccess($user, $this->from_location_id);
 
         $sourceSide = $user !== null && LocationScope::canAccess($user, $this->from_location_id);

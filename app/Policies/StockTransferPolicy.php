@@ -19,10 +19,11 @@ class StockTransferPolicy
 
     public function view(User $user, StockTransfer $stockTransfer): bool
     {
-        return $user->can('stock-transfers.manage')
+        return ($user->can('stock-transfers.manage') || $user->can('dsr.view'))
             && (
                 LocationScope::canAccess($user, $stockTransfer->from_location_id)
                 || LocationScope::canAccess($user, $stockTransfer->to_location_id)
+                || $stockTransfer->toDsrProfile?->user_id === $user->id
             );
     }
 
@@ -74,8 +75,10 @@ class StockTransferPolicy
     public function approve(User $user, StockTransfer $stockTransfer): bool
     {
         if ($stockTransfer->status === StockTransferStatus::InTransit) {
-            return $user->can('stock-transfers.approve')
-                && LocationScope::canAccess($user, $stockTransfer->to_location_id);
+            return ($user->can('stock-transfers.approve') || $user->can('dsr.view'))
+                && ($stockTransfer->isRepresentativeTransfer()
+                    ? $stockTransfer->toDsrProfile?->user_id === $user->id
+                    : LocationScope::canAccess($user, $stockTransfer->to_location_id));
         }
 
         if ($stockTransfer->is_request) {
@@ -84,8 +87,10 @@ class StockTransferPolicy
                 && $stockTransfer->created_by !== $user->id;
         }
 
-        return $user->can('stock-transfers.approve')
-            && LocationScope::canAccess($user, $stockTransfer->to_location_id);
+        return ($user->can('stock-transfers.approve') || $user->can('dsr.view'))
+            && ($stockTransfer->isRepresentativeTransfer()
+                ? $stockTransfer->toDsrProfile?->user_id === $user->id
+                : LocationScope::canAccess($user, $stockTransfer->to_location_id));
     }
 
     /**

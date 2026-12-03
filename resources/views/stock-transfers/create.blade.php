@@ -45,6 +45,7 @@
             'stockTransfer' => $stockTransfer ?? new \App\Models\StockTransfer,
             'locations' => $locations,
             'destinationLocations' => $destinationLocations,
+            'representatives' => $representatives,
             'statuses' => $statuses,
             'items' => $items,
             'itemsEditable' => true,

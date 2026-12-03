@@ -90,6 +90,15 @@
             </ul>
         </div>
     @endif
+    @if(!($canOperate ?? true))
+        <div class="rounded-2xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger flex items-start gap-3">
+            <x-icon name="alert-triangle" class="size-5 shrink-0 mt-0.5" />
+            <div>
+                <strong class="font-bold">This representative is inactive.</strong>
+                <p class="mt-0.5 text-xs sm:text-sm">No operations can be performed until this profile is reactivated by administration.</p>
+            </div>
+        </div>
+    @endif
 
     {{-- Guidance Banner --}}
     <div class="rounded-2xl border border-brand-500/20 bg-surface px-4 py-3.5 text-xs sm:text-sm text-ink shadow-2xs flex items-start gap-3">
@@ -136,7 +145,7 @@
                                 <span>Issue Stock</span>
                             </button>
                         @endif
-                        @if($canSale && $dsr->isDsr())
+                        @if($canSale && ($dsr->isDsr() || $dsr->isSr()))
                             <button type="button" @click="activeTab = 'deposit'"
                                     :class="activeTab === 'deposit' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:bg-soft hover:text-ink'"
                                     class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer">
@@ -158,7 +167,9 @@
                 {{-- Tab 1: Record Sale --}}
                 @if($canSale)
                     <div x-show="activeTab === 'sale'" x-cloak>
-                        <form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5" x-data="dsrSaleForm(@js($stockByUnit))">
+                        <form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5"
+                              x-data="dsrSaleForm(@js($units->mapWithKeys(fn ($unit) => [$unit->id => $unit->representative_available ?? 0])->all()))"
+                              x-init="selectedCustomerId = null; provisionalCustomers = @js($customers->filter(fn($c) => $c->is_provisional)->pluck('id')->toArray())">
                             @csrf
                             <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
                             <input type="hidden" name="invoice_date" value="{{ now()->format('Y-m-d H:i') }}">
@@ -184,12 +195,16 @@
                                     <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                                         Retailer <span class="text-danger">*</span>
                                     </label>
-                                    <select name="customer_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                                    <select name="customer_id" x-model="selectedCustomerId" required :disabled="!@js($canOperate ?? true)" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all disabled:opacity-60">
                                         <option value="">Select retailer</option>
                                         @foreach($customers as $customer)
                                             <option value="{{ $customer->id }}">{{ $customer->name }}{{ $customer->is_provisional ? ' (Provisional — full payment required)' : '' }}</option>
                                         @endforeach
                                     </select>
+                                    <div x-show="selectedCustomerId && provisionalCustomers.includes(Number(selectedCustomerId))" x-cloak
+                                         class="mt-2.5 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-xs sm:text-sm text-warning">
+                                        <strong>Provisional Retailer:</strong> This is the retailer's first transaction. <strong>Full payment is required.</strong> Admin verification must be completed before extending credit on future sales.
+                                    </div>
                                 </div>
                             </div>
 
@@ -209,13 +224,16 @@
                                             <select class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20" :name="`items[${index}][unit_id]`" x-model="item.unitId" required>
                                                 <option value="">Select product</option>
                                                 @foreach($units as $unit)
-                                                    <option value="{{ $unit->id }}">{{ $unit->product?->name }} / {{ $unit->id }}</option>
+                                                    <option value="{{ $unit->id }}">{{ $unit->product?->name }} / {{ $unit->id }} · {{ $unit->representative_available ?? 0 }} available</option>
                                                 @endforeach
                                             </select>
                                         </div>
                                         <div class="col-span-4 sm:col-span-2">
                                             <label class="block text-[11px] font-bold uppercase tracking-wider text-muted mb-1">Qty</label>
-                                            <input class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20" :name="`items[${index}][quantity]`" x-model.number="item.quantity" type="number" min="1" placeholder="1" required>
+                                            <input class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20"
+                                                   :class="item.unitId && item.quantity > availability(item.unitId) ? 'border-danger bg-danger/5' : ''"
+                                                   :name="`items[${index}][quantity]`" x-model.number="item.quantity" type="number" min="1" :max="availability(item.unitId)" placeholder="1" required>
+                                            <p class="mt-1 text-[11px] text-danger font-semibold" x-show="item.unitId && item.quantity > availability(item.unitId)" x-cloak>Exceeds stock!</p>
                                         </div>
                                         <div class="col-span-4 sm:col-span-3">
                                             <label class="block text-[11px] font-bold uppercase tracking-wider text-muted mb-1">Price (৳)</label>
@@ -266,7 +284,8 @@
                                     <span class="text-muted">Estimated Total:</span>
                                     <strong class="ml-1.5 text-lg font-bold text-brand-500 tabular-nums" x-text="formatBDT(total())"></strong>
                                 </div>
-                                <button type="submit" class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                                <button type="submit" :disabled="items.some(item => item.unitId && item.quantity > availability(item.unitId)) || !@js($canOperate ?? true)"
+                                        class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                     <x-icon name="check" class="size-4" />
                                     <span>Post field sale</span>
                                 </button>
@@ -376,7 +395,8 @@
                             </div>
 
                             <div class="flex justify-end border-t border-line pt-4">
-                                <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                                <button type="submit" :disabled="!@js($canOperate ?? true)"
+                                        class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                     <x-icon name="check" class="size-4" />
                                     <span>Save field collection</span>
                                 </button>
@@ -430,7 +450,8 @@
                             </div>
 
                             <div class="flex justify-end border-t border-line pt-4">
-                                <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                                <button type="submit" :disabled="!@js($canOperate ?? true)"
+                                        class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                     <x-icon name="plus" class="size-4" />
                                     <span>Create provisional retailer</span>
                                 </button>
@@ -469,7 +490,7 @@
                                 </label>
                                 <select name="unit_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
                                     <option value="">Select product</option>
-                                    @foreach($units as $unit)
+                                    @foreach(($issueUnits ?? $units) as $unit)
                                         <option value="{{ $unit->id }}">{{ $unit->product?->name }} / {{ $unit->id }}</option>
                                     @endforeach
                                 </select>
@@ -495,9 +516,10 @@
                             </div>
 
                             <div class="flex justify-end border-t border-line pt-4">
-                                <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                                <button type="submit" :disabled="!@js($canOperate ?? true)"
+                                        class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                     <x-icon name="plus" class="size-4" />
-                                    <span>Issue stock to DSR</span>
+                                    <span>Issue stock to {{ strtoupper($dsr->representative_type ?? 'dsr') }}</span>
                                 </button>
                             </div>
                         </form>
@@ -505,7 +527,7 @@
                 @endif
 
                 {{-- Tab 5: Submit Office Deposit --}}
-                @if($canSale && $dsr->isDsr())
+                @if($canSale && ($dsr->isDsr() || $dsr->isSr()))
                     <div x-show="activeTab === 'deposit'" x-cloak>
                         <form id="cash-actions" method="POST" action="{{ route('dsrs.deposits.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5">
                             @csrf
@@ -519,6 +541,14 @@
                                         <p class="text-xs text-muted">Deposit remains pending until Accounts approves custody transfer.</p>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div class="rounded-2xl border border-brand-500/20 bg-brand-500/10 p-4 flex items-center justify-between gap-3">
+                                <div>
+                                    <p class="text-xs font-bold uppercase tracking-wider text-brand-500">Current cash held</p>
+                                    <p class="mt-0.5 text-xs text-muted">From initial payments and collections minus approved deposits</p>
+                                </div>
+                                <strong class="text-lg font-bold text-brand-500 tabular-nums">@bdt($cashHeld ?? 0)</strong>
                             </div>
 
                             <div>
@@ -555,7 +585,8 @@
                             </div>
 
                             <div class="flex justify-end border-t border-line pt-4">
-                                <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
+                                <button type="submit" :disabled="!@js($canOperate ?? true)"
+                                        class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                     <x-icon name="check" class="size-4" />
                                     <span>Submit deposit for approval</span>
                                 </button>
@@ -762,7 +793,20 @@
                         <tr class="hover:bg-soft/40 transition-colors">
                             <td class="px-5 py-3.5 text-muted tabular-nums">{{ $movement->movement_date?->format('d/m/Y H:i') }}</td>
                             <td class="px-4 py-3.5 font-medium text-ink">{{ $movement->unit?->product?->name }}</td>
-                            <td class="px-4 py-3.5"><span class="inline-flex rounded-full bg-soft px-2.5 py-0.5 text-xs font-semibold text-ink">{{ ucfirst(str_replace('_', ' ', $movement->type)) }}</span></td>
+                            <td class="px-4 py-3.5">
+                                @php
+                                    $typeLabel = ucfirst(str_replace('_', ' ', $movement->type));
+                                    $typeClass = match ($movement->type) {
+                                        'issue' => 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20',
+                                        'sale' => 'bg-success/10 text-success ring-1 ring-success/20',
+                                        'return', 'sale_return' => 'bg-soft text-ink ring-1 ring-line',
+                                        'damaged' => 'bg-danger/10 text-danger ring-1 ring-danger/20',
+                                        'adjustment' => 'bg-warning/10 text-warning ring-1 ring-warning/20',
+                                        default => 'bg-soft text-muted ring-1 ring-line',
+                                    };
+                                @endphp
+                                <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $typeClass }}">{{ $typeLabel }}</span>
+                            </td>
                             <td class="px-4 py-3.5 text-right font-bold tabular-nums {{ $movement->quantity > 0 ? 'text-success' : 'text-danger' }}">{{ $movement->quantity > 0 ? '+' : '' }}{{ $movement->quantity }}</td>
                             <td class="px-5 py-3.5 text-right font-semibold text-ink tabular-nums">@bdt(abs((float) $movement->quantity * (float) $movement->unit_value))</td>
                         </tr>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\AccountEntryStatus;
+use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
@@ -16,13 +17,17 @@ use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
 use App\Models\DsrStockReturn;
 use App\Models\Location;
+use App\Models\ProductUnit;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
+use App\Models\StockTransfer;
 use App\Models\Unit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
@@ -31,6 +36,73 @@ use InvalidArgumentException;
  */
 class DsrOperationsService
 {
+    /**
+     * Post the actual quantities accepted by an SR/DSR for a dispatched
+     * transfer. The source was already deducted at dispatch; any shortage is
+     * returned to that source before the representative ledger is credited.
+     *
+     * @param  array<int|string, int|string>  $receivedQuantities
+     */
+    public function receiveTransfer(StockTransfer $transfer, array $receivedQuantities, int $approverId): void
+    {
+        $profile = DsrProfile::query()->whereKey($transfer->to_dsr_profile_id)->lockForUpdate()->firstOrFail();
+        abort_unless($this->canOperate($profile), 422, 'The representative is inactive; stock cannot be received.');
+
+        $items = $transfer->items()->with(['unit.product', 'productUnits'])->lockForUpdate()->get();
+
+        foreach ($items as $item) {
+            $received = max(0, (int) ($receivedQuantities[$item->id] ?? 0));
+            $dispatched = $item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity;
+
+            if ($received > $dispatched) {
+                throw ValidationException::withMessages([
+                    "received_quantities.{$item->id}" => 'Received quantity cannot exceed the dispatched quantity.',
+                ]);
+            }
+
+            $difference = $dispatched - $received;
+            if ($difference > 0) {
+                StockService::transferIn(
+                    $item->unit,
+                    $difference,
+                    $transfer,
+                    "Short receipt returned to {$transfer->fromLocation?->name}.",
+                    $transfer->from_location_id,
+                );
+            }
+
+            if ($received > 0) {
+                $item->unit->loadMissing('product');
+                DsrStockMovement::create([
+                    'dsr_profile_id' => $profile->id,
+                    'unit_id' => $item->unit_id,
+                    'location_id' => $transfer->from_location_id,
+                    'type' => 'issue',
+                    'quantity' => $received,
+                    'unit_value' => MoneyMath::clean((string) ($item->unit->product?->purchase_price ?? '0.00')),
+                    'issue_reference' => $transfer->reference_no,
+                    'reference_type' => $transfer->getMorphClass(),
+                    'reference_id' => $transfer->id,
+                    'movement_date' => now(),
+                    'note' => "Received by {$profile->representative_type} {$profile->dsr_no} from stock transfer {$transfer->reference_no}.",
+                    'created_by' => $approverId,
+                ]);
+
+                abort_unless($this->isBrandAllowed($profile, $item->unit), 422, 'The representative is not assigned to this product brand.');
+            }
+
+            $productUnits = $item->productUnits->values();
+            $productUnits->each(function (ProductUnit $productUnit, int $index) use ($received, $transfer): void {
+                $productUnit->update([
+                    'status' => $index < $received ? ProductUnitStatus::InStock->value : ProductUnitStatus::InStock->value,
+                    'location_id' => $index < $received ? null : $transfer->from_location_id,
+                ]);
+            });
+
+            $item->update(['received_quantity' => $received]);
+        }
+    }
+
     public function issue(DsrProfile $dsr, Unit $unit, int $quantity, ?int $locationId = null, ?Model $reference = null, ?string $issueReference = null): DsrStockMovement
     {
         if ($quantity < 1) {
@@ -213,6 +285,18 @@ class DsrOperationsService
         });
     }
 
+    /**
+     * Consumes representative hand stock for a posted field sale.
+     *
+     * Business rules enforced:
+     * - Locks each unit row to prevent race conditions on stock reads
+     * - Validates sufficient stock available before consumption
+     * - Enforces brand restrictions when brand assignments exist
+     * - Creates negative stock movement records for each line item
+     * - Throws InsufficientStockException if stock unavailable
+     *
+     * @throws InsufficientStockException When representative lacks sufficient stock
+     */
     public function consumeForSale(SalesInvoice $invoice): void
     {
         if ($invoice->dsr_profile_id === null) {
@@ -232,6 +316,7 @@ class DsrOperationsService
                 throw InsufficientStockException::for($stockName, $available, (int) $item->quantity);
             }
 
+            // Enforce brand assignment restriction when configured
             if ($assignedBrandIds->isNotEmpty()) {
                 $brandId = $item->unit?->product?->brand_id;
                 abort_unless($brandId !== null && $assignedBrandIds->contains((int) $brandId), 403, 'This representative is not assigned to the selected product brand.');
@@ -320,22 +405,49 @@ class DsrOperationsService
             ->value('value'), 2);
     }
 
+    /**
+     * Validates whether the DSR/SR can operate based on status.
+     *
+     * @return bool True if representative and their user account are both active
+     */
     public function canOperate(DsrProfile $dsr): bool
     {
         return $dsr->status === 'active'
             && $dsr->user?->isActive();
     }
 
+    /**
+     * Validates whether the representative can handle cash custody operations.
+     *
+     * @return bool True if representative is active and is DSR or SR type
+     */
     public function canHandleCash(DsrProfile $dsr): bool
     {
         return $this->canOperate($dsr) && ($dsr->isDsr() || $dsr->isSr());
     }
 
+    /**
+     * Validates whether the representative can record customer collections.
+     *
+     * @return bool True if representative is active and is DSR or SR type
+     */
     public function canCollect(DsrProfile $profile): bool
     {
         return $this->canOperate($profile) && in_array($profile->representative_type, ['dsr', 'sr'], true);
     }
 
+    /**
+     * Validates whether a retailer is assigned to the representative.
+     *
+     * Business rules:
+     * - SR users: can work with ANY active retailer (no assignment restriction)
+     * - DSR users: only retailers with active assignment records in dsr_retailers table
+     * - Inactive retailers or customers are excluded regardless of assignment
+     *
+     * @param  DsrProfile  $profile  The representative profile
+     * @param  int  $customerId  The customer ID to validate
+     * @return bool True if the retailer is accessible by this representative
+     */
     public function retailerIsAssigned(DsrProfile $profile, int $customerId): bool
     {
         $retailerQuery = Retailer::query()
@@ -343,25 +455,55 @@ class DsrOperationsService
             ->where('status', 'active')
             ->whereHas('customer', fn ($query) => $query->active());
 
+        // SR can work with any active retailer
         if ($profile->isSr()) {
             return $retailerQuery->exists();
         }
 
+        // DSR requires explicit assignment
         return $retailerQuery
             ->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))
             ->exists();
     }
 
-    private function isBrandAllowed(DsrProfile $profile, Unit $unit): bool
+    /**
+     * Validates whether the representative is allowed to handle the product brand.
+     *
+     * Business rules:
+     * - If NO brand assignments exist for the profile, ALL brands are allowed
+     * - If brand assignments exist, only products matching assigned brands are allowed
+     * - Used to enforce brand-based territory or product line restrictions
+     *
+     * @param  DsrProfile  $profile  The representative profile
+     * @param  Unit  $unit  The product unit to validate
+     * @return bool True if the brand is allowed
+     */
+    public function isBrandAllowed(DsrProfile $profile, Unit|int $unitId): bool
     {
+        $unit = $unitId instanceof Unit ? $unitId : Unit::query()->with('product')->findOrFail($unitId);
         $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
         if ($assignedBrandIds->isEmpty()) {
             return true;
         }
 
-        $unit->loadMissing('product');
-
         return $unit->product?->brand_id !== null && $assignedBrandIds->contains((int) $unit->product->brand_id);
+    }
+
+    /**
+     * Calculate current cash held by a DSR/SR from DsrCashMovement ledger.
+     *
+     * This is the authoritative source for cash custody balance.
+     * Positive movements: collections, advances
+     * Negative movements: deposits, reimbursements
+     *
+     * @param  DsrProfile  $profile  The DSR/SR profile
+     * @return string The cash held amount as a string for MoneyMath operations
+     */
+    public function cashHeld(DsrProfile $profile): string
+    {
+        $sum = DsrCashMovement::query()->where('dsr_profile_id', $profile->id)->sum('amount');
+
+        return MoneyMath::max('0.00', (string) $sum);
     }
 
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit
@@ -376,6 +518,21 @@ class DsrOperationsService
         });
     }
 
+    /**
+     * Approves a pending DSR cash deposit and transfers custody to office account.
+     *
+     * Business rules enforced:
+     * - Validates deposit amount does not exceed current cash custody balance
+     * - Creates AccountTransfer from custody account to target office account (NOT revenue)
+     * - Creates negative DsrCashMovement to track custody reduction
+     * - Deposit is a custody transfer, NOT an income/revenue transaction
+     * - Only processes deposits with 'pending' status (idempotent)
+     *
+     * @param  DsrCashDeposit  $deposit  The pending deposit to approve
+     * @param  int  $userId  The user ID approving the deposit
+     *
+     * @throws HttpResponseException When validation fails
+     */
     public function approveDeposit(DsrCashDeposit $deposit, int $userId): void
     {
         DB::transaction(function () use ($deposit, $userId): void {
@@ -430,7 +587,19 @@ class DsrOperationsService
         $deposited = $dsr->cashDeposits()->where('status', 'approved')->whereBetween('deposit_date', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
         $cashHeld = MoneyMath::max('0.00', (string) $dsr->cashMovements()->where('movement_date', '<=', $periodEnd)->sum('amount'));
 
-        $settlement = DsrSettlement::query()->firstOrNew(['dsr_profile_id' => $dsr->id, 'period_from' => $from, 'period_to' => $to]);
+        $settlement = DsrSettlement::query()
+            ->where('dsr_profile_id', $dsr->id)
+            ->whereDate('period_from', $from)
+            ->whereDate('period_to', $to)
+            ->first();
+
+        if ($settlement === null) {
+            $settlement = new DsrSettlement([
+                'dsr_profile_id' => $dsr->id,
+                'period_from' => $from,
+                'period_to' => $to,
+            ]);
+        }
         if ($settlement->exists && in_array($settlement->status, ['approved', 'submitted', 'under_review'], true)) {
             return $settlement;
         }

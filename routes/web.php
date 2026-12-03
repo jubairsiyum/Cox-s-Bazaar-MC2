@@ -357,7 +357,7 @@ Route::middleware('auth')->group(function () {
     | Stock Transfers (Inventory)
     |--------------------------------------------------------------------------
     */
-    Route::middleware(['verified', 'permission:stock-transfers.manage'])->group(function () {
+    Route::middleware(['verified', 'permission:stock-transfers.manage|dsr.view'])->group(function () {
         Route::get('stock-transfers', [StockTransferController::class, 'index'])->name('stock-transfers.index');
         Route::get('stock-transfers/search-units', [StockTransferController::class, 'searchUnits'])->name('stock-transfers.search-units');
         Route::get('stock-transfers/product-units/search', [StockTransferController::class, 'searchProductUnits'])->name('stock-transfers.product-units.search');
@@ -378,7 +378,7 @@ Route::middleware('auth')->group(function () {
         Route::get('stock-transfers/{stockTransfer}', [StockTransferController::class, 'show'])->name('stock-transfers.show');
     });
 
-    Route::middleware(['verified', 'permission:stock-transfers.manage|stock-transfers.approve'])->group(function () {
+    Route::middleware(['verified', 'permission:stock-transfers.manage|stock-transfers.approve|dsr.view'])->group(function () {
         Route::patch('stock-transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch'])->name('stock-transfers.dispatch');
         Route::patch('stock-transfers/{stockTransfer}/approve', [StockTransferController::class, 'approve'])->name('stock-transfers.approve');
         Route::patch('stock-transfers/{stockTransfer}/approve-available', [StockTransferController::class, 'approveAvailable'])->name('stock-transfers.approve-available');

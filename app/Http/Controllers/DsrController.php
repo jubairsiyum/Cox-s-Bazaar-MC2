@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\SalesInvoiceStatus;
+use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\Dsr\StoreDsrCollectionRequest;
 use App\Http\Requests\Dsr\StoreDsrDepositRequest;
 use App\Http\Requests\Dsr\StoreDsrIssueRequest;
@@ -126,7 +127,18 @@ class DsrController extends Controller
             ? collect([Location::mainWarehouse()])->filter()->values()
             : Location::query()->active()->orderBy('name')->get();
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => Unit::query()->with('product')->orderBy('id')->get(), 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits]);
+        // Issue 2.1: Use availableRepresentativeUnits() to include stock quantities with brand filtering
+        $units = $this->availableRepresentativeUnits($dsr);
+        $issueUnits = Unit::query()->with('product')->orderBy('id')->get();
+
+        // Issue 3.4: Calculate current cash held from custody account
+        // Finding 4: Use DsrOperationsService::cashHeld instead of string query
+        $cashHeld = app(DsrOperationsService::class)->cashHeld($dsr);
+
+        // Issue 4.2: Check if representative can operate
+        $canOperate = app(DsrOperationsService::class)->canOperate($dsr);
+
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -259,40 +271,50 @@ class DsrController extends Controller
             abort(422, 'A provisional retailer must pay in full for the first transaction. Admin verification is required before credit sales.');
         }
 
-        $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
-            DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
-            $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $data['submission_key'])->lockForUpdate()->first();
-            if ($existingInvoice !== null) {
-                return $existingInvoice;
-            }
+        // Finding 5: Validate brand restrictions BEFORE invoice creation to avoid orphaned drafts
+        foreach ($data['items'] as $item) {
+            abort_unless($operations->isBrandAllowed($dsr, (int) $item['unit_id']), 403, 'This representative is not assigned to one or more selected product brands.');
+        }
 
-            $invoice = SalesInvoice::create([
-                'invoice_date' => $data['invoice_date'], 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id,
-                'submission_key' => $data['submission_key'],
-                'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $data['location_id'], 'status' => SalesInvoiceStatus::Draft,
-                'paid_amount' => 0, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
-            ]);
-            foreach ($data['items'] as $item) {
-                $lineGross = MoneyMath::mul((int) $item['quantity'], (string) $item['unit_price']);
-                $discount = MoneyMath::clean((string) ($item['discount'] ?? '0.00'));
-                $invoice->items()->create(['unit_id' => $item['unit_id'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'], 'discount' => $discount, 'subtotal' => MoneyMath::sub($lineGross, $discount)]);
-            }
-            SalesInvoiceService::recalculate($invoice);
-            SalesInvoiceService::post($invoice);
-            $initialPayment = (float) ($data['paid_amount'] ?? 0);
-            if ($initialPayment > 0) {
-                $collection = CustomerCollection::create([
-                    'customer_id' => $invoice->customer_id, 'dsr_profile_id' => $dsr->id, 'collection_source' => $dsr->representative_type,
+        try {
+            $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
+                DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
+                $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $data['submission_key'])->lockForUpdate()->first();
+                if ($existingInvoice !== null) {
+                    return $existingInvoice;
+                }
+
+                $invoice = SalesInvoice::create([
+                    'invoice_date' => $data['invoice_date'], 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id,
                     'submission_key' => $data['submission_key'],
-                    'collection_date' => $invoice->invoice_date, 'amount' => $initialPayment, 'method' => $data['initial_payment_method'] ?? 'cash',
-                    'location_id' => $invoice->location_id, 'note' => "Initial payment for {$invoice->invoice_no}", 'created_by' => $request->user()->id,
+                    'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $data['location_id'], 'status' => SalesInvoiceStatus::Draft,
+                    'paid_amount' => 0, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
                 ]);
-                $collection->allocations()->create(['sales_invoice_id' => $invoice->id, 'amount' => $initialPayment]);
-                CustomerCollectionService::applyAllocations($collection);
-            }
+                foreach ($data['items'] as $item) {
+                    $lineGross = MoneyMath::mul((int) $item['quantity'], (string) $item['unit_price']);
+                    $discount = MoneyMath::clean((string) ($item['discount'] ?? '0.00'));
+                    $invoice->items()->create(['unit_id' => $item['unit_id'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'], 'discount' => $discount, 'subtotal' => MoneyMath::sub($lineGross, $discount)]);
+                }
+                SalesInvoiceService::recalculate($invoice);
+                SalesInvoiceService::post($invoice);
+                $initialPayment = (float) ($data['paid_amount'] ?? 0);
+                if ($initialPayment > 0) {
+                    $collection = CustomerCollection::create([
+                        'customer_id' => $invoice->customer_id, 'dsr_profile_id' => $dsr->id, 'collection_source' => $dsr->representative_type,
+                        'submission_key' => $data['submission_key'],
+                        'collection_date' => $invoice->invoice_date, 'amount' => $initialPayment, 'method' => $data['initial_payment_method'] ?? 'cash',
+                        'location_id' => $invoice->location_id, 'note' => "Initial payment for {$invoice->invoice_no}", 'created_by' => $request->user()->id,
+                    ]);
+                    $collection->allocations()->create(['sales_invoice_id' => $invoice->id, 'amount' => $initialPayment]);
+                    CustomerCollectionService::applyAllocations($collection);
+                }
 
-            return $invoice;
-        });
+                return $invoice;
+            });
+        } catch (InsufficientStockException $e) {
+            // Finding 2: Catch InsufficientStockException and return user-friendly message
+            return back()->withInput()->with('error', $e->getMessage());
+        }
         if (! $invoice->wasRecentlyCreated) {
             return back()->with('success', "Sale {$invoice->invoice_no} was already recorded; no duplicate invoice was created.");
         }
@@ -328,6 +350,14 @@ class DsrController extends Controller
                 return $existingCollection;
             }
 
+            // Issue 4.4: Move reference_no duplicate check inside transaction with lock
+            $reference = trim((string) ($data['reference_no'] ?? ''));
+            if ($reference !== '') {
+                abort_if(CustomerCollection::withTrashed()->where('reference_no', $reference)->lockForUpdate()->exists(), 422, 'This payment reference has already been used.');
+                // Finding 3: Add cross-check against deposit reference numbers
+                abort_if(DsrCashDeposit::query()->where('reference_no', $reference)->lockForUpdate()->exists(), 422, 'This reference is already used by a deposit.');
+            }
+
             $lockedInvoices = SalesInvoice::query()
                 ->whereIn('id', collect($data['allocations'])->pluck('sales_invoice_id'))
                 ->orderBy('id')
@@ -337,11 +367,6 @@ class DsrController extends Controller
             foreach ($data['allocations'] as $allocation) {
                 $invoice = $lockedInvoices->get((int) $allocation['sales_invoice_id']);
                 abort_if($invoice === null || MoneyMath::comp((string) $allocation['amount'], (string) $invoice->due_amount) > 0, 422, 'Invoice outstanding changed; refresh and retry the allocation.');
-            }
-
-            $reference = trim((string) ($data['reference_no'] ?? ''));
-            if ($reference !== '') {
-                abort_if(CustomerCollection::query()->where('reference_no', $reference)->exists(), 422, 'This payment reference has already been used.');
             }
 
             $collection = CustomerCollection::create([
@@ -471,8 +496,10 @@ class DsrController extends Controller
     public function settlement(Request $request, DsrProfile $dsr, DsrOperationsService $operations): View
     {
         $this->authorize('view', $dsr);
-        $defaultFrom = $dsr->settlement_frequency === 'daily' ? today()->toDateString() : now()->startOfWeek()->toDateString();
-        $defaultTo = $dsr->settlement_frequency === 'daily' ? today()->toDateString() : now()->endOfWeek()->toDateString();
+        // Representatives reconcile hand stock and collections at the end of each day.
+        // The date range remains editable for authorized weekly/custom reviews.
+        $defaultFrom = today()->toDateString();
+        $defaultTo = today()->toDateString();
         $dates = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date', 'after_or_equal:from']]);
         $from = $dates['from'] ?? $defaultFrom;
         $to = $dates['to'] ?? $defaultTo;

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\LocationType;
+use App\Enums\StockTransferStatus;
 use App\Models\Account;
 use App\Models\Brand;
 use App\Models\Customer;
@@ -17,6 +18,7 @@ use App\Models\Location;
 use App\Models\Product;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
+use App\Models\StockTransfer;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\DsrOperationsService;
@@ -116,6 +118,49 @@ it('moves stock into representative custody without recording revenue, then sell
         ->and(SalesInvoice::query()->where('submission_key', $salePayload['submission_key'])->count())->toBe(1)
         ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
         ->and((int) $unit->fresh()->quantity)->toBe(6);
+});
+
+it('lets an SR or DSR receive a stock transfer with actual quantities', function (): void {
+    [$user, $profile] = makeFieldRepresentative('sr');
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $destination = Location::factory()->create();
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    stockAtLocation($unit, 10, $warehouse->id);
+
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\TH:i'),
+        'status' => StockTransferStatus::Draft->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 10, 'unit_price' => 100],
+        ],
+    ])->assertRedirect();
+
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+    expect($transfer->to_dsr_profile_id)->toBe($profile->id);
+
+    $this->patch(route('stock-transfers.dispatch', $transfer))
+        ->assertRedirect(route('stock-transfers.index'));
+
+    $this->actingAs($user)
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertSee('Confirm received stock')
+        ->assertSee($profile->dsr_no);
+
+    $this->actingAs($user)
+        ->patch(route('stock-transfers.approve', $transfer->fresh()), [
+            'received_quantities' => [$transfer->items()->firstOrFail()->id => 8],
+        ])
+        ->assertRedirect();
+
+    expect($transfer->fresh()->status)->toBe(StockTransferStatus::Received)
+        ->and((int) $unit->fresh()->quantity)->toBe(2)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(8);
 });
 
 it('supports SR sales through the Main Warehouse and tracks assigned SR stock', function (): void {
@@ -463,4 +508,40 @@ it('tracks cash collections in representative custody and records office deposit
         ->and((float) $officeAccount->fresh()->current_balance)->toBe(50.0)
         ->and($deposit->account_transfer_id)->not->toBeNull()
         ->and((float) $profile->cashMovements()->sum('amount'))->toBe(0.0);
+});
+
+it('reconciles issued, sold, and remaining hand stock in the daily closing flow', function (): void {
+    [$representative, $profile] = makeFieldRepresentative('sr');
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    actingAsSuperAdmin();
+    $this->get(route('dsrs.ledger', $profile))
+        ->assertOk()
+        ->assertSee($unit->product->name);
+
+    $this->post(route('dsrs.issues.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'unit_id' => $unit->id,
+        'quantity' => 10,
+        'location_id' => $warehouse->id,
+    ])->assertRedirect();
+
+    $this->actingAs($representative)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 0,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 8, 'unit_price' => 100, 'discount' => 0]],
+    ])->assertRedirect();
+
+    expect(app(DsrOperationsService::class)->quantity($profile->id, $unit->id))->toBe(2);
+
+    $this->get(route('dsrs.settlement', $profile))
+        ->assertOk()
+        ->assertSee('Day closing')
+        ->assertSee('Expected closing')
+        ->assertSee('>2<', false);
 });
