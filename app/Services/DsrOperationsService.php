@@ -407,16 +407,32 @@ class DsrOperationsService
      * @param  Unit  $unit  The product unit to validate
      * @return bool True if the brand is allowed
      */
-    private function isBrandAllowed(DsrProfile $profile, Unit $unit): bool
+    public function isBrandAllowed(DsrProfile $profile, Unit|int $unitId): bool
     {
+        $unit = $unitId instanceof Unit ? $unitId : Unit::query()->with('product')->findOrFail($unitId);
         $assignedBrandIds = $profile->brandAssignments()->where('active', true)->whereHas('brand')->pluck('brand_id');
         if ($assignedBrandIds->isEmpty()) {
             return true;
         }
 
-        $unit->loadMissing('product');
-
         return $unit->product?->brand_id !== null && $assignedBrandIds->contains((int) $unit->product->brand_id);
+    }
+
+    /**
+     * Calculate current cash held by a DSR/SR from DsrCashMovement ledger.
+     *
+     * This is the authoritative source for cash custody balance.
+     * Positive movements: collections, advances
+     * Negative movements: deposits, reimbursements
+     *
+     * @param  DsrProfile  $profile  The DSR/SR profile
+     * @return string The cash held amount as a string for MoneyMath operations
+     */
+    public function cashHeld(DsrProfile $profile): string
+    {
+        $sum = DsrCashMovement::query()->where('dsr_profile_id', $profile->id)->sum('amount');
+
+        return MoneyMath::max('0.00', (string) $sum);
     }
 
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\SalesInvoiceStatus;
+use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\Dsr\StoreDsrCollectionRequest;
 use App\Http\Requests\Dsr\StoreDsrDepositRequest;
 use App\Http\Requests\Dsr\StoreDsrIssueRequest;
@@ -130,9 +131,8 @@ class DsrController extends Controller
         $units = $this->availableRepresentativeUnits($dsr);
 
         // Issue 3.4: Calculate current cash held from custody account
-        $cashHeld = MoneyMath::max('0.00', (string) Account::query()
-            ->where('name', "Representative Cash Custody — {$dsr->dsr_no}")
-            ->value('current_balance'));
+        // Finding 4: Use DsrOperationsService::cashHeld instead of string query
+        $cashHeld = app(DsrOperationsService::class)->cashHeld($dsr);
 
         // Issue 4.2: Check if representative can operate
         $canOperate = app(DsrOperationsService::class)->canOperate($dsr);
@@ -270,40 +270,50 @@ class DsrController extends Controller
             abort(422, 'A provisional retailer must pay in full for the first transaction. Admin verification is required before credit sales.');
         }
 
-        $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
-            DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
-            $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $data['submission_key'])->lockForUpdate()->first();
-            if ($existingInvoice !== null) {
-                return $existingInvoice;
-            }
+        // Finding 5: Validate brand restrictions BEFORE invoice creation to avoid orphaned drafts
+        foreach ($data['items'] as $item) {
+            abort_unless($operations->isBrandAllowed($dsr, (int) $item['unit_id']), 403, 'This representative is not assigned to one or more selected product brands.');
+        }
 
-            $invoice = SalesInvoice::create([
-                'invoice_date' => $data['invoice_date'], 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id,
-                'submission_key' => $data['submission_key'],
-                'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $data['location_id'], 'status' => SalesInvoiceStatus::Draft,
-                'paid_amount' => 0, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
-            ]);
-            foreach ($data['items'] as $item) {
-                $lineGross = MoneyMath::mul((int) $item['quantity'], (string) $item['unit_price']);
-                $discount = MoneyMath::clean((string) ($item['discount'] ?? '0.00'));
-                $invoice->items()->create(['unit_id' => $item['unit_id'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'], 'discount' => $discount, 'subtotal' => MoneyMath::sub($lineGross, $discount)]);
-            }
-            SalesInvoiceService::recalculate($invoice);
-            SalesInvoiceService::post($invoice);
-            $initialPayment = (float) ($data['paid_amount'] ?? 0);
-            if ($initialPayment > 0) {
-                $collection = CustomerCollection::create([
-                    'customer_id' => $invoice->customer_id, 'dsr_profile_id' => $dsr->id, 'collection_source' => $dsr->representative_type,
+        try {
+            $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
+                DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
+                $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $data['submission_key'])->lockForUpdate()->first();
+                if ($existingInvoice !== null) {
+                    return $existingInvoice;
+                }
+
+                $invoice = SalesInvoice::create([
+                    'invoice_date' => $data['invoice_date'], 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id,
                     'submission_key' => $data['submission_key'],
-                    'collection_date' => $invoice->invoice_date, 'amount' => $initialPayment, 'method' => $data['initial_payment_method'] ?? 'cash',
-                    'location_id' => $invoice->location_id, 'note' => "Initial payment for {$invoice->invoice_no}", 'created_by' => $request->user()->id,
+                    'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $data['location_id'], 'status' => SalesInvoiceStatus::Draft,
+                    'paid_amount' => 0, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
                 ]);
-                $collection->allocations()->create(['sales_invoice_id' => $invoice->id, 'amount' => $initialPayment]);
-                CustomerCollectionService::applyAllocations($collection);
-            }
+                foreach ($data['items'] as $item) {
+                    $lineGross = MoneyMath::mul((int) $item['quantity'], (string) $item['unit_price']);
+                    $discount = MoneyMath::clean((string) ($item['discount'] ?? '0.00'));
+                    $invoice->items()->create(['unit_id' => $item['unit_id'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'], 'discount' => $discount, 'subtotal' => MoneyMath::sub($lineGross, $discount)]);
+                }
+                SalesInvoiceService::recalculate($invoice);
+                SalesInvoiceService::post($invoice);
+                $initialPayment = (float) ($data['paid_amount'] ?? 0);
+                if ($initialPayment > 0) {
+                    $collection = CustomerCollection::create([
+                        'customer_id' => $invoice->customer_id, 'dsr_profile_id' => $dsr->id, 'collection_source' => $dsr->representative_type,
+                        'submission_key' => $data['submission_key'],
+                        'collection_date' => $invoice->invoice_date, 'amount' => $initialPayment, 'method' => $data['initial_payment_method'] ?? 'cash',
+                        'location_id' => $invoice->location_id, 'note' => "Initial payment for {$invoice->invoice_no}", 'created_by' => $request->user()->id,
+                    ]);
+                    $collection->allocations()->create(['sales_invoice_id' => $invoice->id, 'amount' => $initialPayment]);
+                    CustomerCollectionService::applyAllocations($collection);
+                }
 
-            return $invoice;
-        });
+                return $invoice;
+            });
+        } catch (InsufficientStockException $e) {
+            // Finding 2: Catch InsufficientStockException and return user-friendly message
+            return back()->withInput()->with('error', $e->getMessage());
+        }
         if (! $invoice->wasRecentlyCreated) {
             return back()->with('success', "Sale {$invoice->invoice_no} was already recorded; no duplicate invoice was created.");
         }
@@ -343,6 +353,8 @@ class DsrController extends Controller
             $reference = trim((string) ($data['reference_no'] ?? ''));
             if ($reference !== '') {
                 abort_if(CustomerCollection::withTrashed()->where('reference_no', $reference)->lockForUpdate()->exists(), 422, 'This payment reference has already been used.');
+                // Finding 3: Add cross-check against deposit reference numbers
+                abort_if(DsrCashDeposit::query()->where('reference_no', $reference)->lockForUpdate()->exists(), 422, 'This reference is already used by a deposit.');
             }
 
             $lockedInvoices = SalesInvoice::query()
