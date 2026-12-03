@@ -11,12 +11,14 @@ class CustomerPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->can('customers.view') || $user->can('customers.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->can('customers.view') || $user->can('customers.manage'));
     }
 
     public function view(User $user, Customer $customer): bool
     {
-        return $user->can('customers.view') || $user->can('customers.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->can('customers.view') || $user->can('customers.manage'));
     }
 
     public function create(User $user): bool

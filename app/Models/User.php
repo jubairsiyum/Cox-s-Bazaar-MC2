@@ -100,4 +100,10 @@ class User extends Authenticatable implements MustVerifyEmail
     {
         return $this->hasRole('Super Admin');
     }
+
+    public function isFieldRepresentative(): bool
+    {
+        return ! $this->isSuperAdmin()
+            && ($this->hasRole(['DSR', 'SR']) || $this->dsrProfile()->exists());
+    }
 }

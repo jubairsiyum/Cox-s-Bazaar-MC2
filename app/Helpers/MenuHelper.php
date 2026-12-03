@@ -170,7 +170,7 @@ class MenuHelper
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function getFieldRepresentativeNavItems(?string $workspacePath = null, ?string $settlementPath = null, array $operationPaths = []): array
+    public static function getFieldRepresentativeNavItems(?string $workspacePath = null, ?string $settlementPath = null, array $operationPaths = [], ?string $incomingStockPath = null): array
     {
         $workspacePath ??= '/dsrs';
 
@@ -187,6 +187,7 @@ class MenuHelper
                 'canany' => ['dsr.view', 'dsr-sales.manage', 'dsr-stock.manage', 'dsr-settlements.manage', 'dsr-deposits.submit'],
                 'subItems' => array_values(array_filter([
                     ['name' => 'My Workspace', 'path' => $workspacePath, 'can' => 'dsr.view'],
+                    $incomingStockPath === null ? null : ['name' => 'Incoming Stock', 'path' => $incomingStockPath, 'can' => 'dsr.view'],
                     ['name' => 'Record Sale', 'path' => $operationPaths['sales'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'Record Collection', 'path' => $operationPaths['collections'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'New Retailer', 'path' => $operationPaths['retailer'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
@@ -196,30 +197,6 @@ class MenuHelper
                     $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr.view'],
                     ['name' => 'Field Reports', 'path' => '/field-reports', 'can' => 'dsr.view'],
                 ])),
-            ],
-            [
-                'icon' => 'users',
-                'name' => 'Parties',
-                'canany' => ['customers.view', 'customers.manage'],
-                'subItems' => [
-                    [
-                        'name' => 'Customers',
-                        'canany' => ['customers.view', 'customers.manage'],
-                        'subItems' => [
-                            ['name' => 'Customers List', 'path' => '/customers', 'can' => 'customers.view'],
-                        ],
-                    ],
-                ],
-            ],
-            [
-                'icon' => 'box',
-                'name' => 'Inventory',
-                'canany' => ['products.view', 'inventory.view'],
-                'subItems' => [
-                    ['name' => 'Products', 'path' => '/products', 'can' => 'products.view'],
-                    ['name' => 'Stocks', 'path' => '/stocks', 'can' => 'inventory.view'],
-                    ['name' => 'Requests', 'path' => '/requests', 'can' => 'products.view'],
-                ],
             ],
             [
                 'icon' => 'authentication',

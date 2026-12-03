@@ -15,7 +15,8 @@ class ProductRequestPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->can('products.view') || $user->can('products.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->can('products.view') || $user->can('products.manage'));
     }
 
     /**

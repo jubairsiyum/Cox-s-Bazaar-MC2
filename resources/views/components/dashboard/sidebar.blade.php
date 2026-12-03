@@ -11,6 +11,7 @@ $isFieldRepresentative = $authenticatedUser && ! $authenticatedUser->isSuperAdmi
 $fieldProfile = $isFieldRepresentative ? $authenticatedUser->dsrProfile : null;
 $fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile) : route('dsrs.index');
 $fieldSettlementPath = $fieldProfile ? route('dsrs.settlement', $fieldProfile) : null;
+$fieldIncomingStockPath = $fieldProfile ? route('dsrs.stock-transfers', $fieldProfile) : null;
 $fieldOperationPaths = $fieldProfile ? [
   'sales' => route('dsrs.sales', $fieldProfile),
   'collections' => route('dsrs.collections', $fieldProfile),
@@ -20,7 +21,7 @@ $fieldOperationPaths = $fieldProfile ? [
 ] : [];
 
 if ($isFieldRepresentative) {
-  $menuGroups = [['title' => 'Menu', 'items' => MenuHelper::getFieldRepresentativeNavItems($fieldWorkspacePath, $fieldSettlementPath, $fieldOperationPaths)]];
+  $menuGroups = [['title' => 'Menu', 'items' => MenuHelper::getFieldRepresentativeNavItems($fieldWorkspacePath, $fieldSettlementPath, $fieldOperationPaths, $fieldIncomingStockPath)]];
   foreach ($menuGroups[0]['items'] as &$fieldItem) {
     if (($fieldItem['name'] ?? '') !== 'Administration') {
       continue;

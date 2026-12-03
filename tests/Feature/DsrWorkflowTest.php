@@ -193,6 +193,25 @@ it('shows incoming stock transfers in the representative approval section', func
         ->assertDontSee($otherTransfer->reference_no);
 });
 
+it('limits the field representative portal to its own workspace', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+
+    $this->actingAs($user)
+        ->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee('Incoming stock')
+        ->assertSee(route('dsrs.stock-transfers', $profile))
+        ->assertDontSee('href="/products"', false)
+        ->assertDontSee('href="/stocks"', false)
+        ->assertDontSee('href="/requests"', false)
+        ->assertDontSee('href="/customers"', false);
+
+    $this->get(route('products.index'))->assertForbidden();
+    $this->get(route('stocks.index'))->assertForbidden();
+    $this->get(route('requests.index'))->assertForbidden();
+    $this->get(route('customers.index'))->assertForbidden();
+});
+
 it('supports SR sales through the Main Warehouse and tracks assigned SR stock', function (): void {
     [$user, $profile] = makeFieldRepresentative('sr');
     $customer = makeAssignedRetailer($profile);

@@ -95,9 +95,10 @@ class InventoryRequestService
 
     public static function canViewProductRequests(User $user): bool
     {
-        return $user->hasRole('Super Admin')
-            || $user->can('products.view')
-            || $user->can('products.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->hasRole('Super Admin')
+                || $user->can('products.view')
+                || $user->can('products.manage'));
     }
 
     /**

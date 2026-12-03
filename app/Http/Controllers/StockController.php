@@ -55,6 +55,7 @@ class StockController extends Controller
         $direction = $request->string('direction')->toString() === 'desc' ? 'desc' : 'asc';
 
         $user = $request->user();
+        abort_unless(! $user->isFieldRepresentative(), 403, 'Field representatives must use their assigned stock workspace.');
         $locationFilter = $this->resolveLocationFilter($request);
         $branchLocationIds = $this->resolveBranchLocationIds($request);
 
@@ -137,6 +138,8 @@ class StockController extends Controller
     public function movements(Request $request, Unit $unit): JsonResponse
     {
         $this->authorize('inventory.view');
+
+        abort_unless(! $request->user()->isFieldRepresentative(), 403, 'Field representatives must use their assigned stock workspace.');
 
         $locationFilter = $this->resolveLocationFilter($request);
         $branchLocationIds = $this->resolveBranchLocationIds($request);

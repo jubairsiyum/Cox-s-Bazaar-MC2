@@ -11,12 +11,14 @@ class ProductPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->can('products.view') || $user->can('products.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->can('products.view') || $user->can('products.manage'));
     }
 
     public function view(User $user, Product $product): bool
     {
-        return $user->can('products.view') || $user->can('products.manage');
+        return ! $user->isFieldRepresentative()
+            && ($user->can('products.view') || $user->can('products.manage'));
     }
 
     public function create(User $user): bool
