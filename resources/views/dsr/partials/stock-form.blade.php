@@ -12,9 +12,15 @@
                         <p class="text-xs text-muted">Current quantity derived from the stock movement ledger.</p>
                     </div>
                 </div>
-                <span class="inline-flex items-center rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
-                    {{ number_format((int) $stock->sum('quantity')) }} units
-                </span>
+                <div class="flex items-center gap-2">
+                    <a href="{{ route('dsrs.stock', $dsr) }}" class="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-muted hover:bg-soft hover:text-ink" title="Reload current stock from the movement ledger">
+                        <x-icon name="refresh" class="size-3.5" />
+                        <span>Refresh</span>
+                    </a>
+                    <span class="inline-flex items-center rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
+                        {{ number_format((int) $stock->sum('quantity')) }} units
+                    </span>
+                </div>
             </div>
 
             <div class="mt-4 divide-y divide-line text-sm">

@@ -135,8 +135,9 @@ class DsrController extends Controller
             ->orderByDesc('invoice_date')
             ->limit(100)
             ->get();
-        $stock = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->selectRaw('unit_id, SUM(quantity) as quantity, SUM(quantity * unit_value) as value')->groupBy('unit_id')->havingRaw('SUM(quantity) > 0')->get();
-        $stockMovements = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with(['unit.product', 'location', 'reference'])->latest('movement_date')->limit(30)->get();
+        $operations = app(DsrOperationsService::class);
+        $stock = $operations->currentStock($dsr);
+        $stockMovements = $operations->recentStockMovements($dsr);
         $recentDeposits = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(10)->get();
 
         $customers = Customer::query()
@@ -203,9 +204,9 @@ class DsrController extends Controller
 
         if ($section === 'stock') {
             abort_unless($dsr->isDsr() || $dsr->isSr(), 403, 'Only field representatives have assigned-stock operations.');
-            abort_unless($dsr->isDsr() || $request->user()->id === $dsr->user_id || $request->user()->can('dsr-stock.manage'), 403, 'SR stock visibility is limited to the representative and authorized warehouse users.');
-            $data['stock'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with('unit.product')->selectRaw('unit_id, SUM(quantity) as quantity')->groupBy('unit_id')->havingRaw('SUM(quantity) > 0')->get();
-            $data['stockMovements'] = DsrStockMovement::query()->where('dsr_profile_id', $dsr->id)->with(['unit.product', 'location', 'reference'])->latest('movement_date')->limit(20)->get();
+            abort_unless($request->user()->id === $dsr->user_id || $request->user()->can('dsr-stock.manage') || $request->user()->can('dsr.manage'), 403, 'Assigned stock is limited to the representative and authorized warehouse users.');
+            $data['stock'] = app(DsrOperationsService::class)->currentStock($dsr);
+            $data['stockMovements'] = app(DsrOperationsService::class)->recentStockMovements($dsr, 20);
             $data['stockReturns'] = $dsr->stockReturns()->with(['items.unit.product', 'approver', 'rejecter'])->latest('requested_at')->limit(10)->get();
         }
 

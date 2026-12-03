@@ -23,6 +23,7 @@ use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
 use App\Models\StockTransfer;
 use App\Models\Unit;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Auth;
@@ -36,6 +37,41 @@ use InvalidArgumentException;
  */
 class DsrOperationsService
 {
+    /**
+     * Return the current positive hand-stock balance for one representative.
+     *
+     * The balance is intentionally calculated from the movement ledger on every
+     * request so accepted transfers, sales, returns, and adjustments are all
+     * reflected without a cached or separately maintained quantity.
+     *
+     * @return Collection<int, DsrStockMovement>
+     */
+    public function currentStock(DsrProfile $profile): Collection
+    {
+        return DsrStockMovement::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->with('unit.product')
+            ->selectRaw('unit_id, SUM(quantity) as quantity, SUM(quantity * unit_value) as value')
+            ->groupBy('unit_id')
+            ->havingRaw('SUM(quantity) > 0')
+            ->get();
+    }
+
+    /**
+     * Return the latest representative stock movements.
+     *
+     * @return Collection<int, DsrStockMovement>
+     */
+    public function recentStockMovements(DsrProfile $profile, int $limit = 30): Collection
+    {
+        return DsrStockMovement::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->with(['unit.product', 'location', 'reference'])
+            ->latest('movement_date')
+            ->limit($limit)
+            ->get();
+    }
+
     /**
      * Post the actual quantities accepted by an SR/DSR for a dispatched
      * transfer. The source was already deducted at dispatch; any shortage is

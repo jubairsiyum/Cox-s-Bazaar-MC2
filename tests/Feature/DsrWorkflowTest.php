@@ -161,6 +161,13 @@ it('lets an SR or DSR receive a stock transfer with actual quantities', function
     expect($transfer->fresh()->status)->toBe(StockTransferStatus::Received)
         ->and((int) $unit->fresh()->quantity)->toBe(2)
         ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(8);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.stock', $profile))
+        ->assertOk()
+        ->assertSee($unit->product->name)
+        ->assertSee('8 units')
+        ->assertSee('Recent stock movements');
 });
 
 it('does not create a DSR transfer when the selected branch has no source stock', function (): void {
@@ -265,6 +272,15 @@ it('limits the field representative portal to its own workspace', function (): v
     $this->get(route('stocks.index'))->assertForbidden();
     $this->get(route('requests.index'))->assertForbidden();
     $this->get(route('customers.index'))->assertForbidden();
+});
+
+it('does not expose another representative hand stock ledger', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    [, $otherProfile] = makeFieldRepresentative('sr');
+
+    $this->actingAs($user)
+        ->get(route('dsrs.stock', $otherProfile))
+        ->assertForbidden();
 });
 
 it('supports SR sales through the Main Warehouse and tracks assigned SR stock', function (): void {
