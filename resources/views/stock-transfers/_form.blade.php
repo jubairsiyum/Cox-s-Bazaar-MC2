@@ -132,6 +132,15 @@
                 @error('status')
                     <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                 @enderror
+                @if($isEdit || $statusValue === \App\Enums\StockTransferStatus::InTransit->value)
+                    <p class="mt-1.5 text-[11px] leading-relaxed text-muted">
+                        In Transit means the source has already dispatched the stock. The receiving branch or SR/DSR must confirm the actual quantity before it becomes destination stock.
+                    </p>
+                @else
+                    <p class="mt-1.5 text-[11px] leading-relaxed text-muted">
+                        Choose Draft to review first. In Transit is applied when the source dispatches the transfer.
+                    </p>
+                @endif
             </div>
         </div>
     </div>

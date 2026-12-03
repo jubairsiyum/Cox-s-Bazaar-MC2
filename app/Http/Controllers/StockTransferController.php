@@ -116,14 +116,21 @@ class StockTransferController extends Controller
             $stockTransfer->status = StockTransferStatus::InTransit;
         }
 
+        $statuses = collect(StockTransferStatus::options())
+            ->only(collect(StockTransferStatus::creatable())->map(fn (StockTransferStatus $status) => $status->value)->all());
+
+        if (! $request->filled('to_location_id')) {
+            $statuses->forget(StockTransferStatus::InTransit->value);
+        } else {
+            $statuses[StockTransferStatus::InTransit->value] = 'In Transit (auto-dispatch shortcut)';
+        }
+
         return view('stock-transfers.create', [
             'stockTransfer' => $stockTransfer,
             'locations' => $this->scopedLocations(),
             'destinationLocations' => Location::query()->active()->orderBy('name')->get(),
             'representatives' => DsrProfile::query()->with('user')->where('status', 'active')->whereHas('user', fn ($query) => $query->where('status', 'active'))->orderBy('representative_type')->orderBy('dsr_no')->get(),
-            'statuses' => collect(StockTransferStatus::options())
-                ->only(collect(StockTransferStatus::creatable())->map(fn (StockTransferStatus $status) => $status->value)->all())
-                ->all(),
+            'statuses' => $statuses->all(),
             'items' => $this->hydrateItems(collect(old('items', []))->all()),
         ]);
     }

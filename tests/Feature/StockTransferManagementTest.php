@@ -59,6 +59,7 @@ it('shows the add stock transfer form', function () {
         ->assertOk()
         ->assertSee('Location (From)', false)
         ->assertSee('Search product (e.g. iPhone 13) or type IMEI', false)
+        ->assertDontSee('value="in-transit"', false)
         ->assertSee('Shipping Charges');
 });
 
