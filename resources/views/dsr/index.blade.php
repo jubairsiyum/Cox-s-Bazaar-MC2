@@ -66,6 +66,16 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            @if($profiles->count() === 1 && ($representative = $profiles->first()) && ($representative->isDsr() || $representative->isSr()))
+                <a href="{{ route('dsrs.stock-transfers', $representative) }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs font-semibold text-warning shadow-2xs hover:bg-warning/15 transition-colors sm:text-sm">
+                    <x-icon name="truck" class="size-4" />
+                    <span>Incoming stock</span>
+                    @if(($metrics['pending_stock_transfers'] ?? 0) > 0)
+                        <span class="rounded-full bg-warning px-2 py-0.5 text-[11px] font-bold text-on-brand tabular-nums">{{ number_format($metrics['pending_stock_transfers']) }}</span>
+                    @endif
+                </a>
+            @endif
             @can('dsr-settlements.manage')
                 <a href="{{ route('dsrs.deposits.queue') }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:border-brand-500/40 transition-colors">

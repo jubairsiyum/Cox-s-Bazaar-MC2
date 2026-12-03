@@ -102,6 +102,7 @@ Route::middleware('auth')->group(function () {
         Route::get('dsr-settlements', [DsrController::class, 'settlementQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.queue');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
         Route::get('dsrs/{dsr}/ledger', [DsrController::class, 'ledger'])->middleware('permission:dsr.view')->name('dsrs.ledger');
+        Route::get('dsrs/{dsr}/stock-transfers', [DsrController::class, 'incomingTransfers'])->middleware('permission:dsr.view')->name('dsrs.stock-transfers');
         Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');
         Route::get('dsrs/{dsr}/collections', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'collections')->name('dsrs.collections');
         Route::get('dsrs/{dsr}/retailers/create', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'retailer')->name('dsrs.retailers.create');

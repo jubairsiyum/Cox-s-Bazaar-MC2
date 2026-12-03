@@ -163,6 +163,36 @@ it('lets an SR or DSR receive a stock transfer with actual quantities', function
         ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(8);
 });
 
+it('shows incoming stock transfers in the representative approval section', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    [, $otherProfile] = makeFieldRepresentative();
+    $unit = Unit::factory()->create(['quantity' => 0]);
+    $transfer = StockTransfer::factory()->inTransit()->create([
+        'to_dsr_profile_id' => $profile->id,
+        'reference_no' => 'TRF-DSR-INCOMING',
+    ]);
+    $transfer->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 5,
+        'dispatched_quantity' => 5,
+        'unit_price' => 100,
+        'subtotal' => 500,
+    ]);
+    $otherTransfer = StockTransfer::factory()->inTransit()->create([
+        'to_dsr_profile_id' => $otherProfile->id,
+        'reference_no' => 'TRF-DSR-OTHER',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.stock-transfers', $profile))
+        ->assertOk()
+        ->assertSee('Incoming Stock Transfers')
+        ->assertSee('TRF-DSR-INCOMING')
+        ->assertSee('Review &amp; accept', false)
+        ->assertSee($unit->product->name)
+        ->assertDontSee($otherTransfer->reference_no);
+});
+
 it('supports SR sales through the Main Warehouse and tracks assigned SR stock', function (): void {
     [$user, $profile] = makeFieldRepresentative('sr');
     $customer = makeAssignedRetailer($profile);

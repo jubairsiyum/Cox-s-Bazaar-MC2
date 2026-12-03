@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\SalesInvoiceStatus;
+use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\Dsr\StoreDsrCollectionRequest;
 use App\Http\Requests\Dsr\StoreDsrDepositRequest;
@@ -21,6 +22,7 @@ use App\Models\DsrStockMovement;
 use App\Models\Location;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
+use App\Models\StockTransfer;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\CustomerCollectionService;
@@ -62,6 +64,7 @@ class DsrController extends Controller
             'retailer_due' => SalesInvoice::query()->whereIn('dsr_profile_id', $profileIds)->where('status', SalesInvoiceStatus::Posted)->sum('due_amount'),
             'cash_held' => Account::query()->whereIn('name', $representativeAccounts)->sum('current_balance'),
             'pending_settlements' => DsrSettlement::query()->whereIn('dsr_profile_id', $profileIds)->whereIn('status', ['submitted', 'under_review'])->count(),
+            'pending_stock_transfers' => StockTransfer::query()->whereIn('to_dsr_profile_id', $profileIds)->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])->count(),
             'total_dsrs' => DsrProfile::query()->whereIn('id', $profileIds)->where('representative_type', 'dsr')->count(),
             'total_srs' => DsrProfile::query()->whereIn('id', $profileIds)->where('representative_type', 'sr')->count(),
             'active_representatives' => DsrProfile::query()->whereIn('id', $profileIds)->where('status', 'active')->count(),
@@ -71,6 +74,28 @@ class DsrController extends Controller
             'profiles' => $profiles,
             'metrics' => $metrics,
             'hasRepresentativeProfile' => $request->user()->dsrProfile()->exists(),
+        ]);
+    }
+
+    public function incomingTransfers(Request $request, DsrProfile $dsr): View
+    {
+        $this->authorize('view', $dsr);
+
+        $transfers = StockTransfer::query()
+            ->where('to_dsr_profile_id', $dsr->id)
+            ->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])
+            ->with([
+                'fromLocation:id,name',
+                'items.unit.product',
+                'items.productUnits',
+            ])
+            ->withCount('items')
+            ->orderByDesc('transfer_date')
+            ->paginate(15);
+
+        return view('dsr.transfers', [
+            'dsr' => $dsr,
+            'transfers' => $transfers,
         ]);
     }
 
