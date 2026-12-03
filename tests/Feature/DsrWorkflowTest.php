@@ -118,6 +118,16 @@ it('moves stock into representative custody without recording revenue, then sell
         ->and(SalesInvoice::query()->where('submission_key', $salePayload['submission_key'])->count())->toBe(1)
         ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
         ->and((int) $unit->fresh()->quantity)->toBe(6);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSeeText('Stock accountability')
+        ->assertSeeText('Received')
+        ->assertSeeText('Sold')
+        ->assertSeeText('Remaining')
+        ->assertSeeText('4 units')
+        ->assertSeeText('2 units');
 });
 
 it('lets an SR or DSR receive a stock transfer with actual quantities', function (): void {

@@ -47,7 +47,9 @@ class DsrController extends Controller
             ->withCount('retailers')
             ->withSum(['salesInvoices as posted_sales_total' => fn ($invoices) => $invoices->where('status', SalesInvoiceStatus::Posted)], 'grand_total')
             ->withSum('collections', 'amount')
-            ->withSum('stockMovements', 'quantity');
+            ->withSum(['stockMovements as received_stock_quantity' => fn ($movements) => $movements->where('type', 'issue')], 'quantity')
+            ->withSum(['stockMovements as sold_stock_quantity' => fn ($movements) => $movements->where('type', 'sale')], 'quantity')
+            ->withSum('stockMovements as remaining_stock_quantity', 'quantity');
 
         $profiles = (clone $profileQuery)
             ->orderBy('dsr_no')

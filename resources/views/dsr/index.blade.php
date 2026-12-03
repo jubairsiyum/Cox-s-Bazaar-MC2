@@ -323,6 +323,33 @@
                 @endif
             </div>
         </section>
+
+        <section class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
+            <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                    <h2 class="text-base sm:text-lg font-bold text-ink">Stock accountability</h2>
+                    <p class="text-xs text-muted">Live quantities from accepted issues, posted field sales, and all stock adjustments.</p>
+                </div>
+                <a href="{{ route('dsrs.stock', $profile) }}" class="text-xs font-semibold text-brand-500 hover:text-brand-600 transition-colors">Open stock ledger &rarr;</a>
+            </div>
+            <div class="mt-4 grid gap-3 sm:grid-cols-3">
+                <div class="rounded-2xl border border-brand-500/20 bg-brand-500/5 p-4">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-brand-500">Received</p>
+                    <p class="mt-1 text-2xl font-extrabold text-ink tabular-nums">{{ number_format((int) ($profile->received_stock_quantity ?? 0)) }}</p>
+                    <p class="text-xs text-muted">units handed over</p>
+                </div>
+                <div class="rounded-2xl border border-success/20 bg-success/5 p-4">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-success">Sold</p>
+                    <p class="mt-1 text-2xl font-extrabold text-ink tabular-nums">{{ number_format(abs((int) ($profile->sold_stock_quantity ?? 0))) }}</p>
+                    <p class="text-xs text-muted">posted field sales</p>
+                </div>
+                <div class="rounded-2xl border border-warning/25 bg-warning/5 p-4">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-warning">Remaining</p>
+                    <p class="mt-1 text-2xl font-extrabold text-ink tabular-nums">{{ number_format(max(0, (int) ($profile->remaining_stock_quantity ?? 0))) }}</p>
+                    <p class="text-xs text-muted">units in hand</p>
+                </div>
+            </div>
+        </section>
     @endif
 
     {{-- Representatives Table --}}
@@ -349,7 +376,9 @@
                         <th class="px-4 py-3.5">Type</th>
                         <th class="px-4 py-3.5">Settlement</th>
                         <th class="px-4 py-3.5 text-right">Assigned Retailers</th>
-                        <th class="px-4 py-3.5 text-right">Hand Stock</th>
+                        <th class="px-4 py-3.5 text-right">Received</th>
+                        <th class="px-4 py-3.5 text-right">Sold</th>
+                        <th class="px-4 py-3.5 text-right">Remaining</th>
                         <th class="px-4 py-3.5 text-right">Posted Sales</th>
                         <th class="px-4 py-3.5 text-right">Collections</th>
                         <th class="px-5 py-3.5 text-right">Actions</th>
@@ -383,8 +412,14 @@
                             <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
                                 {{ number_format((int) $profile->retailers_count) }}
                             </td>
-                            <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
-                                {{ number_format((int) ($profile->stock_movements_sum_quantity ?? 0)) }} <span class="text-xs font-normal text-muted">units</span>
+                            <td class="px-4 py-4 text-right font-semibold text-brand-500 tabular-nums">
+                                {{ number_format((int) ($profile->received_stock_quantity ?? 0)) }} <span class="text-xs font-normal text-muted">units</span>
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-success tabular-nums">
+                                {{ number_format(abs((int) ($profile->sold_stock_quantity ?? 0))) }} <span class="text-xs font-normal text-muted">units</span>
+                            </td>
+                            <td class="px-4 py-4 text-right font-semibold text-warning tabular-nums">
+                                {{ number_format(max(0, (int) ($profile->remaining_stock_quantity ?? 0))) }} <span class="text-xs font-normal text-muted">units</span>
                             </td>
                             <td class="px-4 py-4 text-right font-semibold text-ink tabular-nums">
                                 @bdt($profile->posted_sales_total ?? 0)
@@ -407,7 +442,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="px-5 py-12 text-center">
+                            <td colspan="10" class="px-5 py-12 text-center">
                                 <x-empty-state message="No field representatives found." />
                             </td>
                         </tr>
