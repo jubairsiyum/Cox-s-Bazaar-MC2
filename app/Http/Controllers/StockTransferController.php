@@ -586,11 +586,23 @@ class StockTransferController extends Controller
             sprintf(
                 'Your transfer %s → %s was accepted and received by %s.',
                 $stockTransfer->fromLocation?->name ?? 'Unknown location',
-                $stockTransfer->toLocation?->name ?? 'Unknown location',
+                $stockTransfer->recipientName(),
                 Auth::user()?->name ?? 'the receiving manager'
             ),
             'success'
         );
+
+        $recipientProfile = $stockTransfer->isRepresentativeTransfer()
+            ? DsrProfile::query()
+                ->whereKey($stockTransfer->to_dsr_profile_id)
+                ->where('user_id', Auth::id())
+                ->first()
+            : null;
+
+        if ($recipientProfile !== null) {
+            return redirect()->route('dsrs.stock-transfers', $recipientProfile)
+                ->with('success', "Stock transfer '{$stockTransfer->reference_no}' accepted. Your assigned stock has been updated.");
+        }
 
         return redirect()->route('stock-transfers.index')
             ->with('success', "Stock transfer '{$stockTransfer->reference_no}' approved. It now shows as Received for you and Delivered for the sender.");

@@ -163,6 +163,61 @@ it('lets an SR or DSR receive a stock transfer with actual quantities', function
         ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(8);
 });
 
+it('does not create a DSR transfer when the selected branch has no source stock', function (): void {
+    [, $profile] = makeFieldRepresentative('sr');
+    $source = Location::factory()->create(['name' => 'Bandarban Branch']);
+    $unit = Unit::factory()->create(['quantity' => 0]);
+
+    actingAsSuperAdmin();
+
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\\TH:i'),
+        'status' => StockTransferStatus::InTransit->value,
+        'from_location_id' => $source->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 100],
+        ],
+    ])
+        ->assertSessionHasErrors(['items.0.quantity' => "No stock available at {$source->name}."]);
+
+    $this->assertDatabaseCount('stock_transfers', 0);
+});
+
+it('returns the DSR to its portal after accepting zero received quantity', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $warehouse->id);
+
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\\TH:i'),
+        'status' => StockTransferStatus::Draft->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 10, 'unit_price' => 100],
+        ],
+    ])->assertRedirect();
+
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+    $this->patch(route('stock-transfers.dispatch', $transfer))->assertRedirect();
+
+    $response = $this->actingAs($user)->patch(route('stock-transfers.approve', $transfer->fresh()), [
+        'received_quantities' => [$transfer->items()->firstOrFail()->id => 0],
+    ]);
+
+    $response->assertRedirect(route('dsrs.stock-transfers', $profile));
+    $response->assertSessionHas('success');
+
+    expect($transfer->fresh()->status)->toBe(StockTransferStatus::Received)
+        ->and((int) $unit->fresh()->quantity)->toBe(10)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(0);
+});
+
 it('shows incoming stock transfers in the representative approval section', function (): void {
     [$user, $profile] = makeFieldRepresentative();
     [, $otherProfile] = makeFieldRepresentative();
