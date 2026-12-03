@@ -7,7 +7,6 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
-use App\Models\Brand;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
 use App\Models\Location;
@@ -82,7 +81,6 @@ class UserController extends Controller
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
             'retailers' => $this->retailerDirectory(),
-            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -135,7 +133,6 @@ class UserController extends Controller
             'roles' => $this->assignableRoles($request),
             'locations' => $this->scopedLocations($request),
             'retailers' => $this->retailerDirectory(),
-            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -274,7 +271,6 @@ class UserController extends Controller
             if ($profile !== null) {
                 $profile->update(['status' => 'inactive']);
                 $profile->retailers()->where('active', true)->update(['active' => false, 'assigned_until' => today()]);
-                $profile->brandAssignments()->where('active', true)->update(['active' => false, 'assigned_until' => today()]);
                 $user->removeRole('DSR');
             }
 
@@ -289,17 +285,6 @@ class UserController extends Controller
         $settlementFrequency = $representativeType === 'sr' ? 'daily' : ($validated['settlement_frequency'] ?? 'weekly');
         $profile->update(['representative_type' => $representativeType, 'status' => $user->isActive() ? 'active' : 'inactive', 'settlement_frequency' => $settlementFrequency, 'custom_settlement_frequency' => $representativeType === 'dsr' && $settlementFrequency === 'custom' ? ($validated['custom_settlement_frequency'] ?? null) : null, 'territory' => $validated['territory'] ?? null, 'joined_at' => $validated['joined_at'] ?? null, 'address' => $validated['representative_address'] ?? null, 'note' => $validated['profile_note'] ?? null]);
 
-        $selectedBrandIds = collect($validated['brand_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique()->values();
-        $profile->brandAssignments()
-            ->where('active', true)
-            ->whereNotIn('brand_id', $selectedBrandIds->isEmpty() ? [0] : $selectedBrandIds->all())
-            ->update(['active' => false, 'assigned_until' => today()]);
-
-        foreach ($selectedBrandIds as $brandId) {
-            if (! $profile->brandAssignments()->where('brand_id', $brandId)->where('active', true)->exists()) {
-                $profile->brandAssignments()->create(['brand_id' => $brandId, 'assigned_from' => today(), 'active' => true]);
-            }
-        }
         if ($user->isActive() && $representativeType === 'dsr') {
             $user->assignRole('DSR');
         } else {

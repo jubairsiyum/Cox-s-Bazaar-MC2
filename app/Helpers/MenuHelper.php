@@ -155,7 +155,6 @@ class MenuHelper
                 'canany' => ['users.view', 'users.create', 'dsr.manage', 'roles.view', 'audit-logs.view', 'settings.manage'],
                 'subItems' => [
                     ['name' => 'Users', 'path' => '/users', 'can' => 'users.view'],
-                    ['name' => 'Create SR / DSR User', 'path' => '/users/create', 'canany' => ['users.create', 'dsr.manage']],
                     ['name' => 'Roles & Permissions', 'path' => '/roles', 'can' => 'roles.view'],
                     ['name' => 'Audit Logs', 'path' => '/audit-logs', 'can' => 'audit-logs.view'],
                     ['name' => 'Settings', 'path' => '/settings', 'can' => 'settings.manage'],

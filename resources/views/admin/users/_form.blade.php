@@ -52,7 +52,6 @@
     $dsrProfile = $isEdit ? $user->dsrProfile : null;
     $isDsr = (bool) old('is_dsr', collect($selectedRoles)->intersect(['DSR', 'SR'])->isNotEmpty());
     $dsrRetailerIds = old('retailer_ids', $dsrProfile?->retailers()->where('active', true)->pluck('retailer_id')->all() ?? []);
-    $dsrBrandIds = old('brand_ids', $dsrProfile?->brandAssignments()->where('active', true)->pluck('brand_id')->all() ?? []);
 @endphp
 
 {{-- Validation Summary --}}
@@ -366,17 +365,6 @@
             <label class="block text-xs font-semibold uppercase tracking-wider">Representative notes
                 <textarea name="profile_note" rows="2" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">{{ old('profile_note', $dsrProfile?->note ?? '') }}</textarea>
             </label>
-            <div class="rounded-2xl border border-line bg-canvas p-4">
-                <p class="text-sm font-bold text-ink">Assigned product brands <span class="font-normal text-muted">(optional)</span></p>
-                <p class="mt-1 text-xs text-muted">When brands are selected, the representative can only sell products from those brands. Leave blank for existing representatives with no brand restriction.</p>
-                <div class="mt-3 flex flex-wrap gap-3">
-                    @forelse(($brands ?? collect()) as $brand)
-                        <label class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm"><input type="checkbox" name="brand_ids[]" value="{{ $brand->id }}" @checked(in_array($brand->id, $dsrBrandIds))>{{ $brand->name }}</label>
-                    @empty
-                        <p class="text-sm text-muted">Create brands in Master Data before assigning product responsibilities.</p>
-                    @endforelse
-                </div>
-            </div>
             <label x-show="settlementFrequency === 'custom'" x-cloak class="block text-xs font-semibold uppercase tracking-wider">Custom settlement schedule
                 <input name="custom_settlement_frequency" value="{{ old('custom_settlement_frequency', $dsrProfile?->custom_settlement_frequency ?? '') }}" placeholder="e.g. Every 10 days or Month-end" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2.5">
                 <span class="mt-1 block text-xs normal-case font-normal text-muted">Describe when the representative must settle collected cash and outstanding stock.</span>
@@ -401,7 +389,6 @@
         @error('is_dsr')<p class="text-xs text-danger">{{ $message }}</p>@enderror
         @error('settlement_frequency')<p class="text-xs text-danger">{{ $message }}</p>@enderror
         @error('retailer_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
-        @error('brand_ids')<p class="text-xs text-danger">{{ $message }}</p>@enderror
     </div>
 
     {{-- Form Footer Actions --}}
