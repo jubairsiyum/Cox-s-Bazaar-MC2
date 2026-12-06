@@ -1076,7 +1076,9 @@ it('records a DSR collection without a location field in the form or payload', f
         ->get(route('dsrs.collections', $profile))
         ->assertOk()
         ->assertDontSee('name="location_id"', false)
-        ->assertDontSee('Collection Location');
+        ->assertDontSee('Collection Location')
+        ->assertSee('filteredInvoices()', false)
+        ->assertSee(':disabled="!selectedCustomerId"', false);
 
     $this->actingAs($user)->post(route('dsrs.collections.store', $profile), [
         'collection_date' => now()->format('Y-m-d H:i'),
@@ -1099,4 +1101,318 @@ it('records a DSR collection without a location field in the form or payload', f
         ->assertSee('500.00')
         ->assertSee('250.00')
         ->assertSee('Recent stock movements');
+});
+
+it('records a DSR sale without exposing the fixed sale location field', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    app(DsrOperationsService::class)->issue($profile, $unit, 5, $warehouse->id);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.sales', $profile))
+        ->assertOk()
+        ->assertDontSee('name="location_id"', false)
+        ->assertDontSee('Sale location');
+
+    $this->actingAs($user)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'paid_amount' => 100,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 100, 'discount' => 0]],
+    ])->assertRedirect();
+
+    $invoice = SalesInvoice::query()->latest('id')->firstOrFail();
+    expect((int) $invoice->location_id)->toBe($warehouse->id)
+        ->and((float) $invoice->grand_total)->toBe(200.0);
+});
+
+it('allows a DSR to post a field sale to any active directory retailer without explicit route assignment', function (): void {
+    [$user, $profile] = makeFieldRepresentative('dsr');
+    $directoryCustomer = Customer::factory()->create(['name' => 'Walk-in Active Shop', 'status' => 'active']);
+    Retailer::factory()->create(['customer_id' => $directoryCustomer->id, 'status' => 'active']);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    app(DsrOperationsService::class)->issue($profile, $unit, 5, $warehouse->id);
+
+    $this->actingAs($user)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $directoryCustomer->id,
+        'paid_amount' => 150,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 150, 'discount' => 0]],
+    ])->assertRedirect();
+
+    $invoice = SalesInvoice::query()->latest('id')->firstOrFail();
+    expect($invoice->status->value)->toBe('posted')
+        ->and((int) $invoice->customer_id)->toBe($directoryCustomer->id)
+        ->and((float) $invoice->grand_total)->toBe(150.0);
+});
+
+it('notifies Super Admin when a DSR clears a due and tracks cleared invoices across DSR views', function (): void {
+    [$dsrUser, $profile] = makeFieldRepresentative('dsr');
+    [$otherUser] = makeFieldRepresentative('sr');
+    $superAdmin = User::factory()->create(['status' => 'active']);
+    $superAdmin->assignRole('Super Admin');
+
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'grand_total' => 400,
+        'paid_amount' => 0,
+        'due_amount' => 400,
+    ]);
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 400,
+        'discount' => 0,
+        'subtotal' => 400,
+    ]);
+
+    $this->actingAs($dsrUser)->post(route('dsrs.collections.store', $profile), [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 400,
+        'method' => 'cash',
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 400]],
+    ])->assertRedirect();
+
+    $collection = CustomerCollection::query()->latest('id')->firstOrFail();
+
+    $this->actingAs($superAdmin)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertSee("Due collected by {$profile->dsr_no}: {$collection->collection_no}")
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('Cleared');
+
+    $this->actingAs($otherUser)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertDontSee($collection->collection_no);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.collections', $profile))
+        ->assertOk()
+        ->assertSee('Recent Due Collections')
+        ->assertSee($collection->collection_no)
+        ->assertSee($invoice->invoice_no)
+        ->assertSee('Cleared');
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee('Due Collections (1)')
+        ->assertSee($collection->collection_no)
+        ->assertSee($invoice->invoice_no);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.ledger', ['dsr' => $profile, 'tab' => 'collections']))
+        ->assertOk()
+        ->assertSee('Cleared Invoices')
+        ->assertSee($collection->collection_no)
+        ->assertSee($invoice->invoice_no);
+});
+
+it('lets a DSR open clickable invoice details and print views across DSR pages without accessing other DSR invoices', function (): void {
+    [$dsrUser, $profile] = makeFieldRepresentative('dsr');
+    [$otherUser, $otherProfile] = makeFieldRepresentative('sr');
+
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'subtotal' => 600,
+        'grand_total' => 600,
+        'paid_amount' => 0,
+        'due_amount' => 600,
+    ]);
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 600,
+        'discount' => 0,
+        'subtotal' => 600,
+    ]);
+
+    $this->actingAs($dsrUser)->post(route('dsrs.collections.store', $profile), [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 600,
+        'method' => 'cash',
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 600]],
+    ])->assertRedirect();
+
+    $collection = CustomerCollection::query()->latest('id')->firstOrFail();
+    $showUrl = route('dsrs.invoices.show', [$profile, $invoice]);
+    $printUrl = route('dsrs.invoices.print', [$profile, $invoice]);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.collections', $profile))
+        ->assertOk()
+        ->assertSee($showUrl, false)
+        ->assertSee($printUrl, false);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee($showUrl, false)
+        ->assertSee($printUrl, false);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.ledger', $profile))
+        ->assertOk()
+        ->assertSee($showUrl, false)
+        ->assertSee($printUrl, false);
+
+    $this->actingAs($dsrUser)
+        ->get($showUrl)
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee($unit->displayName())
+        ->assertSee(route('dsrs.ledger', $profile), false)
+        ->assertSee($printUrl, false)
+        ->assertSee('Payments &amp; Collections', false)
+        ->assertSee($collection->collection_no);
+
+    $this->actingAs($dsrUser)
+        ->get($printUrl)
+        ->assertOk()
+        ->assertSee($invoice->invoice_no)
+        ->assertSee($showUrl, false)
+        ->assertSee('Print / Save as PDF');
+
+    $this->actingAs($otherUser)
+        ->get(route('dsrs.invoices.show', [$otherProfile, $invoice]))
+        ->assertForbidden();
+
+    $this->actingAs($otherUser)
+        ->get(route('dsrs.invoices.print', [$otherProfile, $invoice]))
+        ->assertForbidden();
+});
+
+it('auto-calculates readonly total collection across multiple retailer invoices and displays cleared invoice totals', function (): void {
+    [$dsrUser, $profile] = makeFieldRepresentative('dsr');
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoiceA = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'subtotal' => 1000,
+        'grand_total' => 1000,
+        'paid_amount' => 200,
+        'due_amount' => 800,
+    ]);
+    $invoiceB = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'subtotal' => 500,
+        'grand_total' => 500,
+        'paid_amount' => 0,
+        'due_amount' => 500,
+    ]);
+    $invoiceA->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 1000, 'discount' => 0, 'subtotal' => 1000]);
+    $invoiceB->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 500, 'discount' => 0, 'subtotal' => 500]);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.collections', $profile))
+        ->assertOk()
+        ->assertSee('totalCollectionValue()', false)
+        ->assertSee('readonly', false)
+        ->assertSee('rowClearedTotal(allocation)', false)
+        ->assertSee('\u0022grand_total\u0022:1000', false)
+        ->assertSee('\u0022paid_amount\u0022:200', false);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.ledger', $profile))
+        ->assertOk()
+        ->assertSee('totalCollectionValue()', false)
+        ->assertSee('rowClearedTotal(allocation)', false);
+
+    $this->actingAs($dsrUser)->post(route('dsrs.collections.store', $profile), [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 550,
+        'method' => 'cash',
+        'allocations' => [
+            ['sales_invoice_id' => $invoiceA->id, 'amount' => 300],
+            ['sales_invoice_id' => $invoiceB->id, 'amount' => 250],
+        ],
+    ])->assertRedirect();
+
+    expect((float) $invoiceA->fresh()->paid_amount)->toBe(500.0)
+        ->and((float) $invoiceA->fresh()->due_amount)->toBe(500.0)
+        ->and((float) $invoiceB->fresh()->paid_amount)->toBe(250.0)
+        ->and((float) $invoiceB->fresh()->due_amount)->toBe(250.0);
+});
+
+it('preserves active workspace tab and bottom ledger tab in URL routes on refresh and submit', function (): void {
+    [$dsrUser, $profile] = makeFieldRepresentative('dsr');
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'subtotal' => 300,
+        'grand_total' => 300,
+        'paid_amount' => 0,
+        'due_amount' => 300,
+    ]);
+    $invoice->items()->create(['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 300, 'discount' => 0, 'subtotal' => 300]);
+
+    $collectionRoute = route('dsrs.ledger', ['dsr' => $profile, 'section' => 'collection']);
+    expect($collectionRoute)->toEndWith("/dsrs/{$profile->id}/ledger/collection");
+
+    $this->actingAs($dsrUser)
+        ->get($collectionRoute)
+        ->assertOk()
+        ->assertSee("activeTab: 'collection'", false)
+        ->assertSee('setActiveTab(', false)
+        ->assertSee('setLedgerTab(', false)
+        ->assertSee('sectionRoutes: JSON.parse', false);
+
+    $this->actingAs($dsrUser)
+        ->get(route('dsrs.ledger', ['dsr' => $profile, 'section' => 'hand-stock', 'tab' => 'movements']))
+        ->assertOk()
+        ->assertSee("activeTab: 'hand_stock'", false)
+        ->assertSee("ledgerTab: 'movements'", false);
+
+    $this->actingAs($dsrUser)
+        ->from($collectionRoute)
+        ->post(route('dsrs.collections.store', $profile), [
+            'collection_date' => now()->format('Y-m-d H:i'),
+            'submission_key' => (string) Str::uuid(),
+            'customer_id' => $customer->id,
+            'amount' => 150,
+            'method' => 'cash',
+            'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 150]],
+        ])
+        ->assertRedirect($collectionRoute);
 });

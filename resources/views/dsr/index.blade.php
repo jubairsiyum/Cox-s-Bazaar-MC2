@@ -144,21 +144,33 @@
             </div>
         </section>
 
-        {{-- Retailer Payments & Due Summary Table --}}
-        <section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
-            <div class="flex flex-col gap-2 border-b border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        {{-- Retailer Payments & Due + Cleared Collections Card --}}
+        <section x-data="{ dueTab: 'balances' }" class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
+            <div class="flex flex-col gap-3 border-b border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
                 <div>
                     <h2 class="text-base sm:text-lg font-bold text-ink">Retailer Payments &amp; Due</h2>
-                    <p class="text-xs text-muted">How much each retailer has paid and how much due balance remains.</p>
+                    <p class="text-xs text-muted">How much each retailer has paid, remaining due, and cleared collection history.</p>
                 </div>
-                <div class="flex items-center gap-3 text-xs font-semibold">
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="inline-flex rounded-xl border border-line bg-soft/60 p-1 text-xs font-semibold">
+                        <button type="button" @click="dueTab = 'balances'"
+                                :class="dueTab === 'balances' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:text-ink'"
+                                class="rounded-lg px-3 py-1 transition-colors cursor-pointer">
+                            Balances
+                        </button>
+                        <button type="button" @click="dueTab = 'collections'"
+                                :class="dueTab === 'collections' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:text-ink'"
+                                class="rounded-lg px-3 py-1 transition-colors cursor-pointer">
+                            Due Collections ({{ ($recentCollections ?? collect())->count() }})
+                        </button>
+                    </div>
                     @can('dsr-sales.manage')
-                        <a href="{{ route('dsrs.collections', $representative) }}" class="text-brand-500 hover:underline">Record collection &rarr;</a>
+                        <a href="{{ route('dsrs.collections', $representative) }}" class="text-xs font-semibold text-brand-500 hover:underline">Record collection &rarr;</a>
                     @endcan
                 </div>
             </div>
 
-            <div class="overflow-x-auto">
+            <div x-show="dueTab === 'balances'" class="overflow-x-auto">
                 <table class="min-w-full text-left text-sm">
                     <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">
                         <tr>
@@ -196,23 +208,85 @@
                                     @endif
                                 </td>
                                 <td class="px-5 py-3.5 text-right whitespace-nowrap">
-                                    @if($row['total_due'] > 0 && auth()->user()?->can('dsr-sales.manage'))
-                                        <a href="{{ route('dsrs.collections', ['dsr' => $representative, 'customer_id' => $row['customer_id']]) }}"
-                                           class="inline-flex items-center rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-brand-600 transition-colors">
-                                            Collect
-                                        </a>
-                                    @else
-                                        <a href="{{ route('dsrs.ledger', ['dsr' => $representative, 'customer_id' => $row['customer_id']]) }}"
+                                    <div class="inline-flex items-center gap-1.5">
+                                        @if($row['total_due'] > 0 && auth()->user()?->can('dsr-sales.manage'))
+                                            <a href="{{ route('dsrs.collections', ['dsr' => $representative, 'customer_id' => $row['customer_id']]) }}"
+                                               class="inline-flex items-center rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-brand-600 transition-colors">
+                                                Collect
+                                            </a>
+                                        @endif
+                                        <a href="{{ route('dsrs.ledger', ['dsr' => $representative, 'customer_id' => $row['customer_id'], 'tab' => 'collections']) }}"
                                            class="inline-flex items-center rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-soft transition-colors">
-                                            View
+                                            History
                                         </a>
-                                    @endif
+                                    </div>
                                 </td>
                             </tr>
                         @empty
                             <tr>
                                 <td colspan="6" class="px-5 py-8 text-center text-xs text-muted">
                                     No retailer sales or collections recorded yet.
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            <div x-show="dueTab === 'collections'" x-cloak class="overflow-x-auto">
+                <table class="min-w-full text-left text-sm">
+                    <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">
+                        <tr>
+                            <th class="px-5 py-3">Collection Ref</th>
+                            <th class="px-4 py-3">Date</th>
+                            <th class="px-4 py-3">Retailer</th>
+                            <th class="px-4 py-3">Cleared Invoices</th>
+                            <th class="px-4 py-3 text-right">Amount</th>
+                            <th class="px-5 py-3">Method</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-line">
+                        @forelse(($recentCollections ?? collect()) as $collection)
+                            <tr class="hover:bg-soft/40 transition-colors">
+                                <td class="px-5 py-3.5 font-semibold text-ink tabular-nums">{{ $collection->collection_no }}</td>
+                                <td class="px-4 py-3.5 text-muted tabular-nums">{{ $collection->collection_date?->format('d/m/Y H:i') }}</td>
+                                <td class="px-4 py-3.5 font-medium text-ink">{{ $collection->customer?->name }}</td>
+                                <td class="px-4 py-3.5">
+                                    @if($collection->allocations->isNotEmpty())
+                                        <div class="flex flex-wrap gap-1.5">
+                                            @foreach($collection->allocations as $allocation)
+                                                @php $allocInv = $allocation->salesInvoice; @endphp
+                                                @if($allocInv)
+                                                    <span class="inline-flex items-center gap-1.5">
+                                                        <a href="{{ route('dsrs.invoices.show', [$representative, $allocInv]) }}"
+                                                           class="inline-flex items-center gap-1 rounded-lg border border-line bg-soft/60 px-2 py-0.5 text-[11px] tabular-nums hover:border-brand-500/40 hover:bg-brand-500/5 transition-colors">
+                                                            <span class="font-semibold text-brand-500 underline-offset-2 hover:underline">{{ $allocInv->invoice_no }}</span>
+                                                            <span class="text-muted">@bdt($allocation->amount)</span>
+                                                            @if((float) $allocInv->due_amount <= 0)
+                                                                <span class="font-bold text-success">· Cleared</span>
+                                                            @else
+                                                                <span class="font-semibold text-warning">· Due @bdt($allocInv->due_amount)</span>
+                                                            @endif
+                                                        </a>
+                                                        <a href="{{ route('dsrs.invoices.print', [$representative, $allocInv]) }}" target="_blank"
+                                                           class="inline-flex items-center rounded-lg border border-line bg-surface px-2 py-0.5 text-[11px] font-semibold text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors">
+                                                            Print
+                                                        </a>
+                                                    </span>
+                                                @endif
+                                            @endforeach
+                                        </div>
+                                    @else
+                                        <span class="text-xs text-muted">—</span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3.5 text-right font-bold text-success tabular-nums">@bdt($collection->amount)</td>
+                                <td class="px-5 py-3.5"><span class="inline-flex rounded-full bg-soft px-2.5 py-0.5 text-xs font-semibold text-ink">{{ $collection->method->label() }}</span></td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="6" class="px-5 py-8 text-center text-xs text-muted">
+                                    No due collections recorded yet.
                                 </td>
                             </tr>
                         @endforelse

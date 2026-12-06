@@ -101,13 +101,18 @@ Route::middleware('auth')->group(function () {
         Route::get('dsr-deposits', [DsrController::class, 'depositQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.queue');
         Route::get('dsr-settlements', [DsrController::class, 'settlementQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.queue');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
-        Route::get('dsrs/{dsr}/ledger', [DsrController::class, 'ledger'])->middleware('permission:dsr.view')->name('dsrs.ledger');
+        Route::get('dsrs/{dsr}/ledger/{section?}', [DsrController::class, 'ledger'])
+            ->whereIn('section', ['sale', 'collection', 'collections', 'retailer', 'hand-stock', 'stock', 'deposit'])
+            ->middleware('permission:dsr.view')
+            ->name('dsrs.ledger');
         Route::get('dsrs/{dsr}/stock-transfers', [DsrController::class, 'incomingTransfers'])->middleware('permission:dsr.view')->name('dsrs.stock-transfers');
         Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');
         Route::get('dsrs/{dsr}/collections', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'collections')->name('dsrs.collections');
         Route::get('dsrs/{dsr}/retailers/create', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'retailer')->name('dsrs.retailers.create');
         Route::get('dsrs/{dsr}/stock', [DsrController::class, 'operation'])->middleware('permission:inventory.view|dsr.view')->defaults('section', 'stock')->name('dsrs.stock');
         Route::get('dsrs/{dsr}/stock-movements/print', [DsrController::class, 'printStockMovement'])->middleware('permission:inventory.view|dsr.view')->name('dsrs.stock-movements.print');
+        Route::get('dsrs/{dsr}/invoices/{salesInvoice}', [DsrController::class, 'showInvoice'])->middleware('permission:dsr.view|dsr-sales.manage')->name('dsrs.invoices.show');
+        Route::get('dsrs/{dsr}/invoices/{salesInvoice}/print', [DsrController::class, 'printInvoice'])->middleware('permission:dsr.view|dsr-sales.manage')->name('dsrs.invoices.print');
         Route::get('dsrs/{dsr}/deposits', [DsrController::class, 'operation'])->middleware('permission:dsr-deposits.submit|dsr-settlements.manage')->defaults('section', 'deposit')->name('dsrs.deposits');
         Route::post('dsrs/{dsr}/issues', [DsrController::class, 'issue'])->middleware('permission:dsr-stock.manage')->name('dsrs.issues.store');
         Route::post('dsrs/{dsr}/stock-returns', [DsrStockReturnController::class, 'store'])->middleware('permission:dsr-sales.manage|dsr-stock.manage|dsr.manage')->name('dsrs.stock-returns.store');

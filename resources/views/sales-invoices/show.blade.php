@@ -14,9 +14,15 @@
                     <span>Home</span>
                 </a>
                 <span class="text-muted/60">/</span>
-                <span class="text-muted">Sales</span>
-                <span class="text-muted/60">/</span>
-                <a href="{{ route('sales-invoices.index') }}" class="hover:text-brand-500 transition-colors">Sales Invoices</a>
+                @if(isset($dsr))
+                    <a href="{{ route('dsrs.index') }}" class="hover:text-brand-500 transition-colors">Field Operations</a>
+                    <span class="text-muted/60">/</span>
+                    <a href="{{ route('dsrs.ledger', $dsr) }}" class="hover:text-brand-500 transition-colors">My Workspace</a>
+                @else
+                    <span class="text-muted">Sales</span>
+                    <span class="text-muted/60">/</span>
+                    <a href="{{ route('sales-invoices.index') }}" class="hover:text-brand-500 transition-colors">Sales Invoices</a>
+                @endif
                 <span class="text-muted/60">/</span>
                 <span class="font-medium text-ink">{{ $invoice->invoice_no }}</span>
             </nav>
@@ -37,12 +43,12 @@
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
-            <a href="{{ route('sales-invoices.index') }}"
+            <a href="{{ $backRoute ?? route('sales-invoices.index') }}"
                class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
                 <x-svg.arrow-left class="size-4" />
                 <span>Back</span>
             </a>
-            <a href="{{ route('sales-invoices.print', $invoice) }}" target="_blank"
+            <a href="{{ $printRoute ?? route('sales-invoices.print', $invoice) }}" target="_blank"
                class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
                 <x-icon name="enquiries" class="size-4" />
                 <span>Print Invoice</span>
@@ -200,6 +206,29 @@
                     </div>
                 </div>
             </div>
+
+            @if($invoice->allocations->isNotEmpty())
+                <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">
+                    <h2 class="text-base font-bold text-ink pb-4 mb-4 border-b border-line">Payments &amp; Collections</h2>
+                    <ul class="space-y-3 text-sm">
+                        @foreach($invoice->allocations as $allocation)
+                            @php $collection = $allocation->customerCollection; @endphp
+                            <li class="flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <p class="font-semibold text-ink tabular-nums">{{ $collection?->collection_no ?? 'Collection #'.$allocation->customer_collection_id }}</p>
+                                    <p class="text-xs text-muted tabular-nums">
+                                        {{ $collection?->collection_date?->format('d/m/Y H:i') ?? '—' }}
+                                        @if($collection?->method)
+                                            · {{ $collection->method->label() }}
+                                        @endif
+                                    </p>
+                                </div>
+                                <span class="font-bold text-success tabular-nums shrink-0">{{ \App\Helpers\Money::format($allocation->amount) }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
 
             @if($invoice->returns->isNotEmpty())
                 <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">

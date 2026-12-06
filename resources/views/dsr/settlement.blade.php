@@ -72,81 +72,73 @@
         </div>
     @endif
 
-    {{-- Period Filter --}}
-    <div class="rounded-3xl border border-line bg-surface p-4 shadow-card sm:p-5">
-        <form method="GET" class="flex flex-wrap items-end gap-3">
+    {{-- Single Consolidated Summary & Period Card --}}
+    <section class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5">
+        <div class="flex flex-col gap-3 border-b border-line pb-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-                <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">From</label>
-                <input type="date" name="from" value="{{ $from }}" class="rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
+                <h2 class="text-base sm:text-lg font-bold text-ink">Settlement summary</h2>
+                <p class="text-xs text-muted">Uses recorded stock issues, posted invoices, collections, and approved deposits.</p>
             </div>
-            <div>
-                <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">To</label>
-                <input type="date" name="to" value="{{ $to }}" class="rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
-            </div>
-            <button type="submit" class="btn-scale inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer">
-                <x-icon name="search" class="size-4" />
-                <span>Recalculate settlement</span>
-            </button>
-        </form>
-    </div>
 
-    {{-- Financial & Stock KPI Strip --}}
-    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <form method="GET" class="flex flex-wrap items-end gap-2.5">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">From</label>
+                    <input type="date" name="from" value="{{ $from }}" class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs sm:text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">To</label>
+                    <input type="date" name="to" value="{{ $to }}" class="rounded-xl border border-line bg-surface px-3 py-1.5 text-xs sm:text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                </div>
+                <button type="submit" class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs sm:text-sm font-semibold text-on-brand shadow-2xs hover:bg-brand-600 transition-colors cursor-pointer">
+                    <x-icon name="search" class="size-3.5" />
+                    <span>Recalculate settlement</span>
+                </button>
+            </form>
+        </div>
+
         @php
             $settlementCards = [
-                'issued_value' => ['label' => 'Products Issued', 'icon' => 'truck', 'tone' => 'text-brand-500 bg-brand-500/10 ring-brand-500/20'],
-                'sold_value' => ['label' => 'Sales Value', 'icon' => 'cart', 'tone' => 'text-brand-500 bg-brand-500/10 ring-brand-500/20'],
-                'collected_value' => ['label' => 'Retailer Collections', 'icon' => 'payments', 'tone' => 'text-success bg-success/10 ring-success/20'],
-                'deposited_value' => ['label' => 'Approved Office Deposits', 'icon' => 'check', 'tone' => 'text-success bg-success/10 ring-success/20'],
-                'cash_reported_value' => ['label' => 'Cash Reported by Rep', 'icon' => 'wallet', 'tone' => 'text-ink bg-soft ring-line'],
-                'cash_currently_held' => ['label' => 'Cash Currently Held', 'icon' => 'wallet', 'tone' => 'text-warning bg-warning/10 ring-warning/20'],
-                'opening_stock_value' => ['label' => 'Opening Stock Value', 'icon' => 'box', 'tone' => 'text-muted bg-soft ring-line'],
-                'unsold_stock_value' => ['label' => 'Expected Unsold Stock', 'icon' => 'box', 'tone' => 'text-brand-500 bg-soft ring-brand-500/20'],
-                'total_retailer_due' => ['label' => 'Outstanding Retailer Due', 'icon' => 'alert-triangle', 'tone' => 'text-danger bg-danger/10 ring-danger/20'],
+                'issued_value' => 'Products Issued',
+                'sold_value' => 'Sales Value',
+                'collected_value' => 'Retailer Collections',
+                'deposited_value' => 'Approved Deposits',
+                'cash_reported_value' => 'Cash Reported',
+                'cash_currently_held' => 'Cash Held',
+                'opening_stock_value' => 'Opening Stock',
+                'unsold_stock_value' => 'Expected Unsold',
+                'total_retailer_due' => 'Retailer Due',
             ];
         @endphp
-        @foreach($settlementCards as $field => $meta)
-            <div class="rounded-3xl border border-line bg-surface p-4 sm:p-5 shadow-card flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">{{ $meta['label'] }}</span>
-                    <strong class="mt-1.5 block text-xl font-bold text-ink tabular-nums">
+        <div class="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 text-sm">
+            @foreach($settlementCards as $field => $label)
+                <div class="rounded-2xl border border-line/70 bg-soft/30 px-3.5 py-3">
+                    <span class="block text-[11px] font-semibold uppercase tracking-wider text-muted">{{ $label }}</span>
+                    <strong class="mt-1 block text-base font-bold text-ink tabular-nums">
                         @bdt($metrics[$field] ?? $settlement->{$field})
                     </strong>
                 </div>
-                <span class="flex size-10 shrink-0 items-center justify-center rounded-2xl ring-1 {{ $meta['tone'] }}">
-                    <x-icon :name="$meta['icon']" class="size-4.5" />
-                </span>
-            </div>
-        @endforeach
-    </div>
+            @endforeach
+        </div>
 
-    {{-- Status & Variance Banner --}}
-    <div class="rounded-3xl border p-5 shadow-card {{ $hasVariance ? 'border-danger/30 bg-danger/10' : 'border-brand-500/25 bg-surface' }}">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div class="space-y-1 text-sm">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <strong class="text-ink">Settlement status:</strong>
-                    <span class="font-bold text-ink">{{ str($settlement->status)->replace('_', ' ')->title() }}</span>
-                </div>
-                <p class="text-xs sm:text-sm text-muted">
-                    Uses recorded stock issues, posted invoices, collections, and approved deposits. It does not reset retailer dues or hand stock.
-                </p>
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs {{ $hasVariance ? 'border-danger/30 bg-danger/10' : 'border-line bg-soft/40' }}">
+            <div class="flex flex-wrap items-center gap-3">
+                <span>Status: <strong class="text-ink">{{ str($settlement->status)->replace('_', ' ')->title() }}</strong></span>
                 @if($settlement->note)
-                    <p class="text-xs font-medium text-ink">Note: {{ $settlement->note }}</p>
+                    <span class="text-muted">· Note: <strong class="text-ink">{{ $settlement->note }}</strong></span>
                 @endif
             </div>
-            <div class="flex flex-wrap gap-2 shrink-0 text-xs font-semibold">
-                <span class="inline-flex items-center rounded-full px-3 py-1.5 {{ $metrics['stock_variance_count'] > 0 ? 'bg-danger/15 text-danger' : 'bg-success/15 text-success' }} tabular-nums">
+            <div class="flex flex-wrap items-center gap-2 font-semibold">
+                <span class="inline-flex items-center rounded-full px-2.5 py-1 {{ $metrics['stock_variance_count'] > 0 ? 'bg-danger/15 text-danger' : 'bg-success/15 text-success' }} tabular-nums">
                     Stock discrepancies: {{ $metrics['stock_variance_count'] }}
                 </span>
-                <span class="inline-flex items-center rounded-full px-3 py-1.5 {{ $metrics['cash_variance'] !== null && (float) $metrics['cash_variance'] !== 0.0 ? 'bg-danger/15 text-danger' : 'bg-soft text-ink border border-line' }} tabular-nums">
+                <span class="inline-flex items-center rounded-full px-2.5 py-1 {{ $metrics['cash_variance'] !== null && (float) $metrics['cash_variance'] !== 0.0 ? 'bg-danger/15 text-danger' : 'bg-surface text-ink border border-line' }} tabular-nums">
                     Cash variance: {{ $metrics['cash_variance'] === null ? 'Not reported' : number_format((float) $metrics['cash_variance'], 2) }}
                 </span>
             </div>
         </div>
-    </div>
+    </section>
 
-    {{-- Stock Reconciliation Table --}}
+    {{-- Stock & Cash Reconciliation Card (with Workflow Actions) --}}
     <section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
         <div class="border-b border-line p-5 sm:p-6">
             <h2 class="text-base sm:text-lg font-bold text-ink">Stock reconciliation by product</h2>
@@ -226,14 +218,12 @@
                 </div>
             @endif
         </form>
-    </section>
 
-    {{-- Workflow Actions Card --}}
-    <section class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
-        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        {{-- Workflow Actions Inline Footer --}}
+        <div class="flex flex-col gap-4 border-t border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div>
-                <h2 class="text-base font-bold text-ink">Settlement Workflow Actions</h2>
-                <p class="text-xs text-muted">Submit completed reconciliation for office review or approve/reopen as finance control.</p>
+                <h3 class="text-sm font-bold text-ink">Settlement workflow</h3>
+                <p class="text-xs text-muted">Submit completed reconciliation for office review.</p>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">

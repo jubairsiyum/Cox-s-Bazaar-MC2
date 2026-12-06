@@ -56,43 +56,90 @@ class DsrNotifier
     public static function saleRecorded(DsrProfile $dsr, SalesInvoice $invoice, Customer $customer): void
     {
         $dsr->loadMissing('user');
-        if ($dsr->user === null) {
-            return;
+        if ($dsr->user !== null) {
+            NotificationService::notify(
+                $dsr->user,
+                "Field sale '{$invoice->invoice_no}' posted.",
+                sprintf(
+                    '%s · Total: %s · Paid: %s.',
+                    $customer->name,
+                    Money::format($invoice->grand_total),
+                    Money::format($invoice->paid_amount)
+                ),
+                route('dsrs.ledger', $dsr),
+                'success'
+            );
         }
 
-        NotificationService::notify(
-            $dsr->user,
-            "Field sale '{$invoice->invoice_no}' posted.",
+        NotificationService::notifyMany(
+            self::nonRepresentativeManagers('dsr.manage', $dsr->user_id),
+            "Field sale posted by {$dsr->dsr_no}: {$invoice->invoice_no}",
             sprintf(
-                '%s · Total: %s · Paid: %s.',
+                '%s posted %s to %s · Total: %s · Paid: %s · Due: %s.',
+                $dsr->user?->name ?? $dsr->dsr_no,
+                $invoice->invoice_no,
                 $customer->name,
                 Money::format($invoice->grand_total),
-                Money::format($invoice->paid_amount)
+                Money::format($invoice->paid_amount),
+                Money::format($invoice->due_amount)
             ),
-            route('dsrs.ledger', $dsr),
-            'success'
+            route('dsrs.ledger', ['dsr' => $dsr, 'customer_id' => $customer->id]),
+            'info',
+            self::warehouseLocationId()
         );
     }
 
     public static function collectionRecorded(DsrProfile $dsr, CustomerCollection $collection): void
     {
         $dsr->loadMissing('user');
-        $collection->loadMissing('customer');
-        if ($dsr->user === null) {
-            return;
+        $collection->loadMissing(['customer', 'allocations.salesInvoice']);
+        $amountStr = Money::format($collection->amount);
+        $customerName = $collection->customer?->name ?? 'Retailer';
+        $invoiceLabels = $collection->allocations
+            ->map(function ($allocation): ?string {
+                $invoice = $allocation->salesInvoice;
+                if ($invoice === null) {
+                    return null;
+                }
+
+                $statusNote = (float) $invoice->due_amount <= 0
+                    ? 'Cleared'
+                    : 'Due: '.Money::format($invoice->due_amount);
+
+                return "{$invoice->invoice_no} ({$statusNote})";
+            })
+            ->filter()
+            ->implode(', ');
+        $invoiceSuffix = $invoiceLabels !== '' ? " · Invoices: {$invoiceLabels}" : '';
+        $ledgerUrl = route('dsrs.ledger', ['dsr' => $dsr, 'customer_id' => $collection->customer_id, 'tab' => 'collections']);
+
+        if ($dsr->user !== null) {
+            NotificationService::notify(
+                $dsr->user,
+                "Collection '{$collection->collection_no}' recorded.",
+                "{$customerName} · {$amountStr} ({$collection->method->label()}){$invoiceSuffix}.",
+                route('dsrs.collections', $dsr),
+                'success'
+            );
         }
 
-        NotificationService::notify(
-            $dsr->user,
-            "Collection '{$collection->collection_no}' recorded.",
+        $recipients = self::nonRepresentativeManagers('dsr-settlements.manage', $dsr->user_id)
+            ->merge(self::nonRepresentativeManagers('customer-collections.manage', $dsr->user_id));
+
+        NotificationService::notifyMany(
+            $recipients,
+            "Due collected by {$dsr->dsr_no}: {$collection->collection_no}",
             sprintf(
-                '%s · %s (%s).',
-                $collection->customer?->name ?? 'Retailer',
-                Money::format($collection->amount),
-                $collection->method->label()
+                '%s collected %s from %s (%s)%s.',
+                $dsr->user?->name ?? $dsr->dsr_no,
+                $amountStr,
+                $customerName,
+                $collection->method->label(),
+                $invoiceSuffix
             ),
-            route('dsrs.ledger', $dsr),
-            'success'
+            $ledgerUrl,
+            'success',
+            self::warehouseLocationId()
         );
     }
 
@@ -321,7 +368,10 @@ class DsrNotifier
     {
         return User::query()
             ->active()
-            ->permission($permission)
+            ->where(function ($query) use ($permission): void {
+                $query->permission($permission)
+                    ->orWhereHas('roles', fn ($role) => $role->where('name', 'Super Admin'));
+            })
             ->get()
             ->reject(fn (User $user): bool => ($excludeUserId !== null && $user->id === $excludeUserId) || $user->isFieldRepresentative())
             ->values();

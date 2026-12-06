@@ -1,15 +1,18 @@
-<section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
-    <div class="flex flex-col gap-2 border-b border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-        <div>
-            <h2 class="text-base sm:text-lg font-bold text-ink">{{ $title ?? 'Recent stock movements' }}</h2>
-            <p class="text-xs text-muted">{{ $subtitle ?? 'Live movement tracking from source to destination across incoming transfers, warehouse issues, field sales, returns, and adjustments.' }}</p>
+@php $embedded = $embedded ?? false; @endphp
+<section class="{{ $embedded ? 'overflow-hidden' : 'overflow-hidden rounded-3xl border border-line bg-surface shadow-card' }}">
+    @unless($embedded)
+        <div class="flex flex-col gap-2 border-b border-line p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div>
+                <h2 class="text-base sm:text-lg font-bold text-ink">{{ $title ?? 'Recent stock movements' }}</h2>
+                <p class="text-xs text-muted">{{ $subtitle ?? 'Live movement tracking from source to destination across incoming transfers, warehouse issues, field sales, returns, and adjustments.' }}</p>
+            </div>
+            @if(($movementTimeline ?? collect())->isNotEmpty())
+                <span class="inline-flex items-center self-start sm:self-auto rounded-full bg-soft px-3 py-1 text-xs font-semibold text-ink border border-line tabular-nums">
+                    {{ $movementTimeline->count() }} {{ Str::plural('entry', $movementTimeline->count()) }}
+                </span>
+            @endif
         </div>
-        @if(($movementTimeline ?? collect())->isNotEmpty())
-            <span class="inline-flex items-center self-start sm:self-auto rounded-full bg-soft px-3 py-1 text-xs font-semibold text-ink border border-line tabular-nums">
-                {{ $movementTimeline->count() }} {{ Str::plural('entry', $movementTimeline->count()) }}
-            </span>
-        @endif
-    </div>
+    @endunless
     <div class="overflow-x-auto">
         <table class="min-w-full text-left text-sm">
             <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">

@@ -11,7 +11,6 @@ use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
 use App\Models\DsrProfile;
 use App\Models\Location;
-use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
@@ -137,7 +136,7 @@ class SalesInvoiceService
                 $profile = DsrProfile::query()->with('user')->whereKey($locked->dsr_profile_id)->lockForUpdate()->firstOrFail();
                 abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be posted for an inactive representative.');
                 if ($profile->isDsr()) {
-                    abort_unless(Retailer::query()->where('customer_id', $locked->customer_id)->where('status', 'active')->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'The DSR is not assigned to this retailer.');
+                    abort_unless(app(DsrOperationsService::class)->retailerIsAssigned($profile, (int) $locked->customer_id), 403, 'The DSR is not assigned to this retailer.');
                 }
                 if ($profile->isSr()) {
                     abort_unless((int) $locked->location_id === (int) Location::mainWarehouse()?->id, 422, 'SR sales must be posted through the Main Warehouse.');

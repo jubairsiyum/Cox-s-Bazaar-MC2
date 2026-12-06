@@ -74,12 +74,19 @@ class DsrController extends Controller
         ];
 
         $retailerBalances = collect();
+        $recentCollections = collect();
         $movementTimeline = collect();
 
         if ($request->user()->isFieldRepresentative() && $profiles->count() === 1) {
             /** @var DsrProfile $repProfile */
             $repProfile = $profiles->first();
             $retailerBalances = $this->retailerBalancesFor($repProfile);
+            $recentCollections = $repProfile->collections()
+                ->with(['customer', 'allocations.salesInvoice'])
+                ->latest('collection_date')
+                ->latest('id')
+                ->limit(10)
+                ->get();
             $movementTimeline = app(DsrOperationsService::class)->presentStockMovementTimeline($repProfile, $request->user(), 15);
         }
 
@@ -88,6 +95,7 @@ class DsrController extends Controller
             'metrics' => $metrics,
             'hasRepresentativeProfile' => $request->user()->dsrProfile()->exists(),
             'retailerBalances' => $retailerBalances,
+            'recentCollections' => $recentCollections,
             'movementTimeline' => $movementTimeline,
         ]);
     }
@@ -152,12 +160,12 @@ class DsrController extends Controller
         return redirect()->route('dsrs.index')->with('success', "DSR {$dsr->dsr_no} created.");
     }
 
-    public function ledger(Request $request, DsrProfile $dsr): View
+    public function ledger(Request $request, DsrProfile $dsr, ?string $section = null): View
     {
         $this->authorize('view', $dsr);
         $customerId = $request->integer('customer_id');
-        $invoices = $dsr->salesInvoices()->with(['customer', 'creator', 'items.unit'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->where('status', SalesInvoiceStatus::Posted)->orderByDesc('invoice_date')->paginate(25, ['*'], 'sales_page');
-        $collections = $dsr->collections()->with(['customer', 'creator'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->orderByDesc('collection_date')->paginate(25, ['*'], 'collection_page');
+        $invoices = $dsr->salesInvoices()->with(['customer', 'creator', 'items.unit'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->where('status', SalesInvoiceStatus::Posted)->orderByDesc('invoice_date')->paginate(25, ['*'], 'sales_page')->withQueryString();
+        $collections = $dsr->collections()->with(['customer', 'creator', 'allocations.salesInvoice'])->when($customerId, fn ($q) => $q->where('customer_id', $customerId))->orderByDesc('collection_date')->orderByDesc('id')->paginate(25, ['*'], 'collection_page')->withQueryString();
         $collectionInvoices = SalesInvoice::query()
             ->with('customer')
             ->whereNotNull('dsr_profile_id')
@@ -198,7 +206,18 @@ class DsrController extends Controller
         // Issue 4.2: Check if representative can operate
         $canOperate = $operations->canOperate($dsr);
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'movementTimeline' => $movementTimeline, 'incomingTransfers' => $incomingTransfers, 'stockReturns' => $stockReturns, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
+        $initialSection = match ($section) {
+            'sale' => 'sale',
+            'collection', 'collections' => 'collection',
+            'retailer' => 'retailer',
+            'hand-stock' => 'hand_stock',
+            'stock' => 'stock',
+            'deposit' => 'deposit',
+            default => null,
+        };
+        $initialLedgerTab = $section === 'collections' && ! $request->filled('tab') ? 'collections' : null;
+
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'movementTimeline' => $movementTimeline, 'incomingTransfers' => $incomingTransfers, 'stockReturns' => $stockReturns, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate, 'initialSection' => $initialSection, 'initialLedgerTab' => $initialLedgerTab]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -223,6 +242,14 @@ class DsrController extends Controller
 
         if (in_array($section, ['sales', 'collections'], true)) {
             $data['invoices'] = $dsr->salesInvoices()->with(['customer', 'creator'])->where('status', SalesInvoiceStatus::Posted)->latest('invoice_date')->limit(25)->get();
+            if ($section === 'collections') {
+                $data['collections'] = $dsr->collections()
+                    ->with(['customer', 'allocations.salesInvoice'])
+                    ->latest('collection_date')
+                    ->latest('id')
+                    ->limit(15)
+                    ->get();
+            }
             $eligibleCustomerIds = Retailer::query()
                 ->active()
                 ->whereHas('customer', fn ($query) => $query->active())
@@ -282,6 +309,61 @@ class DsrController extends Controller
             'dsr' => $dsr->loadMissing('user'),
             'entry' => $entry,
         ]);
+    }
+
+    public function showInvoice(Request $request, DsrProfile $dsr, SalesInvoice $salesInvoice): View
+    {
+        $this->authorizeRepresentativeInvoice($dsr, $salesInvoice);
+
+        $salesInvoice->load([
+            'items.unit',
+            'customer',
+            'location',
+            'branch',
+            'creator',
+            'salesOrder',
+            'returns',
+            'allocations.customerCollection',
+        ]);
+
+        return view('sales-invoices.show', [
+            'invoice' => $salesInvoice,
+            'dsr' => $dsr,
+            'backRoute' => route('dsrs.ledger', $dsr),
+            'printRoute' => route('dsrs.invoices.print', [$dsr, $salesInvoice]),
+        ]);
+    }
+
+    public function printInvoice(Request $request, DsrProfile $dsr, SalesInvoice $salesInvoice): View
+    {
+        $this->authorizeRepresentativeInvoice($dsr, $salesInvoice);
+
+        $salesInvoice->load([
+            'items.unit',
+            'customer',
+            'location',
+            'branch',
+            'creator',
+        ]);
+
+        return view('sales-invoices.print', [
+            'invoice' => $salesInvoice,
+            'backUrl' => route('dsrs.invoices.show', [$dsr, $salesInvoice]),
+        ]);
+    }
+
+    private function authorizeRepresentativeInvoice(DsrProfile $dsr, SalesInvoice $salesInvoice): void
+    {
+        $this->authorize('view', $dsr);
+        abort_unless($dsr->isDsr() || $dsr->isSr(), 403, 'Only field representatives can access field invoices.');
+        abort_unless($salesInvoice->dsr_profile_id !== null, 403, 'This invoice is not a field invoice.');
+
+        $belongsToRep = (int) $salesInvoice->dsr_profile_id === (int) $dsr->id
+            || $dsr->collections()
+                ->whereHas('allocations', fn ($query) => $query->where('sales_invoice_id', $salesInvoice->id))
+                ->exists();
+
+        abort_unless($belongsToRep, 403, 'You do not have permission to access this field invoice.');
     }
 
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
@@ -345,8 +427,11 @@ class DsrController extends Controller
         abort_unless($dsr->isDsr() || $dsr->isSr(), 422, 'Sales require an active SR or DSR profile.');
 
         abort_unless($operations->retailerIsAssigned($dsr, (int) $data['customer_id']), 403, 'This retailer is not assigned to the selected DSR.');
+        $mainWarehouseId = Location::mainWarehouse()?->id;
+        $locationId = isset($data['location_id']) ? (int) $data['location_id'] : $mainWarehouseId;
+        abort_if($locationId === null, 422, 'Main Warehouse must be configured to post field sales.');
         if ($dsr->isSr() || $dsr->isDsr()) {
-            abort_unless((int) $data['location_id'] === (int) Location::mainWarehouse()?->id, 422, 'Representative sales must be posted through the Main Warehouse channel.');
+            abort_unless($locationId === (int) $mainWarehouseId, 422, 'Representative sales must be posted through the Main Warehouse channel.');
         }
         $customer = Customer::query()->findOrFail((int) $data['customer_id']);
         $saleSubtotal = '0.00';
@@ -368,7 +453,7 @@ class DsrController extends Controller
         }
 
         try {
-            $invoice = \DB::transaction(function () use ($data, $dsr, $request): SalesInvoice {
+            $invoice = \DB::transaction(function () use ($data, $dsr, $request, $locationId): SalesInvoice {
                 DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
                 $existingInvoice = SalesInvoice::withTrashed()->where('submission_key', $data['submission_key'])->lockForUpdate()->first();
                 if ($existingInvoice !== null) {
@@ -378,7 +463,7 @@ class DsrController extends Controller
                 $invoice = SalesInvoice::create([
                     'invoice_date' => $data['invoice_date'], 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id,
                     'submission_key' => $data['submission_key'],
-                    'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $data['location_id'], 'status' => SalesInvoiceStatus::Draft,
+                    'sale_channel' => $dsr->isDsr() ? 'dsr' : 'sr', 'location_id' => $locationId, 'status' => SalesInvoiceStatus::Draft,
                     'paid_amount' => 0, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
                 ]);
                 foreach ($data['items'] as $item) {

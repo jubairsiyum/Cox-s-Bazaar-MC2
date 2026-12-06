@@ -30,7 +30,7 @@ class StoreDsrSaleRequest extends FormRequest
             'invoice_date' => ['required', 'date'],
             'submission_key' => ['required', 'uuid'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
-            'location_id' => ['required', 'integer', 'exists:locations,id'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'initial_payment_method' => ['nullable', Rule::in(array_keys(PaymentMethod::options()))],
             'note' => ['nullable', 'string', 'max:1000'],

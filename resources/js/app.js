@@ -316,10 +316,122 @@ Alpine.data("dsrSaleForm", (stockByUnit = {}) => ({
     },
 }));
 
-Alpine.data("dsrCollectionForm", () => ({
-    allocations: [{ key: Date.now() }],
+Alpine.data("dsrCollectionForm", (invoices = [], initialCustomerId = "", initialAllocations = []) => ({
+    allInvoices: invoices,
+    selectedCustomerId: String(initialCustomerId || ""),
+    allocations: Array.isArray(initialAllocations) && initialAllocations.length > 0
+        ? initialAllocations.map((row, index) => ({
+            key: Date.now() + index,
+            salesInvoiceId: String(row.sales_invoice_id || ""),
+            amount: row.amount !== undefined && row.amount !== null && row.amount !== "" ? String(row.amount) : "",
+        }))
+        : [{ key: Date.now(), salesInvoiceId: "", amount: "" }],
+    filteredInvoices() {
+        if (!this.selectedCustomerId) {
+            return [];
+        }
+
+        return this.allInvoices.filter(inv => Number(inv.customer_id) === Number(this.selectedCustomerId));
+    },
+    invoiceById(invoiceId) {
+        if (!invoiceId) {
+            return null;
+        }
+
+        return this.allInvoices.find(inv => Number(inv.id) === Number(invoiceId)) || null;
+    },
+    isInvoiceChosenElsewhere(invoiceId, currentIndex) {
+        return this.allocations.some((row, idx) => idx !== currentIndex && Number(row.salesInvoiceId) === Number(invoiceId));
+    },
+    availableInvoicesForRow(currentIndex) {
+        return this.filteredInvoices().filter(inv => !this.isInvoiceChosenElsewhere(inv.id, currentIndex));
+    },
+    invoiceChanged(allocation) {
+        const inv = this.invoiceById(allocation.salesInvoiceId);
+        if (!inv) {
+            allocation.amount = "";
+            return;
+        }
+
+        const parsed = parseFloat(allocation.amount);
+        if (Number.isNaN(parsed) || parsed <= 0 || parsed > Number(inv.due_amount)) {
+            allocation.amount = "";
+        }
+    },
+    clampAllocation(allocation) {
+        const inv = this.invoiceById(allocation.salesInvoiceId);
+        if (!inv || allocation.amount === "" || allocation.amount === null) {
+            return;
+        }
+
+        const parsed = parseFloat(allocation.amount);
+        if (Number.isNaN(parsed) || parsed < 0) {
+            allocation.amount = "";
+            return;
+        }
+
+        const maxDue = Number(inv.due_amount);
+        if (parsed > maxDue) {
+            allocation.amount = String(maxDue);
+        }
+    },
+    rowAllocatedAmount(allocation) {
+        const parsed = parseFloat(allocation.amount);
+        if (Number.isNaN(parsed) || parsed <= 0) {
+            return 0;
+        }
+
+        const inv = this.invoiceById(allocation.salesInvoiceId);
+        if (!inv) {
+            return parsed;
+        }
+
+        return Math.min(parsed, Number(inv.due_amount));
+    },
+    rowClearedTotal(allocation) {
+        const inv = this.invoiceById(allocation.salesInvoiceId);
+        if (!inv) {
+            return 0;
+        }
+
+        return Number(inv.paid_amount) + this.rowAllocatedAmount(allocation);
+    },
+    rowRemainingDue(allocation) {
+        const inv = this.invoiceById(allocation.salesInvoiceId);
+        if (!inv) {
+            return 0;
+        }
+
+        return Math.max(0, Number(inv.due_amount) - this.rowAllocatedAmount(allocation));
+    },
+    totalCollection() {
+        const sum = this.allocations.reduce((total, row) => total + this.rowAllocatedAmount(row), 0);
+        return Math.round(sum * 100) / 100;
+    },
+    totalCollectionValue() {
+        const sum = this.totalCollection();
+        return sum > 0 ? sum.toFixed(2) : "0.00";
+    },
+    totalInvoicedAcrossSelected() {
+        return this.allocations.reduce((total, row) => {
+            const inv = this.invoiceById(row.salesInvoiceId);
+            return total + (inv ? Number(inv.grand_total) : 0);
+        }, 0);
+    },
+    totalClearedAcrossSelected() {
+        return this.allocations.reduce((total, row) => total + this.rowClearedTotal(row), 0);
+    },
+    totalRemainingDueAcrossSelected() {
+        return this.allocations.reduce((total, row) => total + this.rowRemainingDue(row), 0);
+    },
+    formatAmount(value) {
+        return Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
+    customerChanged() {
+        this.allocations = [{ key: Date.now(), salesInvoiceId: "", amount: "" }];
+    },
     add() {
-        this.allocations.push({ key: Date.now() + this.allocations.length });
+        this.allocations.push({ key: Date.now() + this.allocations.length, salesInvoiceId: "", amount: "" });
     },
     remove(index) {
         this.allocations.splice(index, 1);

@@ -71,20 +71,6 @@
         </div>
     </div>
 
-    {{-- Operation Switcher Pills --}}
-    @if(count($tabs) > 1)
-        <nav class="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-2 shadow-2xs" aria-label="Field operation sections">
-            @foreach($tabs as $tab)
-                @php $isCurrent = $section === $tab['key']; @endphp
-                <a href="{{ $tab['route'] }}"
-                   class="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors {{ $isCurrent ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:bg-soft hover:text-ink' }}">
-                    <x-icon :name="$tab['icon']" class="size-4" />
-                    <span>{{ $tab['label'] }}</span>
-                </a>
-            @endforeach
-        </nav>
-    @endif
-
     {{-- Flash & Validation Alerts --}}
     @if(session('success'))
         <div x-data="{ show: true }" x-show="show" class="flex items-center justify-between gap-3 rounded-2xl border border-success/30 bg-success/10 px-4 py-3.5 text-sm font-medium text-success">

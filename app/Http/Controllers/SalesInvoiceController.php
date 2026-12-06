@@ -13,11 +13,11 @@ use App\Http\Requests\SalesInvoice\UpdateSalesInvoiceRequest;
 use App\Models\Customer;
 use App\Models\DsrProfile;
 use App\Models\Location;
-use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
 use App\Services\AuditService;
+use App\Services\DsrOperationsService;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
@@ -150,7 +150,7 @@ class SalesInvoiceController extends Controller
             abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'), 403, 'You cannot create an invoice under another representative profile.');
             abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
             if ($profile->isDsr()) {
-                abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');
+                abort_unless(app(DsrOperationsService::class)->retailerIsAssigned($profile, (int) $validated['customer_id']), 403, 'This retailer is not assigned to the selected DSR.');
             }
             if ($profile->isSr() || $profile->isDsr()) {
                 abort_unless((int) $validated['location_id'] === (int) Location::mainWarehouse()?->id, 422, 'Representative sales must use the Main Warehouse sales channel.');
@@ -211,7 +211,7 @@ class SalesInvoiceController extends Controller
     {
         $this->authorize('view', $salesInvoice);
 
-        $salesInvoice->load(['items.unit', 'customer', 'location', 'branch', 'creator', 'salesOrder', 'returns', 'allocations.collection']);
+        $salesInvoice->load(['items.unit', 'customer', 'location', 'branch', 'creator', 'salesOrder', 'returns', 'allocations.customerCollection']);
 
         return view('sales-invoices.show', [
             'invoice' => $salesInvoice,
@@ -279,7 +279,7 @@ class SalesInvoiceController extends Controller
             abort_if($actorProfile !== null && (int) $actorProfile->id !== (int) $profile->id && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'), 403, 'You cannot change an invoice to another representative profile.');
             abort_unless($profile->status === 'active' && $profile->user?->isActive(), 422, 'Sales cannot be recorded for an inactive representative.');
             if ($profile->isDsr()) {
-                abort_unless(Retailer::query()->where('customer_id', $validated['customer_id'])->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))->exists(), 403, 'This retailer is not assigned to the selected DSR.');
+                abort_unless(app(DsrOperationsService::class)->retailerIsAssigned($profile, (int) $validated['customer_id']), 403, 'This retailer is not assigned to the selected DSR.');
             }
             if ($profile->isSr() || $profile->isDsr()) {
                 abort_unless((int) $validated['location_id'] === (int) Location::mainWarehouse()?->id, 422, 'Representative sales must use the Main Warehouse sales channel.');

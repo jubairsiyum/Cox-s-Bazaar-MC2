@@ -136,7 +136,7 @@
 
     <div class="action-bar no-print">
         <div class="action-bar-left">
-            <a href="{{ route('sales-invoices.show', $invoice) }}" class="btn btn-secondary">
+            <a href="{{ $backUrl ?? route('sales-invoices.show', $invoice) }}" class="btn btn-secondary">
                 <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                 </svg>
