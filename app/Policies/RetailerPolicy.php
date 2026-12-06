@@ -29,14 +29,11 @@ class RetailerPolicy
             return false;
         }
 
-        if ($profile->isSr()) {
+        if ($profile->isSr() || $profile->isDsr()) {
             return $retailer->status === 'active' && $retailer->customer?->status === 'active';
         }
 
-        return $retailer->assignments()
-            ->where('dsr_profile_id', $profile->id)
-            ->where('active', true)
-            ->exists();
+        return false;
     }
 
     /**

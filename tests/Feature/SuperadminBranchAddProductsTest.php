@@ -70,7 +70,7 @@ it('pre-fills the destination branch and defaults the source to the main warehou
     $this->get(route('stock-transfers.create', ['to_location_id' => $branch->id]))
         ->assertOk()
         ->assertSee('value="'.$warehouse->id.'" selected', false)
-        ->assertSee('value="'.$branch->id.'" selected', false)
+        ->assertSee('value="location:'.$branch->id.'" selected', false)
         ->assertSee('value="in-transit" selected', false);
 });
 

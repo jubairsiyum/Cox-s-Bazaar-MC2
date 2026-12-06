@@ -9,15 +9,15 @@ $isFieldRepresentative = $authenticatedUser && ! $authenticatedUser->isSuperAdmi
   || $authenticatedUser->dsrProfile()->exists()
 );
 $fieldProfile = $isFieldRepresentative ? $authenticatedUser->dsrProfile : null;
-$fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile) : route('dsrs.index');
-$fieldSettlementPath = $fieldProfile ? route('dsrs.settlement', $fieldProfile) : null;
-$fieldIncomingStockPath = $fieldProfile ? route('dsrs.stock-transfers', $fieldProfile) : null;
+$fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile, false) : route('dsrs.index', [], false);
+$fieldSettlementPath = $fieldProfile ? route('dsrs.settlement', $fieldProfile, false) : null;
+$fieldIncomingStockPath = $fieldProfile ? route('dsrs.stock-transfers', $fieldProfile, false) : null;
 $fieldOperationPaths = $fieldProfile ? [
-  'sales' => route('dsrs.sales', $fieldProfile),
-  'collections' => route('dsrs.collections', $fieldProfile),
-  'retailer' => route('dsrs.retailers.create', $fieldProfile),
-  'stock' => route('dsrs.stock', $fieldProfile),
-  'deposit' => route('dsrs.deposits', $fieldProfile),
+  'sales' => route('dsrs.sales', $fieldProfile, false),
+  'collections' => route('dsrs.collections', $fieldProfile, false),
+  'retailer' => route('dsrs.retailers.create', $fieldProfile, false),
+  'stock' => route('dsrs.stock', $fieldProfile, false),
+  'deposit' => route('dsrs.deposits', $fieldProfile, false),
 ] : [];
 
 if ($isFieldRepresentative) {
@@ -368,7 +368,15 @@ foreach ($menuGroups as $gIdx => $g) {
       isActive(path) {
         if (!path) return false;
         const current = window.location.pathname.replace(/\/+$/, '') || '/';
-        const target = path.replace(/\/+$/, '') || '/';
+        let targetPath = path;
+        try {
+          targetPath = new URL(path, window.location.origin).pathname;
+        } catch (e) {}
+        const target = targetPath.replace(/\/+$/, '') || '/';
+
+        if (target.endsWith('/stock-transfers') && /^\/stock-transfers\/\d+$/.test(current) && @js($isFieldRepresentative)) {
+          return true;
+        }
 
         const isRequestRoute = current === '/requests'
           || current.startsWith('/requests/')
@@ -388,7 +396,11 @@ foreach ($menuGroups as $gIdx => $g) {
 
         if (current.startsWith(target + '/')) {
           const hasBetterMatch = this.allPaths.some(p => {
-            const normalized = p.replace(/\/+$/, '') || '/';
+            let pPath = p;
+            try {
+              pPath = new URL(p, window.location.origin).pathname;
+            } catch (e) {}
+            const normalized = pPath.replace(/\/+$/, '') || '/';
             if (normalized === target) return false;
             if (current === normalized) return true;
             if (current.startsWith(normalized + '/') && normalized.length > target.length) return true;
@@ -451,10 +463,10 @@ foreach ($menuGroups as $gIdx => $g) {
               @click="toggleSub({{ $groupIndex }}, {{ $itemIndex }})"
               :title="!isRailVisible() ? {{ \Illuminate\Support\Js::from(__($item['name'])) }} : ''"
               :class="[
-                isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink',
+                isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) ? 'bg-brand-500/10 text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink',
                 isRailVisible() ? 'w-full justify-between gap-3 rounded-full px-3 py-2.5' : 'w-full lg:size-11 lg:mx-auto lg:justify-center lg:px-0 lg:rounded-2xl'
               ]"
-              class="erp-sidebar-item flex w-full items-center justify-between gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors duration-150 cursor-pointer {{ $isParentOpen ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}">
+              class="erp-sidebar-item flex w-full items-center justify-between gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors duration-150 cursor-pointer {{ $isParentOpen ? 'bg-brand-500/10 text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}">
               <span class="flex items-center min-w-0 gap-3 truncate" :class="isRailVisible() ? 'gap-3 truncate' : 'lg:justify-center'">
                 <span class="size-5 shrink-0 flex items-center justify-center">
                   {!! MenuHelper::getIconSvg($item['icon']) !!}
@@ -521,8 +533,8 @@ foreach ($menuGroups as $gIdx => $g) {
                 {{-- Standard Submenu Item --}}
                 <li>
                   <a href="{{ $subItem['path'] }}"
-                    class="flex items-center justify-between gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition {{ $isSubActive ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}"
-                    :class="isActive('{{ $subItem['path'] }}') ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink'">
+                    class="flex items-center justify-between gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition {{ $isSubActive ? 'bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20' : 'text-muted hover:bg-soft/60 hover:text-ink' }}"
+                    :class="isActive('{{ $subItem['path'] }}') ? 'bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20' : 'text-muted hover:bg-soft/60 hover:text-ink'">
                     <span class="truncate">{{ __($subItem['name']) }}</span>
                     @if (!empty($subItem['badge']))
                     <span class="rounded-full bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger tabular-nums leading-none">{{ $subItem['badge'] }}</span>
@@ -540,10 +552,10 @@ foreach ($menuGroups as $gIdx => $g) {
             <a href="{{ $item['path'] }}"
               :title="!isRailVisible() ? {{ \Illuminate\Support\Js::from(__($item['name'])) }} : ''"
               :class="[
-                isActive('{{ $item['path'] }}') ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink',
+                isActive('{{ $item['path'] }}') ? 'bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20' : 'text-muted hover:bg-soft/60 hover:text-ink',
                 isRailVisible() ? 'w-full justify-between gap-3 rounded-full px-3 py-2.5' : 'w-full lg:size-11 lg:mx-auto lg:justify-center lg:px-0 lg:rounded-2xl'
               ]"
-              class="erp-sidebar-item relative flex w-full items-center justify-between gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors duration-150 {{ $isSingleActive ? 'bg-soft text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}">
+              class="erp-sidebar-item relative flex w-full items-center justify-between gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors duration-150 {{ $isSingleActive ? 'bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20' : 'text-muted hover:bg-soft/60 hover:text-ink' }}">
               <span class="flex items-center min-w-0 gap-3 truncate" :class="isRailVisible() ? 'gap-3 truncate' : 'lg:justify-center'">
                 <span class="size-5 shrink-0 flex items-center justify-center">
                   {!! MenuHelper::getIconSvg($item['icon']) !!}

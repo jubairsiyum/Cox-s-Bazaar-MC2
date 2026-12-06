@@ -226,6 +226,23 @@ it('lists available quantity products and searches by product details', function
         ->assertJsonPath('groups.0.available_count', 7)
         ->assertJsonPath('groups.0.has_imei', false)
         ->assertJsonPath('groups.0.unit', 'Pcs');
+
+    $otherProduct = Product::factory()->create(['name' => 'USB-C Cable', 'model' => 'CABLE-01']);
+    $otherRow = Unit::factory()->for($otherProduct)->create(['quantity' => 5, 'unit' => 'Pcs']);
+    stockAtLocation($otherRow, 5, $from->id);
+
+    $this->getJson(route('stock-transfers.product-units.search', [
+        'q' => '999999999999999',
+        'from_location_id' => $from->id,
+    ]))->assertOk()
+        ->assertJsonCount(0, 'groups');
+
+    $this->getJson(route('stock-transfers.product-units.search', [
+        'q' => 'CABLE-01',
+        'from_location_id' => $from->id,
+    ]))->assertOk()
+        ->assertJsonCount(1, 'groups')
+        ->assertJsonPath('groups.0.product_id', $otherProduct->id);
 });
 
 it('finds one exact unit by IMEI at the source branch', function () {

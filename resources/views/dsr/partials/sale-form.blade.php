@@ -1,4 +1,6 @@
-<form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="space-y-6" x-data="dsrSaleForm(@js($units->mapWithKeys(fn ($unit) => [$unit->id => $unit->representative_available ?? 0])->all()))">
+<form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="space-y-6"
+      x-data="dsrSaleForm(@js($units->mapWithKeys(fn ($unit) => [$unit->id => $unit->representative_available ?? 0])->all()))"
+      x-init="selectedCustomerId = @js((string) old('customer_id', request('customer_id', ''))); provisionalCustomers = @js($customers->filter(fn($c) => $c->is_provisional)->pluck('id')->toArray())">
     @csrf
     <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
     <input type="hidden" name="invoice_date" value="{{ now()->format('Y-m-d H:i') }}">
@@ -27,14 +29,23 @@
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                     Retailer <span class="text-danger">*</span>
                 </label>
-                <select name="customer_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
+                <select name="customer_id" x-model="selectedCustomerId" required :disabled="!@js($canOperate ?? true)" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all disabled:opacity-60">
                     <option value="">Select retailer</option>
                     @foreach($customers as $customer)
-                        <option value="{{ $customer->id }}" @selected((string) old('customer_id') === (string) $customer->id)>
+                        <option value="{{ $customer->id }}" @selected((string) old('customer_id', request('customer_id', '')) === (string) $customer->id)>
                             {{ $customer->name }}{{ $customer->is_provisional ? ' (Provisional — full payment required)' : '' }}
                         </option>
                     @endforeach
                 </select>
+                <div x-show="selectedCustomerId && provisionalCustomers.includes(Number(selectedCustomerId))" x-cloak
+                     class="mt-2.5 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-xs sm:text-sm text-warning">
+                    <strong>Provisional Retailer:</strong> This is the retailer's first transaction. <strong>Full payment is required.</strong> Admin verification must be completed before extending credit on future sales.
+                </div>
+                @if($customers->isEmpty())
+                    <p class="mt-2 text-xs text-muted">
+                        No retailers in your scope yet. <a href="{{ route('dsrs.retailers.create', $dsr) }}" class="font-semibold text-brand-500 hover:underline">Create a new retailer</a> or ask admin to assign retailers.
+                    </p>
+                @endif
             </div>
 
             <div>
@@ -182,7 +193,7 @@
             </div>
             <div class="mt-5 flex flex-wrap items-center justify-end gap-2.5">
                 <a href="{{ route('dsrs.index') }}" class="btn-scale inline-flex items-center justify-center rounded-2xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink shadow-2xs transition hover:bg-soft">Cancel</a>
-                <button type="submit" class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm transition hover:bg-brand-600 cursor-pointer">
+                <button type="submit" :disabled="hasStockError() || !@js($canOperate ?? true)" class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-on-brand shadow-sm transition hover:bg-brand-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                     <x-icon name="check" class="size-4" />
                     <span>Post field sale</span>
                 </button>

@@ -32,7 +32,7 @@ class StoreDsrCollectionRequest extends FormRequest
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'method' => ['required', Rule::in(array_keys(PaymentMethod::options()))],
-            'location_id' => ['required', 'integer', 'exists:locations,id'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
             'reference_no' => ['nullable', 'string', 'max:100', 'unique:customer_collections,reference_no'],
             'note' => ['nullable', 'string', 'max:1000'],
             'allocations' => ['required', 'array', 'min:1', 'max:30'],

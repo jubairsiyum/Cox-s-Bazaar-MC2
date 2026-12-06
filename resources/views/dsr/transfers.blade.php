@@ -33,8 +33,15 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
-            <a href="{{ route('dsrs.ledger', $dsr) }}" class="inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink shadow-2xs hover:bg-soft transition-colors sm:text-sm">
-                <x-icon name="box" class="size-4 text-muted" />
+            <a href="{{ route('dsrs.stock', $dsr) }}" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors sm:text-sm">
+                <x-icon name="box" class="size-4" />
+                <span>Hand Stock</span>
+                @if(isset($heldStock) && $heldStock->sum('quantity') > 0)
+                    <span class="rounded-full bg-surface/20 px-2 py-0.5 text-[11px] font-bold tabular-nums">{{ number_format((int) $heldStock->sum('quantity')) }}</span>
+                @endif
+            </a>
+            <a href="{{ route('dsrs.ledger', $dsr) }}#hand-stock" class="inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink shadow-2xs hover:bg-soft transition-colors sm:text-sm">
+                <x-icon name="drivers" class="size-4 text-muted" />
                 <span>Field workspace</span>
             </a>
             <a href="{{ route('dsrs.index') }}" class="inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-muted shadow-2xs hover:bg-soft hover:text-ink transition-colors sm:text-sm">
@@ -59,12 +66,21 @@
     @endif
 
     @if($transfers->isEmpty())
-        <section class="rounded-3xl border border-dashed border-line bg-surface p-10 text-center shadow-card sm:p-16">
+        <section class="rounded-3xl border border-dashed border-line bg-surface p-8 text-center shadow-card sm:p-12">
             <div class="mx-auto flex size-14 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
                 <x-icon name="check" class="size-7" />
             </div>
             <h2 class="mt-4 text-lg font-bold text-ink">No stock transfers awaiting approval</h2>
             <p class="mx-auto mt-1 max-w-md text-sm text-muted">New shipments addressed to {{ $dsr->user?->name ?? $dsr->dsr_no }} will appear here after the warehouse sends them.</p>
+            <div class="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <a href="{{ route('dsrs.stock', $dsr) }}" class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors sm:text-sm">
+                    <x-icon name="box" class="size-4" />
+                    <span>View Hand Stock ({{ number_format((int) ($heldStock ?? collect())->sum('quantity')) }} units)</span>
+                </a>
+                <a href="{{ route('dsrs.ledger', $dsr) }}#hand-stock" class="inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink shadow-2xs hover:bg-soft transition-colors sm:text-sm">
+                    <span>Open My Workspace</span>
+                </a>
+            </div>
         </section>
     @else
         <section class="grid gap-4 xl:grid-cols-2">
@@ -135,5 +151,116 @@
             {{ $transfers->links() }}
         </div>
     @endif
+
+    {{-- Current Hand Stock & Recently Accepted Transfers --}}
+    <div class="grid gap-6 lg:grid-cols-12 items-start">
+        <section class="lg:col-span-5 rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
+            <div class="flex items-center justify-between gap-3 border-b border-line pb-4">
+                <div class="flex items-center gap-3">
+                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                        <x-icon name="box" class="size-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-ink">{{ $dsr->isDsr() ? 'Current Hand Stock' : 'Current Assigned Stock' }}</h2>
+                        <p class="text-xs text-muted">Products currently in your possession</p>
+                    </div>
+                </div>
+                <span class="inline-flex items-center rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
+                    {{ number_format((int) ($heldStock ?? collect())->sum('quantity')) }} units
+                </span>
+            </div>
+
+            <div class="mt-4 divide-y divide-line text-sm">
+                @forelse(($heldStock ?? collect()) as $row)
+                    <div class="py-3 space-y-1">
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="truncate font-semibold text-ink">{{ $row->unit?->displayName() ?? $row->unit?->product?->name ?? 'Product' }}</p>
+                                <p class="text-xs text-muted tabular-nums">Stock Value: @bdt((float) ($row->value ?? 0))</p>
+                            </div>
+                            <span class="shrink-0 inline-flex items-center rounded-xl bg-soft px-3 py-1 text-xs font-bold text-ink tabular-nums">
+                                {{ number_format((int) $row->quantity) }} {{ $row->unit?->unit ?? 'Pcs' }}
+                            </span>
+                        </div>
+                        @if(($row->held_imeis ?? collect())->isNotEmpty())
+                            <p class="text-[11px] text-muted tabular-nums">
+                                IMEIs: {{ $row->held_imeis->map(fn ($pu) => $pu->imei_1 ?: $pu->imei_2)->filter()->implode(', ') }}
+                            </p>
+                        @endif
+                    </div>
+                @empty
+                    <p class="py-6 text-center text-xs text-muted">No products currently in hand stock.</p>
+                @endforelse
+            </div>
+
+            <div class="mt-4 border-t border-line pt-3 flex items-center justify-between gap-2">
+                <a href="{{ route('dsrs.stock', $dsr) }}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-500 hover:text-brand-600">
+                    <span>Open full Hand Stock &amp; movements</span>
+                    <x-icon name="arrow-up-right" class="size-3.5" />
+                </a>
+                <a href="{{ route('dsrs.sales', $dsr) }}" class="text-xs font-semibold text-success hover:underline">
+                    Record Sale &rarr;
+                </a>
+            </div>
+        </section>
+
+        <section class="lg:col-span-7 rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
+            <div class="flex items-center justify-between gap-3 border-b border-line pb-4">
+                <div class="flex items-center gap-3">
+                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-success/10 text-success ring-1 ring-success/20">
+                        <x-icon name="check" class="size-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-ink">Recently Accepted Transfers</h2>
+                        <p class="text-xs text-muted">Approved shipments posted to your hand stock</p>
+                    </div>
+                </div>
+                <span class="text-xs font-semibold text-muted tabular-nums">
+                    Last {{ ($receivedTransfers ?? collect())->count() }}
+                </span>
+            </div>
+
+            <div class="mt-4 space-y-3">
+                @forelse(($receivedTransfers ?? collect()) as $accepted)
+                    <div class="rounded-2xl border border-line bg-canvas/40 p-4 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <a href="{{ route('stock-transfers.show', $accepted) }}" class="font-bold text-sm text-brand-500 hover:underline tabular-nums">{{ $accepted->reference_no }}</a>
+                                <x-status-badge status="received" label="Received" />
+                            </div>
+                            <span class="text-xs text-muted tabular-nums">
+                                {{ ($accepted->approved_at ?? $accepted->transfer_date)?->format('d M Y, h:i A') }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-muted">
+                            From <strong class="text-ink">{{ $accepted->fromLocation?->name ?? 'Main Warehouse' }}</strong>
+                            @if($accepted->approver)
+                                <span class="mx-1">·</span> Accepted by <strong class="text-ink">{{ $accepted->approver->name }}</strong>
+                            @endif
+                        </p>
+                        <div class="divide-y divide-line/70 rounded-xl border border-line bg-surface px-3">
+                            @foreach($accepted->items as $acceptedItem)
+                                <div class="py-2 flex items-center justify-between gap-3 text-xs">
+                                    <div class="min-w-0">
+                                        <p class="font-semibold text-ink truncate">{{ $acceptedItem->unit?->displayName() ?? $acceptedItem->unit?->product?->name ?? 'Product' }}</p>
+                                        @if($acceptedItem->productUnits->isNotEmpty())
+                                            <p class="text-[11px] text-muted tabular-nums">
+                                                IMEIs: {{ $acceptedItem->productUnits->map(fn ($pu) => $pu->imei_1 ?: $pu->imei_2)->filter()->implode(', ') }}
+                                            </p>
+                                        @endif
+                                    </div>
+                                    <span class="shrink-0 font-bold text-success tabular-nums">
+                                        {{ number_format($acceptedItem->receivedQty()) }} / {{ number_format($acceptedItem->dispatchedQty() > 0 ? $acceptedItem->dispatchedQty() : (int) $acceptedItem->quantity) }} {{ $acceptedItem->unit?->unit ?? 'Pcs' }}
+                                    </span>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                @empty
+                    <p class="py-6 text-center text-xs text-muted">No accepted transfers recorded yet.</p>
+                @endforelse
+            </div>
+        </section>
+    </div>
 </div>
 @endsection

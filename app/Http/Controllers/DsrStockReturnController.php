@@ -9,6 +9,7 @@ use App\Models\DsrStockReturnItem;
 use App\Models\Location;
 use App\Models\Unit;
 use App\Services\AuditService;
+use App\Services\DsrNotifier;
 use App\Services\DsrOperationsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -81,6 +82,7 @@ class DsrStockReturnController extends Controller
         }
 
         AuditService::created($stockReturn, "Stock return {$stockReturn->return_no} submitted for warehouse confirmation.");
+        DsrNotifier::stockReturnSubmitted($stockReturn);
 
         return back()->with('success', "Stock return request {$stockReturn->return_no} submitted. Warehouse confirmation is required before stock is restored.");
     }
@@ -92,6 +94,7 @@ class DsrStockReturnController extends Controller
         abort_if((int) $stockReturn->requested_by === (int) $request->user()->id, 403, 'The requester cannot approve their own stock return request.');
         $operations->approveStockReturn($stockReturn, (int) $request->user()->id);
         AuditService::log('approved', $stockReturn, [], $stockReturn->fresh()->load('items')->toArray(), 'Warehouse confirmed representative stock return and received stock.');
+        DsrNotifier::stockReturnApproved($stockReturn, $request->user());
 
         return back()->with('success', "Return {$stockReturn->return_no} approved and warehouse inventory updated.");
     }
@@ -109,6 +112,7 @@ class DsrStockReturnController extends Controller
             $locked->update(['status' => 'rejected', 'rejected_by' => $request->user()->id, 'rejected_at' => now(), 'rejection_reason' => $data['rejection_reason']]);
         });
         AuditService::log('rejected', $stockReturn, [], $stockReturn->fresh()->toArray(), 'Warehouse rejected representative stock return request.');
+        DsrNotifier::stockReturnRejected($stockReturn, $request->user(), $data['rejection_reason']);
 
         return back()->with('success', "Return {$stockReturn->return_no} rejected. No warehouse stock was changed.");
     }

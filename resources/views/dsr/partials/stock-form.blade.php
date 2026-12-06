@@ -25,14 +25,21 @@
 
             <div class="mt-4 divide-y divide-line text-sm">
                 @forelse($stock as $row)
-                    <div class="flex items-center justify-between gap-3 py-3">
-                        <div class="min-w-0">
-                            <p class="truncate font-semibold text-ink">{{ $row->unit?->product?->name }}</p>
-                            <p class="text-xs text-muted tabular-nums">Unit #{{ $row->unit_id }}</p>
+                    <div class="py-3 space-y-1">
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="truncate font-semibold text-ink">{{ $row->unit?->displayName() ?? $row->unit?->product?->name ?? 'Product' }}</p>
+                                <p class="text-xs text-muted tabular-nums">Unit #{{ $row->unit_id }} · Value: @bdt((float) ($row->value ?? 0))</p>
+                            </div>
+                            <span class="inline-flex items-center rounded-xl bg-soft px-3 py-1 text-xs font-bold text-ink tabular-nums">
+                                {{ number_format((int) $row->quantity) }} {{ $row->unit?->unit ?? 'Pcs' }}
+                            </span>
                         </div>
-                        <span class="inline-flex items-center rounded-xl bg-soft px-3 py-1 text-xs font-bold text-ink tabular-nums">
-                            {{ number_format((int) $row->quantity) }}
-                        </span>
+                        @if(($row->held_imeis ?? collect())->isNotEmpty())
+                            <p class="text-[11px] text-muted tabular-nums">
+                                IMEIs: {{ $row->held_imeis->map(fn ($pu) => $pu->imei_1 ?: $pu->imei_2)->filter()->implode(', ') }}
+                            </p>
+                        @endif
                     </div>
                 @empty
                     <div class="py-8 text-center">
@@ -221,49 +228,32 @@
         </section>
     @endif
 
+    {{-- Live Incoming Transfers Awaiting Confirmation --}}
+    @if(isset($incomingTransfers) && $incomingTransfers->isNotEmpty())
+        <section class="rounded-3xl border border-warning/35 bg-warning/10 p-5 shadow-card sm:p-6">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex items-start gap-3">
+                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/20 text-warning">
+                        <x-icon name="truck" class="size-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-ink">Incoming transfers awaiting confirmation ({{ $incomingTransfers->count() }})</h2>
+                        <p class="text-xs text-muted">Accept dispatched stock to add it to your hand-stock ledger.</p>
+                    </div>
+                </div>
+                <a href="{{ route('dsrs.stock-transfers', $dsr) }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors shrink-0">
+                    <span>Review &amp; accept</span>
+                    <x-icon name="arrow-up-right" class="size-3.5" />
+                </a>
+            </div>
+        </section>
+    @endif
+
     {{-- Recent Stock Movements Table --}}
-    <section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
-        <div class="border-b border-line p-5 sm:p-6">
-            <h2 class="text-base sm:text-lg font-bold text-ink">Recent stock movements</h2>
-            <p class="text-xs text-muted">Chronological ledger of issues, sales deductions, returns, and adjustments.</p>
-        </div>
-        <div class="overflow-x-auto">
-            <table class="min-w-full text-left text-sm">
-                <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">
-                    <tr>
-                        <th class="px-5 py-3">Date</th>
-                        <th class="px-4 py-3">Product</th>
-                        <th class="px-4 py-3">Movement</th>
-                        <th class="px-4 py-3 text-right">Quantity</th>
-                        <th class="px-4 py-3">Location</th>
-                        <th class="px-5 py-3">Reference / Note</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-line">
-                    @forelse($stockMovements as $movement)
-                        <tr class="hover:bg-soft/40 transition-colors">
-                            <td class="whitespace-nowrap px-5 py-3.5 text-xs text-muted tabular-nums">{{ $movement->movement_date?->format('d/m/Y H:i') }}</td>
-                            <td class="px-4 py-3.5 font-medium text-ink">{{ $movement->unit?->product?->name }}</td>
-                            <td class="px-4 py-3.5">
-                                <span class="inline-flex items-center rounded-full bg-soft px-2.5 py-0.5 text-xs font-semibold text-ink">
-                                    {{ ucfirst(str_replace('_', ' ', $movement->type)) }}
-                                </span>
-                            </td>
-                            <td class="px-4 py-3.5 text-right font-bold tabular-nums {{ $movement->quantity > 0 ? 'text-success' : 'text-danger' }}">
-                                {{ $movement->quantity > 0 ? '+' : '' }}{{ $movement->quantity }}
-                            </td>
-                            <td class="px-4 py-3.5 text-muted">{{ $movement->location?->name ?? 'Representative stock' }}</td>
-                            <td class="px-5 py-3.5 text-xs text-muted">{{ $movement->issue_reference ?? $movement->reference?->invoice_no ?? $movement->reference?->return_no ?? $movement->note ?? '—' }}</td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="6" class="px-5 py-10 text-center">
-                                <x-empty-state message="No stock movements recorded." />
-                            </td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    </section>
+    @include('dsr.partials.stock-movements-table', [
+        'movementTimeline' => $movementTimeline ?? collect(),
+        'title' => 'Recent stock movements',
+        'subtitle' => 'Live movement tracking from source to destination across incoming transfers, warehouse issues, field sales, returns, and adjustments.',
+    ])
 </div>

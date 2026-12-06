@@ -8,8 +8,10 @@
     $repType = strtoupper($dsr->representative_type ?? 'dsr');
     $stockByUnit = $stock->pluck('quantity', 'unit_id')->all();
     $canSale = auth()->user()->can('dsr-sales.manage');
-    $canIssueStock = $dsr->isDsr() && auth()->user()->can('dsr-stock.manage');
-    $defaultTab = $canSale ? 'sale' : ($canIssueStock ? 'stock' : 'ledger');
+    $canIssueStock = ($dsr->isDsr() || $dsr->isSr()) && auth()->user()->can('dsr-stock.manage');
+    $canHandStock = $dsr->isDsr() || $dsr->isSr();
+    $canDeposit = ($dsr->isDsr() || $dsr->isSr()) && (auth()->user()->can('dsr-deposits.submit') || auth()->user()->can('dsr-settlements.manage'));
+    $defaultTab = $canSale ? 'sale' : ($canIssueStock ? 'stock' : ($canHandStock ? 'hand_stock' : 'ledger'));
 @endphp
 <div class="space-y-6"
      x-data="{
@@ -17,6 +19,7 @@
         init() {
             const hash = window.location.hash;
             if (hash === '#stock-actions') this.activeTab = 'stock';
+            else if (hash === '#hand-stock') this.activeTab = 'hand_stock';
             else if (hash === '#retailer-onboarding') this.activeTab = 'retailer';
             else if (hash === '#cash-actions') this.activeTab = 'deposit';
         }
@@ -113,7 +116,7 @@
     <div class="grid gap-6 lg:grid-cols-12 items-start">
         {{-- Left Column: Action Workspace Tabs --}}
         <div class="lg:col-span-8 space-y-5">
-            @if($canSale || $canIssueStock)
+            @if($canSale || $canIssueStock || $canHandStock || $canDeposit)
                 {{-- Workspace Tab Bar --}}
                 <div class="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-line bg-surface p-2.5 shadow-card">
                     <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Workspace actions">
@@ -137,15 +140,26 @@
                                 <span>New Retailer</span>
                             </button>
                         @endif
+                        @if($canHandStock)
+                            <button type="button" @click="activeTab = 'hand_stock'"
+                                    :class="activeTab === 'hand_stock' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:bg-soft hover:text-ink'"
+                                    class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer">
+                                <x-icon name="box" class="size-4" />
+                                <span>Hand Stock</span>
+                                @if(($incomingTransfers ?? collect())->isNotEmpty())
+                                    <span class="rounded-full bg-warning/20 px-1.5 py-0.5 text-[10px] font-bold text-warning tabular-nums leading-none">{{ $incomingTransfers->count() }}</span>
+                                @endif
+                            </button>
+                        @endif
                         @if($canIssueStock)
                             <button type="button" @click="activeTab = 'stock'"
                                     :class="activeTab === 'stock' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:bg-soft hover:text-ink'"
                                     class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer">
-                                <x-icon name="box" class="size-4" />
+                                <x-icon name="truck" class="size-4" />
                                 <span>Issue Stock</span>
                             </button>
                         @endif
-                        @if($canSale && ($dsr->isDsr() || $dsr->isSr()))
+                        @if($canDeposit)
                             <button type="button" @click="activeTab = 'deposit'"
                                     :class="activeTab === 'deposit' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:bg-soft hover:text-ink'"
                                     class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer">
@@ -169,7 +183,7 @@
                     <div x-show="activeTab === 'sale'" x-cloak>
                         <form method="POST" action="{{ route('dsrs.sales.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5"
                               x-data="dsrSaleForm(@js($units->mapWithKeys(fn ($unit) => [$unit->id => $unit->representative_available ?? 0])->all()))"
-                              x-init="selectedCustomerId = null; provisionalCustomers = @js($customers->filter(fn($c) => $c->is_provisional)->pluck('id')->toArray())">
+                              x-init="selectedCustomerId = @js((string) old('customer_id', request('customer_id', ''))); provisionalCustomers = @js($customers->filter(fn($c) => $c->is_provisional)->pluck('id')->toArray())">
                             @csrf
                             <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
                             <input type="hidden" name="invoice_date" value="{{ now()->format('Y-m-d H:i') }}">
@@ -198,9 +212,14 @@
                                     <select name="customer_id" x-model="selectedCustomerId" required :disabled="!@js($canOperate ?? true)" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all disabled:opacity-60">
                                         <option value="">Select retailer</option>
                                         @foreach($customers as $customer)
-                                            <option value="{{ $customer->id }}">{{ $customer->name }}{{ $customer->is_provisional ? ' (Provisional — full payment required)' : '' }}</option>
+                                            <option value="{{ $customer->id }}" @selected((string) old('customer_id', request('customer_id', '')) === (string) $customer->id)>{{ $customer->name }}{{ $customer->is_provisional ? ' (Provisional — full payment required)' : '' }}</option>
                                         @endforeach
                                     </select>
+                                    @if($customers->isEmpty())
+                                        <p class="mt-2 text-xs text-muted">
+                                            No retailers in your scope yet. Use <button type="button" @click="activeTab = 'retailer'" class="font-semibold text-brand-500 hover:underline cursor-pointer">New Retailer</button> to add one or ask admin to assign retailers to your profile.
+                                        </p>
+                                    @endif
                                     <div x-show="selectedCustomerId && provisionalCustomers.includes(Number(selectedCustomerId))" x-cloak
                                          class="mt-2.5 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-xs sm:text-sm text-warning">
                                         <strong>Provisional Retailer:</strong> This is the retailer's first transaction. <strong>Full payment is required.</strong> Admin verification must be completed before extending credit on future sales.
@@ -295,7 +314,8 @@
 
                     {{-- Tab 2: Record Collection --}}
                     <div x-show="activeTab === 'collection'" x-cloak>
-                        <form method="POST" action="{{ route('dsrs.collections.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5" x-data="dsrCollectionForm()">
+                        <form method="POST" action="{{ route('dsrs.collections.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5"
+                              x-data="{ ...dsrCollectionForm(), selectedCustomerId: @js((string) old('customer_id', request('customer_id', ''))) }">
                             @csrf
                             <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
                             <input type="hidden" name="collection_date" value="{{ now()->format('Y-m-d H:i') }}">
@@ -320,10 +340,10 @@
                                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                                     Retailer <span class="text-danger">*</span>
                                 </label>
-                                <select name="customer_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
+                                <select name="customer_id" x-model="selectedCustomerId" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
                                     <option value="">Select retailer</option>
                                     @foreach($customers as $customer)
-                                        <option value="{{ $customer->id }}">{{ $customer->name }}</option>
+                                        <option value="{{ $customer->id }}" @selected((string) old('customer_id', request('customer_id', '')) === (string) $customer->id)>{{ $customer->name }}</option>
                                     @endforeach
                                 </select>
                             </div>
@@ -344,7 +364,12 @@
                                             <select class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20" :name="`allocations[${index}][sales_invoice_id]`" required>
                                                 <option value="">Select outstanding invoice</option>
                                                 @foreach($collectionInvoices as $invoice)
-                                                    <option value="{{ $invoice->id }}">{{ $invoice->invoice_no }} — {{ $invoice->customer?->name }} — {{ number_format((float) $invoice->due_amount, 2) }} due</option>
+                                                    <option value="{{ $invoice->id }}"
+                                                            data-customer-id="{{ $invoice->customer_id }}"
+                                                            x-show="!selectedCustomerId || Number($el.dataset.customerId) === Number(selectedCustomerId)"
+                                                            :disabled="Boolean(selectedCustomerId) && Number($el.dataset.customerId) !== Number(selectedCustomerId)">
+                                                        {{ $invoice->invoice_no }} — {{ $invoice->customer?->name }} — {{ number_format((float) $invoice->due_amount, 2) }} due
+                                                    </option>
                                                 @endforeach
                                             </select>
                                         </div>
@@ -359,7 +384,7 @@
                                 </template>
                             </div>
 
-                            <div class="grid gap-4 sm:grid-cols-2">
+                            <div class="grid gap-4 sm:grid-cols-3">
                                 <div>
                                     <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                                         Total Collection (৳) <span class="text-danger">*</span>
@@ -381,16 +406,6 @@
                                         Payment Reference
                                     </label>
                                     <input name="reference_no" placeholder="Receipt or transaction ref" class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                                        Location <span class="text-danger">*</span>
-                                    </label>
-                                    <select name="location_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
-                                        @foreach($locations as $location)
-                                            <option value="{{ $location->id }}">{{ $location->name }}</option>
-                                        @endforeach
-                                    </select>
                                 </div>
                             </div>
 
@@ -526,8 +541,103 @@
                     </div>
                 @endif
 
+                {{-- Tab: Hand Stock & Live Tracking --}}
+                @if($canHandStock)
+                    <div x-show="activeTab === 'hand_stock'" x-cloak class="space-y-5">
+                        <div class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5">
+                            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+                                <div class="flex items-center gap-3">
+                                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                                        <x-icon name="box" class="size-5" />
+                                    </div>
+                                    <div>
+                                        <h2 class="text-base sm:text-lg font-bold text-ink">{{ $dsr->isDsr() ? 'DSR Hand Stock' : 'SR Assigned Stock' }}</h2>
+                                        <p class="text-xs text-muted">Current held inventory, incoming transfers, and return requests.</p>
+                                    </div>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    @if(($incomingTransfers ?? collect())->isNotEmpty())
+                                        <a href="{{ route('dsrs.stock-transfers', $dsr) }}"
+                                           class="inline-flex items-center gap-1.5 rounded-xl bg-warning/15 px-3 py-1.5 text-xs font-bold text-warning ring-1 ring-warning/25 hover:bg-warning/25 transition-colors">
+                                            <x-icon name="truck" class="size-3.5" />
+                                            <span>{{ $incomingTransfers->count() }} incoming to accept</span>
+                                        </a>
+                                    @endif
+                                    <a href="{{ route('dsrs.stock', $dsr) }}" class="inline-flex items-center gap-1 text-xs font-semibold text-brand-500 hover:text-brand-600">
+                                        <span>Open full hand stock</span>
+                                        <x-icon name="arrow-up-right" class="size-3.5" />
+                                    </a>
+                                </div>
+                            </div>
+
+                            <div class="divide-y divide-line text-sm">
+                                @forelse($stock as $row)
+                                    <div class="py-2.5 space-y-1">
+                                        <div class="flex items-center justify-between gap-3">
+                                            <div class="min-w-0">
+                                                <p class="truncate font-semibold text-ink">{{ $row->unit?->displayName() ?? $row->unit?->product?->displayName() ?? $row->unit?->product?->name }}</p>
+                                                <p class="text-xs text-muted tabular-nums">Unit #{{ $row->unit_id }} · Value: @bdt((float) ($row->value ?? 0))</p>
+                                            </div>
+                                            <span class="inline-flex items-center rounded-xl bg-soft px-3 py-1 text-xs font-bold text-ink tabular-nums">
+                                                {{ number_format((int) $row->quantity) }} {{ $row->unit?->unit ?? 'Pcs' }}
+                                            </span>
+                                        </div>
+                                        @if(($row->held_imeis ?? collect())->isNotEmpty())
+                                            <p class="text-[11px] text-muted tabular-nums">
+                                                IMEIs: {{ $row->held_imeis->map(fn ($pu) => $pu->imei_1 ?: $pu->imei_2)->filter()->implode(', ') }}
+                                            </p>
+                                        @endif
+                                    </div>
+                                @empty
+                                    <p class="py-6 text-center text-xs text-muted">No hand stock currently held.</p>
+                                @endforelse
+                            </div>
+
+                            @if((auth()->id() === $dsr->user_id || auth()->user()->can('dsr-stock.manage')) && $stock->isNotEmpty())
+                                <form method="POST" action="{{ route('dsrs.stock-returns.store', $dsr) }}" class="space-y-4 rounded-2xl border border-warning/30 bg-warning/5 p-4" x-data="dsrIssueForm()">
+                                    @csrf
+                                    <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div>
+                                            <h3 class="text-sm font-bold text-ink">Request return to Main Warehouse</h3>
+                                            <p class="text-xs text-muted">Stock stays on your ledger until warehouse confirms physical receipt.</p>
+                                        </div>
+                                        <button type="button" @click="add()" class="inline-flex items-center gap-1 rounded-xl border border-warning/40 bg-surface px-2.5 py-1.5 text-xs font-bold text-warning hover:bg-warning/10 cursor-pointer">
+                                            <x-icon name="plus" class="size-3.5" />
+                                            <span>Add line</span>
+                                        </button>
+                                    </div>
+
+                                    <div class="space-y-2.5">
+                                        <template x-for="(item, index) in items" :key="item.key">
+                                            <div class="grid gap-2.5 sm:grid-cols-[1fr_130px_auto] items-end">
+                                                <select :name="`items[${index}][unit_id]`" required class="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden">
+                                                    <option value="">Select held product</option>
+                                                    @foreach($stock as $row)
+                                                        <option value="{{ $row->unit_id }}">{{ $row->unit?->product?->name }} · {{ $row->quantity }} held</option>
+                                                    @endforeach
+                                                </select>
+                                                <input :name="`items[${index}][quantity]`" type="number" min="1" required placeholder="Qty" class="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink shadow-2xs tabular-nums focus:border-brand-500 focus:outline-hidden">
+                                                <button type="button" x-show="items.length > 1" @click="remove(index)" class="rounded-xl px-2.5 py-2 text-xs font-semibold text-danger hover:bg-danger/10 cursor-pointer">Remove</button>
+                                            </div>
+                                        </template>
+                                    </div>
+
+                                    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                        <input name="note" placeholder="Optional return note for warehouse" class="w-full sm:flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-brand-500 focus:outline-hidden">
+                                        <button type="submit" :disabled="!@js($canOperate ?? true)" class="btn-scale inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-4 py-2 text-xs font-bold text-on-brand shadow-sm hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50">
+                                            <x-icon name="check" class="size-3.5" />
+                                            <span>Submit return request</span>
+                                        </button>
+                                    </div>
+                                </form>
+                            @endif
+                        </div>
+                    </div>
+                @endif
+
                 {{-- Tab 5: Submit Office Deposit --}}
-                @if($canSale && ($dsr->isDsr() || $dsr->isSr()))
+                @if($canDeposit)
                     <div x-show="activeTab === 'deposit'" x-cloak>
                         <form id="cash-actions" method="POST" action="{{ route('dsrs.deposits.store', $dsr) }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6 space-y-5">
                             @csrf
@@ -598,7 +708,7 @@
         </div>
 
         {{-- Right Column: Live Hand Stock & Recent Deposits Summary --}}
-        <div class="{{ ($canSale || $canIssueStock) ? 'lg:col-span-4' : 'lg:col-span-12' }} space-y-6">
+        <div class="{{ ($canSale || $canIssueStock || $canHandStock || $canDeposit) ? 'lg:col-span-4' : 'lg:col-span-12' }} space-y-6">
             <section id="stock-actions" class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
                 <div class="flex items-center justify-between gap-2 border-b border-line pb-4">
                     <div class="flex items-center gap-3">
@@ -618,19 +728,24 @@
                 <div class="mt-4 divide-y divide-line text-sm max-h-72 overflow-y-auto custom-scrollbar">
                     @forelse($stock as $row)
                         <div class="flex items-center justify-between gap-3 py-2.5">
-                            <span class="truncate font-medium text-ink">{{ $row->unit?->product?->name }}</span>
-                            <strong class="rounded-lg bg-soft px-2.5 py-0.5 text-xs font-bold text-ink tabular-nums">{{ number_format((int) $row->quantity) }}</strong>
+                            <span class="truncate font-medium text-ink">{{ $row->unit?->displayName() ?? $row->unit?->product?->name }}</span>
+                            <strong class="rounded-lg bg-soft px-2.5 py-0.5 text-xs font-bold text-ink tabular-nums">{{ number_format((int) $row->quantity) }} {{ $row->unit?->unit ?? 'Pcs' }}</strong>
                         </div>
                     @empty
                         <p class="py-6 text-center text-xs text-muted">No hand stock currently held.</p>
                     @endforelse
                 </div>
+                @if($canHandStock)
+                    <div class="mt-3 border-t border-line pt-3 text-right">
+                        <a href="{{ route('dsrs.stock', $dsr) }}" class="text-xs font-semibold text-brand-500 hover:text-brand-600">Open Hand Stock &rarr;</a>
+                    </div>
+                @endif
             </section>
 
             <section class="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
                 <div class="flex items-center justify-between gap-2 border-b border-line pb-3">
                     <h2 class="text-base font-bold text-ink">Recent deposits</h2>
-                    @if($dsr->isDsr())
+                    @if($dsr->isDsr() || $dsr->isSr())
                         <a href="{{ route('dsrs.deposits', $dsr) }}" class="text-xs font-semibold text-brand-500 hover:text-brand-600">Manage &rarr;</a>
                     @endif
                 </div>
@@ -772,52 +887,10 @@
     </section>
 
     {{-- Stock Movement History --}}
-    <section class="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
-        <div class="border-b border-line p-5 sm:p-6">
-            <h2 class="text-base sm:text-lg font-bold text-ink">Stock movement history</h2>
-            <p class="text-xs text-muted">Latest inventory changes on this representative’s hand-stock ledger.</p>
-        </div>
-        <div class="overflow-x-auto">
-            <table class="min-w-full text-left text-sm">
-                <thead class="border-b border-line bg-soft/60 text-[11px] font-bold uppercase tracking-wider text-muted">
-                    <tr>
-                        <th class="px-5 py-3">Date</th>
-                        <th class="px-4 py-3">Product</th>
-                        <th class="px-4 py-3">Movement</th>
-                        <th class="px-4 py-3 text-right">Quantity</th>
-                        <th class="px-5 py-3 text-right">Value</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-line">
-                    @forelse($stockMovements as $movement)
-                        <tr class="hover:bg-soft/40 transition-colors">
-                            <td class="px-5 py-3.5 text-muted tabular-nums">{{ $movement->movement_date?->format('d/m/Y H:i') }}</td>
-                            <td class="px-4 py-3.5 font-medium text-ink">{{ $movement->unit?->product?->name }}</td>
-                            <td class="px-4 py-3.5">
-                                @php
-                                    $typeLabel = ucfirst(str_replace('_', ' ', $movement->type));
-                                    $typeClass = match ($movement->type) {
-                                        'issue' => 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20',
-                                        'sale' => 'bg-success/10 text-success ring-1 ring-success/20',
-                                        'return', 'sale_return' => 'bg-soft text-ink ring-1 ring-line',
-                                        'damaged' => 'bg-danger/10 text-danger ring-1 ring-danger/20',
-                                        'adjustment' => 'bg-warning/10 text-warning ring-1 ring-warning/20',
-                                        default => 'bg-soft text-muted ring-1 ring-line',
-                                    };
-                                @endphp
-                                <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $typeClass }}">{{ $typeLabel }}</span>
-                            </td>
-                            <td class="px-4 py-3.5 text-right font-bold tabular-nums {{ $movement->quantity > 0 ? 'text-success' : 'text-danger' }}">{{ $movement->quantity > 0 ? '+' : '' }}{{ $movement->quantity }}</td>
-                            <td class="px-5 py-3.5 text-right font-semibold text-ink tabular-nums">@bdt(abs((float) $movement->quantity * (float) $movement->unit_value))</td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="5" class="px-5 py-10 text-center"><x-empty-state message="No stock movements recorded." /></td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    </section>
+    @include('dsr.partials.stock-movements-table', [
+        'movementTimeline' => $movementTimeline ?? collect(),
+        'title' => 'Stock movement history',
+        'subtitle' => 'Full source-to-destination tracking across incoming transfers, warehouse issues, field sales, returns, and adjustments.',
+    ])
 </div>
 @endsection

@@ -24,7 +24,7 @@
                                 {{ $transfer->fromLocation?->name ?? '—' }}
                                 @break
                             @case('to_location')
-                                {{ $transfer->toLocation?->name ?? '—' }}
+                                {{ $transfer->recipientName() }}
                                 @break
                             @case('status')
                                 {{ $transfer->status->label() }}

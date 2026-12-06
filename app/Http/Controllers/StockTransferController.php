@@ -67,7 +67,7 @@ class StockTransferController extends Controller
         $direction = $request->string('direction')->toString() === 'asc' ? 'asc' : 'desc';
 
         $query = StockTransfer::query()
-            ->with(['fromLocation', 'toLocation', 'parentRequest'])
+            ->with(['fromLocation', 'toLocation', 'toDsrProfile.user', 'parentRequest'])
             ->withCount(['items', 'dispatches'])
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()));
 
@@ -119,9 +119,7 @@ class StockTransferController extends Controller
         $statuses = collect(StockTransferStatus::options())
             ->only(collect(StockTransferStatus::creatable())->map(fn (StockTransferStatus $status) => $status->value)->all());
 
-        if (! $request->filled('to_location_id')) {
-            $statuses->forget(StockTransferStatus::InTransit->value);
-        } else {
+        if ($request->filled('to_location_id')) {
             $statuses[StockTransferStatus::InTransit->value] = 'In Transit (auto-dispatch shortcut)';
         }
 
@@ -399,9 +397,20 @@ class StockTransferController extends Controller
             sprintf(
                 'Items from %s are now in transit to %s.',
                 $stockTransfer->fromLocation?->name ?? 'Source location',
-                $stockTransfer->toLocation?->name ?? 'Destination location'
+                $stockTransfer->recipientName()
             ),
             'info'
+        );
+
+        $this->notifyReceivers(
+            $stockTransfer,
+            "Stock transfer '{$stockTransfer->reference_no}' dispatched (In Transit).",
+            sprintf(
+                'Items from %s are on the way to %s. Please confirm receipt once items arrive.',
+                $stockTransfer->fromLocation?->name ?? 'Source location',
+                $stockTransfer->recipientName()
+            ),
+            'warning'
         );
 
         return redirect()->route('stock-transfers.index')
@@ -613,6 +622,19 @@ class StockTransferController extends Controller
                 ->where('user_id', Auth::id())
                 ->first()
             : null;
+
+        if ($recipientProfile !== null && $recipientProfile->user !== null) {
+            NotificationService::notify(
+                $recipientProfile->user,
+                "Incoming stock '{$stockTransfer->reference_no}' received.",
+                sprintf(
+                    'Received from %s into your hand-stock ledger.',
+                    $stockTransfer->fromLocation?->name ?? 'Main Warehouse'
+                ),
+                route('dsrs.stock', $recipientProfile),
+                'success'
+            );
+        }
 
         if ($recipientProfile !== null) {
             return redirect()->route('dsrs.stock-transfers', $recipientProfile)
@@ -850,7 +872,7 @@ class StockTransferController extends Controller
             sprintf(
                 'Your transfer %s → %s was rejected by %s. Any dispatched stock has been returned.',
                 $stockTransfer->fromLocation?->name ?? 'Unknown location',
-                $stockTransfer->toLocation?->name ?? 'Unknown location',
+                $stockTransfer->recipientName(),
                 Auth::user()?->name ?? 'the receiving manager'
             ),
             'error'
@@ -925,7 +947,7 @@ class StockTransferController extends Controller
             sprintf(
                 'The transfer %s → %s was cancelled by %s.',
                 $stockTransfer->fromLocation?->name ?? 'Unknown location',
-                $stockTransfer->toLocation?->name ?? 'Unknown location',
+                $stockTransfer->recipientName(),
                 Auth::user()?->name ?? 'the sending manager'
             ),
             'info'
@@ -1232,19 +1254,37 @@ class StockTransferController extends Controller
             ? (clone $transferableUnits)->select('product_id')->distinct()->limit(300)->pluck('product_id')
             : $matchingProductIds;
 
+        $words = $term === '' ? [] : array_values(array_filter(preg_split('/\s+/', $term) ?: []));
+
         $stockUnits = Unit::query()
             ->with(['product.brand'])
-            ->where(function (Builder $query) use ($availableQuantities, $availableProductIds, $matchingProductIds, $term): void {
+            ->where(function (Builder $query) use ($availableQuantities, $availableProductIds): void {
                 $query->whereIn('id', array_keys($availableQuantities))
                     ->orWhereIn('product_id', $availableProductIds);
+            })
+            ->when($term !== '', function (Builder $query) use ($term, $words, $matchingProductIds): void {
+                $query->where(function (Builder $products) use ($term, $words, $matchingProductIds): void {
+                    $products
+                        ->whereHas('product', fn (Builder $product) => $product->where(function (Builder $inner) use ($term, $words): void {
+                            $inner->search($term);
 
-                if ($term !== '') {
-                    $query->where(function (Builder $products) use ($term, $matchingProductIds): void {
-                        $products
-                            ->whereHas('product', fn (Builder $product) => $product->search($term))
-                            ->orWhereIn('product_id', $matchingProductIds);
-                    });
-                }
+                            if (count($words) > 1) {
+                                $inner->orWhere(function (Builder $multiWord) use ($words): void {
+                                    foreach ($words as $word) {
+                                        $multiWord->where(fn (Builder $fields) => $fields
+                                            ->where('name', 'like', "%{$word}%")
+                                            ->orWhere('model', 'like', "%{$word}%")
+                                            ->orWhere('storage', 'like', "%{$word}%")
+                                            ->orWhere('color', 'like', "%{$word}%")
+                                            ->orWhere('barcode', 'like', "%{$word}%")
+                                            ->orWhere('product_id', 'like', "%{$word}%")
+                                            ->orWhereHas('brand', fn (Builder $brand) => $brand->where('name', 'like', "%{$word}%")));
+                                    }
+                                });
+                            }
+                        }))
+                        ->orWhereIn('product_id', $matchingProductIds);
+                });
             })
             ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
             ->orderBy('units.id')
@@ -1409,7 +1449,7 @@ class StockTransferController extends Controller
         }
 
         $transfers = StockTransfer::query()
-            ->with(['fromLocation', 'toLocation'])
+            ->with(['fromLocation', 'toLocation', 'toDsrProfile.user'])
             ->when($search !== '', fn ($q) => $q->search($search))
             ->orderBy('transfer_date', 'desc')
             ->get();
@@ -1775,12 +1815,30 @@ class StockTransferController extends Controller
      */
     private function notifyReceivers(StockTransfer $transfer, string $title, string $body, string $type): void
     {
+        if ($transfer->isRepresentativeTransfer()) {
+            $transfer->loadMissing('toDsrProfile.user');
+            $repUser = $transfer->toDsrProfile?->user;
+
+            if ($repUser !== null && $repUser->isActive()) {
+                NotificationService::notify(
+                    $repUser,
+                    $title,
+                    $body,
+                    route('stock-transfers.show', $transfer),
+                    $type
+                );
+            }
+
+            return;
+        }
+
         NotificationService::notifyMany(
             PurchaseApprovalNotifier::managersFor($transfer->to_location_id),
             $title,
             $body,
             route('stock-transfers.show', $transfer),
-            $type
+            $type,
+            $transfer->to_location_id
         );
     }
 
@@ -1808,7 +1866,7 @@ class StockTransferController extends Controller
                 sprintf(
                     'The transfer %s → %s is on the way and awaits your receipt sign-off.',
                     $transfer->fromLocation?->name ?? 'Unknown location',
-                    $transfer->toLocation?->name ?? 'Unknown location'
+                    $transfer->recipientName()
                 ),
                 'warning'
             );
@@ -1821,7 +1879,7 @@ class StockTransferController extends Controller
                 sprintf(
                     'The transfer %s → %s was cancelled by %s.',
                     $transfer->fromLocation?->name ?? 'Unknown location',
-                    $transfer->toLocation?->name ?? 'Unknown location',
+                    $transfer->recipientName(),
                     Auth::user()?->name ?? 'the sending manager'
                 ),
                 'info'

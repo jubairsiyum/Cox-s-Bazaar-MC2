@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\AccountEntryStatus;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
+use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
 use App\Models\AccountTransfer;
@@ -16,16 +17,21 @@ use App\Models\DsrProfile;
 use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
 use App\Models\DsrStockReturn;
+use App\Models\DsrStockReturnItem;
 use App\Models\Location;
 use App\Models\ProductUnit;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
 use App\Models\StockTransfer;
+use App\Models\StockTransferItem;
 use App\Models\Unit;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -48,13 +54,48 @@ class DsrOperationsService
      */
     public function currentStock(DsrProfile $profile): Collection
     {
-        return DsrStockMovement::query()
+        $stock = DsrStockMovement::query()
             ->where('dsr_profile_id', $profile->id)
             ->with('unit.product')
             ->selectRaw('unit_id, SUM(quantity) as quantity, SUM(quantity * unit_value) as value')
             ->groupBy('unit_id')
             ->havingRaw('SUM(quantity) > 0')
             ->get();
+
+        if ($stock->isEmpty()) {
+            return $stock;
+        }
+
+        $productIds = $stock->map(fn (DsrStockMovement $row): ?int => $row->unit?->product_id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        $heldUnitsByProduct = $productIds->isEmpty()
+            ? collect()
+            : ProductUnit::query()
+                ->whereNull('location_id')
+                ->where('status', ProductUnitStatus::InStock->value)
+                ->whereIn('product_id', $productIds)
+                ->whereHas('transferItems.transfer', function ($query) use ($profile): void {
+                    $query->where('to_dsr_profile_id', $profile->id)
+                        ->where('status', StockTransferStatus::Received);
+                })
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('product_id');
+
+        $stock->each(function (DsrStockMovement $row) use ($heldUnitsByProduct): void {
+            $productId = $row->unit?->product_id;
+            $imeis = $productId === null
+                ? collect()
+                : $heldUnitsByProduct->get($productId, collect())
+                    ->take((int) $row->quantity)
+                    ->values();
+            $row->setAttribute('held_imeis', $imeis);
+        });
+
+        return $stock;
     }
 
     /**
@@ -66,10 +107,332 @@ class DsrOperationsService
     {
         return DsrStockMovement::query()
             ->where('dsr_profile_id', $profile->id)
-            ->with(['unit.product', 'location', 'reference'])
+            ->with([
+                'unit.product',
+                'location',
+                'reference' => function (MorphTo $morphTo): void {
+                    $morphTo->morphWith([
+                        StockTransfer::class => ['fromLocation', 'toDsrProfile.user', 'items.productUnits'],
+                        SalesInvoice::class => ['customer'],
+                        DsrStockReturn::class => ['location'],
+                        SalesReturn::class => ['customer'],
+                    ]);
+                },
+            ])
             ->latest('movement_date')
+            ->latest('id')
             ->limit($limit)
             ->get();
+    }
+
+    /**
+     * Build a dynamic timeline of stock movements for Hand Stock & My Workspace,
+     * including open incoming transfers, pending return requests, and posted
+     * ledger movements with explicit source -> destination tracking and live statuses.
+     *
+     * @return SupportCollection<int, array<string, mixed>>
+     */
+    public function presentStockMovementTimeline(DsrProfile $profile, ?User $viewer = null, int $limit = 30): SupportCollection
+    {
+        $repHolder = $this->representativeHolderLabel($profile);
+
+        $openTransfers = StockTransfer::query()
+            ->where('to_dsr_profile_id', $profile->id)
+            ->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])
+            ->with(['fromLocation', 'toDsrProfile.user', 'items.unit.product', 'items.productUnits'])
+            ->latest('transfer_date')
+            ->limit($limit)
+            ->get()
+            ->flatMap(fn (StockTransfer $transfer): SupportCollection => $transfer->items->map(
+                fn (StockTransferItem $item): array => $this->formatOpenTransferItemEntry($profile, $transfer, $item, $repHolder, $viewer)
+            ));
+
+        $pendingReturns = $profile->stockReturns()
+            ->where('status', 'pending')
+            ->with(['location', 'items.unit.product'])
+            ->latest('requested_at')
+            ->limit($limit)
+            ->get()
+            ->flatMap(fn (DsrStockReturn $stockReturn): SupportCollection => $stockReturn->items->map(
+                fn (DsrStockReturnItem $item): array => $this->formatPendingReturnItemEntry($profile, $stockReturn, $item, $repHolder)
+            ));
+
+        $ledgerRows = $this->recentStockMovements($profile, $limit)->map(
+            fn (DsrStockMovement $movement): array => $this->formatMovementEntry($profile, $movement, $repHolder, $viewer)
+        );
+
+        return $openTransfers
+            ->concat($pendingReturns)
+            ->concat($ledgerRows)
+            ->sortByDesc('sort_at')
+            ->take($limit)
+            ->values();
+    }
+
+    /**
+     * Resolve one scoped single-product movement entry for printing with IMEIs.
+     *
+     * @return array<string, mixed>
+     */
+    public function findPrintableStockMovement(DsrProfile $profile, string $kind, int $entryId, ?User $viewer = null): array
+    {
+        $repHolder = $this->representativeHolderLabel($profile);
+
+        if ($kind === 'transfer_item') {
+            $item = StockTransferItem::query()
+                ->whereKey($entryId)
+                ->whereHas('transfer', fn ($query) => $query->where('to_dsr_profile_id', $profile->id))
+                ->with(['transfer.fromLocation', 'transfer.toDsrProfile.user', 'unit.product', 'productUnits'])
+                ->firstOrFail();
+
+            return $this->formatOpenTransferItemEntry($profile, $item->transfer, $item, $repHolder, $viewer);
+        }
+
+        if ($kind === 'return_item') {
+            $item = DsrStockReturnItem::query()
+                ->whereKey($entryId)
+                ->whereHas('stockReturn', fn ($query) => $query->where('dsr_profile_id', $profile->id))
+                ->with(['stockReturn.location', 'unit.product'])
+                ->firstOrFail();
+
+            return $this->formatPendingReturnItemEntry($profile, $item->stockReturn, $item, $repHolder);
+        }
+
+        $movement = DsrStockMovement::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->whereKey($entryId)
+            ->with([
+                'unit.product',
+                'location',
+                'reference' => function (MorphTo $morphTo): void {
+                    $morphTo->morphWith([
+                        StockTransfer::class => ['fromLocation', 'toDsrProfile.user', 'items.productUnits'],
+                        SalesInvoice::class => ['customer'],
+                        DsrStockReturn::class => ['location'],
+                        SalesReturn::class => ['customer'],
+                    ]);
+                },
+            ])
+            ->firstOrFail();
+
+        return $this->formatMovementEntry($profile, $movement, $repHolder, $viewer);
+    }
+
+    private function representativeHolderLabel(DsrProfile $profile): string
+    {
+        $profile->loadMissing('user');
+        $repType = strtoupper($profile->representative_type ?? 'dsr');
+
+        return "{$repType} {$profile->dsr_no}".($profile->user?->name ? " ({$profile->user->name})" : '');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatOpenTransferItemEntry(
+        DsrProfile $profile,
+        StockTransfer $transfer,
+        StockTransferItem $item,
+        string $repHolder,
+        ?User $viewer,
+    ): array {
+        $displayStatus = $transfer->displayStatusFor($viewer);
+        $qty = $item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity;
+
+        return [
+            'sort_at' => $transfer->transfer_date?->getTimestamp() ?? 0,
+            'date' => $transfer->transfer_date,
+            'product_name' => $item->unit?->displayName() ?? $item->unit?->product?->displayName() ?? 'Product',
+            'unit_label' => $item->unit?->unit ?? 'Pcs',
+            'unit_value' => round((float) $item->unit_price, 2),
+            'movement_label' => 'Incoming Transfer',
+            'movement_tone' => 'warning',
+            'from_location' => $transfer->fromLocation?->name ?? 'Main Warehouse',
+            'to_location' => $repHolder,
+            'quantity' => $qty,
+            'value' => round($qty * (float) $item->unit_price, 2),
+            'status_value' => $displayStatus['value'],
+            'status_label' => $displayStatus['label'],
+            'reference' => $transfer->reference_no,
+            'reference_url' => route('stock-transfers.show', $transfer),
+            'print_url' => route('dsrs.stock-movements.print', ['dsr' => $profile, 'kind' => 'transfer_item', 'entry' => $item->id]),
+            'imeis' => $this->extractProductUnitImeis($item->productUnits),
+            'note' => $transfer->additional_notes ?: 'Awaiting representative confirmation',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatPendingReturnItemEntry(
+        DsrProfile $profile,
+        DsrStockReturn $stockReturn,
+        DsrStockReturnItem $item,
+        string $repHolder,
+    ): array {
+        $unitPrice = (float) ($item->unit?->product?->purchase_price ?? 0);
+
+        return [
+            'sort_at' => $stockReturn->requested_at?->getTimestamp() ?? 0,
+            'date' => $stockReturn->requested_at,
+            'product_name' => $item->unit?->displayName() ?? $item->unit?->product?->displayName() ?? 'Product',
+            'unit_label' => $item->unit?->unit ?? 'Pcs',
+            'unit_value' => round($unitPrice, 2),
+            'movement_label' => 'Return Request',
+            'movement_tone' => 'warning',
+            'from_location' => $repHolder,
+            'to_location' => $stockReturn->location?->name ?? 'Main Warehouse',
+            'quantity' => -abs((int) $item->quantity),
+            'value' => round(abs((int) $item->quantity) * $unitPrice, 2),
+            'status_value' => 'pending',
+            'status_label' => 'Pending Warehouse',
+            'reference' => $stockReturn->return_no,
+            'reference_url' => null,
+            'print_url' => route('dsrs.stock-movements.print', ['dsr' => $profile, 'kind' => 'return_item', 'entry' => $item->id]),
+            'imeis' => [],
+            'note' => $stockReturn->note ?: 'Awaiting warehouse confirmation',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatMovementEntry(
+        DsrProfile $profile,
+        DsrStockMovement $movement,
+        string $repHolder,
+        ?User $viewer,
+    ): array {
+        $isViewerRep = $viewer !== null && (int) $viewer->id === (int) $profile->user_id;
+        $reference = $movement->reference;
+        $fromLocation = $movement->location?->name ?? 'Main Warehouse';
+        $toLocation = $repHolder;
+        $statusValue = 'received';
+        $statusLabel = 'Received';
+        $referenceText = $movement->issue_reference ?? $movement->note ?? '—';
+        $referenceUrl = null;
+        $movementLabel = ucfirst(str_replace('_', ' ', $movement->type));
+        $movementTone = 'neutral';
+        $imeis = [];
+
+        if ($movement->type === 'issue') {
+            $movementTone = 'brand';
+            if ($reference instanceof StockTransfer) {
+                $fromLocation = $reference->fromLocation?->name ?? $fromLocation;
+                $displayStatus = $reference->displayStatusFor($viewer);
+                $statusValue = $displayStatus['value'];
+                $statusLabel = $displayStatus['label'];
+                $referenceText = $reference->reference_no;
+                $referenceUrl = route('stock-transfers.show', $reference);
+                $imeis = $this->extractProductUnitImeis(
+                    $reference->items->where('unit_id', $movement->unit_id)->flatMap->productUnits
+                );
+            } else {
+                $statusValue = $isViewerRep ? 'received' : 'delivered';
+                $statusLabel = $isViewerRep ? 'Received' : 'Delivered';
+                $referenceText = $movement->issue_reference ?? $referenceText;
+            }
+        } elseif ($movement->type === 'sale') {
+            $movementLabel = 'Field Sale';
+            $movementTone = 'success';
+            $fromLocation = $repHolder;
+            $toLocation = $reference instanceof SalesInvoice ? ($reference->customer?->name ?? 'Retailer') : 'Retailer';
+            $statusValue = 'delivered';
+            $statusLabel = 'Delivered';
+            $referenceText = $reference instanceof SalesInvoice ? $reference->invoice_no : $referenceText;
+        } elseif ($movement->type === 'return') {
+            $movementLabel = 'Stock Return';
+            $movementTone = 'neutral';
+            $fromLocation = $repHolder;
+            $toLocation = $reference instanceof DsrStockReturn
+                ? ($reference->location?->name ?? $movement->location?->name ?? 'Main Warehouse')
+                : ($movement->location?->name ?? 'Main Warehouse');
+            if ($reference instanceof DsrStockReturn) {
+                $statusValue = $reference->status === 'approved' ? 'returned' : $reference->status;
+                $statusLabel = $reference->status === 'approved' ? 'Returned' : ucfirst($reference->status);
+                $referenceText = $reference->return_no;
+            } else {
+                $statusValue = 'returned';
+                $statusLabel = 'Returned';
+            }
+        } elseif ($movement->type === 'sale_return') {
+            $movementLabel = 'Customer Return';
+            $movementTone = 'info';
+            $customerName = match (true) {
+                $reference instanceof SalesReturn => $reference->customer?->name,
+                $reference instanceof SalesInvoice => $reference->customer?->name,
+                default => null,
+            };
+            $fromLocation = $customerName ?? 'Retailer';
+            $toLocation = $repHolder;
+            $statusValue = 'restored';
+            $statusLabel = 'Restored';
+            $referenceText = match (true) {
+                $reference instanceof SalesReturn => $reference->return_no,
+                $reference instanceof SalesInvoice => $reference->invoice_no,
+                default => $referenceText,
+            };
+        } elseif ($movement->type === 'damaged') {
+            $movementLabel = 'Damaged';
+            $movementTone = 'danger';
+            $fromLocation = $repHolder;
+            $toLocation = 'Damaged / Write-off';
+            $statusValue = 'damaged';
+            $statusLabel = 'Damaged';
+        } elseif ($movement->type === 'adjustment') {
+            $movementLabel = 'Adjustment';
+            $movementTone = 'warning';
+            if ($movement->quantity > 0) {
+                $fromLocation = $movement->location?->name ?? 'Main Warehouse';
+                $toLocation = $repHolder;
+            } else {
+                $fromLocation = $repHolder;
+                $toLocation = $movement->location?->name ?? 'Main Warehouse';
+            }
+            $statusValue = 'adjusted';
+            $statusLabel = 'Adjusted';
+        }
+
+        return [
+            'sort_at' => $movement->movement_date?->getTimestamp() ?? 0,
+            'date' => $movement->movement_date,
+            'product_name' => $movement->unit?->displayName() ?? $movement->unit?->product?->displayName() ?? 'Product',
+            'unit_label' => $movement->unit?->unit ?? 'Pcs',
+            'unit_value' => round((float) $movement->unit_value, 2),
+            'movement_label' => $movementLabel,
+            'movement_tone' => $movementTone,
+            'from_location' => $fromLocation,
+            'to_location' => $toLocation,
+            'quantity' => (int) $movement->quantity,
+            'value' => round(abs((float) $movement->quantity * (float) $movement->unit_value), 2),
+            'status_value' => $statusValue,
+            'status_label' => $statusLabel,
+            'reference' => $referenceText,
+            'reference_url' => $referenceUrl,
+            'print_url' => route('dsrs.stock-movements.print', ['dsr' => $profile, 'kind' => 'movement', 'entry' => $movement->id]),
+            'imeis' => $imeis,
+            'note' => $movement->note,
+        ];
+    }
+
+    /**
+     * @param  iterable<int, ProductUnit>  $productUnits
+     * @return array<int, array{imei_1: ?string, imei_2: ?string}>
+     */
+    private function extractProductUnitImeis(iterable $productUnits): array
+    {
+        $rows = [];
+
+        foreach ($productUnits as $unit) {
+            if ($unit->imei_1 || $unit->imei_2) {
+                $rows[] = [
+                    'imei_1' => $unit->imei_1,
+                    'imei_2' => $unit->imei_2,
+                ];
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -87,8 +450,10 @@ class DsrOperationsService
         $items = $transfer->items()->with(['unit.product', 'productUnits'])->lockForUpdate()->get();
 
         foreach ($items as $item) {
-            $received = max(0, (int) ($receivedQuantities[$item->id] ?? 0));
             $dispatched = $item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity;
+            $received = array_key_exists($item->id, $receivedQuantities)
+                ? max(0, (int) $receivedQuantities[$item->id])
+                : $dispatched;
 
             if ($received > $dispatched) {
                 throw ValidationException::withMessages([
@@ -473,32 +838,19 @@ class DsrOperationsService
     }
 
     /**
-     * Validates whether a retailer is assigned to the representative.
-     *
-     * Business rules:
-     * - SR users: can work with ANY active retailer (no assignment restriction)
-     * - DSR users: only retailers with active assignment records in dsr_retailers table
-     * - Inactive retailers or customers are excluded regardless of assignment
+     * Validates whether a customer is an active retailer accessible to the representative.
+     * Route assignments are guidance only and do not restrict field sales or collections.
      *
      * @param  DsrProfile  $profile  The representative profile
      * @param  int  $customerId  The customer ID to validate
-     * @return bool True if the retailer is accessible by this representative
+     * @return bool True if the active retailer exists
      */
     public function retailerIsAssigned(DsrProfile $profile, int $customerId): bool
     {
-        $retailerQuery = Retailer::query()
+        return Retailer::query()
             ->where('customer_id', $customerId)
             ->where('status', 'active')
-            ->whereHas('customer', fn ($query) => $query->active());
-
-        // SR can work with any active retailer
-        if ($profile->isSr()) {
-            return $retailerQuery->exists();
-        }
-
-        // DSR requires explicit assignment
-        return $retailerQuery
-            ->whereHas('assignments', fn ($query) => $query->where('dsr_profile_id', $profile->id)->where('active', true))
+            ->whereHas('customer', fn ($query) => $query->active())
             ->exists();
     }
 

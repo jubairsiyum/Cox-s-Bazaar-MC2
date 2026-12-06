@@ -82,6 +82,10 @@ class NotificationService
             return $query;
         }
 
+        if ($user->isFieldRepresentative()) {
+            return $query->whereNull('data->location_id');
+        }
+
         return $query->where(function ($q) use ($user): void {
             $q->whereNull('data->location_id')
                 ->orWhere('data->location_id', BranchScope::locationId($user));

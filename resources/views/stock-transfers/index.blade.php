@@ -520,9 +520,10 @@
                                 </span>
                             </td>
                             <td x-show="columns.to_location" data-col="to_location" class="!py-3 !px-3 text-start">
-                                <span class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 max-w-[150px]" title="{{ $transfer->toLocation?->name ?? '—' }}">
+                                @php $recipientLabel = $transfer->recipientName(); @endphp
+                                <span class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-1 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 max-w-[190px]" title="{{ $recipientLabel }}">
                                     <x-svg.arrow-right class="size-3 shrink-0" />
-                                    <span class="truncate">{{ $transfer->toLocation?->name ?? '—' }}</span>
+                                    <span class="truncate">{{ $recipientLabel }}</span>
                                 </span>
                             </td>
                             <td x-show="columns.status" data-col="status" class="!py-3 !px-3 text-start whitespace-nowrap">

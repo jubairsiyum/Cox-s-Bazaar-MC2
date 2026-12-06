@@ -24,17 +24,23 @@
     <x-icon name="panel-left" class="size-5 transition-colors duration-200" ::class="!$store.sidebar.isExpanded && 'text-brand-500'" />
   </button>
 
-  {{-- Search pill --}}
-  <form method="GET" action="{{ route('products.index') }}" class="w-full max-w-xs">
-    <label class="flex h-11 w-full items-center gap-3 rounded-full bg-surface px-4 text-muted shadow-card transition-shadow focus-within:ring-2 focus-within:ring-brand-500/20 cursor-text">
-      <x-icon name="search" class="size-4.5 shrink-0 text-muted" />
-      <input type="search"
-             name="search"
-             value="{{ request()->routeIs('products.index') ? request('search') : '' }}"
-             placeholder="Search products, IMEIs... (Enter)"
-             class="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted">
-    </label>
-  </form>
+  @php
+    $hideGlobalSearch = $user && method_exists($user, 'isFieldRepresentative') && $user->isFieldRepresentative();
+  @endphp
+
+  @unless($hideGlobalSearch)
+    {{-- Search pill --}}
+    <form method="GET" action="{{ route('products.index') }}" class="w-full max-w-xs">
+      <label class="flex h-11 w-full items-center gap-3 rounded-full bg-surface px-4 text-muted shadow-card transition-shadow focus-within:ring-2 focus-within:ring-brand-500/20 cursor-text">
+        <x-icon name="search" class="size-4.5 shrink-0 text-muted" />
+        <input type="search"
+               name="search"
+               value="{{ request()->routeIs('products.index') ? request('search') : '' }}"
+               placeholder="Search products, IMEIs... (Enter)"
+               class="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted">
+      </label>
+    </form>
+  @endunless
 
   <div class="ml-auto flex items-center gap-2.5 sm:gap-3">
     {{-- Dark mode toggle --}}

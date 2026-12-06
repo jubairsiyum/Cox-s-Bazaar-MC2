@@ -52,7 +52,7 @@ class StockTransferExport implements FromCollection, WithHeadings, WithMapping
     public function collection(): Collection
     {
         $query = StockTransfer::query()
-            ->with(['fromLocation', 'toLocation'])
+            ->with(['fromLocation', 'toLocation', 'toDsrProfile.user'])
             ->when($this->search, fn ($q) => $q->search($this->search));
 
         // Strict branch isolation: exports honour the user's scope too.
@@ -80,7 +80,7 @@ class StockTransferExport implements FromCollection, WithHeadings, WithMapping
             $mapped[] = match ($col) {
                 'transfer_date' => $transfer->transfer_date->format('d/m/Y H:i'),
                 'from_location' => $transfer->fromLocation?->name ?? '—',
-                'to_location' => $transfer->toLocation?->name ?? '—',
+                'to_location' => $transfer->recipientName(),
                 'status' => $transfer->status->label(),
                 'shipping_charges' => Money::format($transfer->shipping_charges),
                 'total_amount' => Money::format($transfer->total_amount),

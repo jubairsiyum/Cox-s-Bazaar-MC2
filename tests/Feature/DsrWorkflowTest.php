@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\LocationType;
+use App\Enums\ProductUnitStatus;
 use App\Enums\StockTransferStatus;
 use App\Models\Account;
 use App\Models\Brand;
@@ -16,12 +17,15 @@ use App\Models\DsrStockMovement;
 use App\Models\DsrStockReturn;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\Retailer;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\DsrOperationsService;
+use App\Services\ManagerLookup;
+use App\Services\NotificationService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Illuminate\Support\Str;
@@ -309,6 +313,16 @@ it('limits the field representative portal to its own workspace', function (): v
         ->get(route('dsrs.index'))
         ->assertOk()
         ->assertSee('Incoming stock')
+        ->assertSee('Hand Stock')
+        ->assertSee('Sales Today')
+        ->assertSee('Cash Held')
+        ->assertSee('Retailer Due')
+        ->assertSee('Stock accountability')
+        ->assertSee('Retailer Payments &amp; Due', false)
+        ->assertSee('Recent stock movements')
+        ->assertDontSee('Active Representatives')
+        ->assertDontSee('Daily actions')
+        ->assertDontSee('Field Representatives')
         ->assertSee(route('dsrs.stock-transfers', $profile))
         ->assertDontSee('href="/products"', false)
         ->assertDontSee('href="/stocks"', false)
@@ -711,4 +725,378 @@ it('reconciles issued, sold, and remaining hand stock in the daily closing flow'
         ->assertSee('Day closing')
         ->assertSee('Expected closing')
         ->assertSee('>2<', false);
+});
+
+it('scopes DSR notifications strictly to the representative and fires alerts across all DSR operations', function (): void {
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $otherBranch = Location::factory()->create(['name' => 'Teknaf Branch']);
+
+    $dsrUser = User::factory()->create(['status' => 'active', 'branch_id' => $warehouse->id]);
+    $dsrUser->assignRole('DSR');
+    $profile = DsrProfile::factory()->create(['user_id' => $dsrUser->id, 'representative_type' => 'dsr', 'status' => 'active']);
+
+    [$otherRep, $otherProfile] = makeFieldRepresentative('dsr');
+    $customer = makeAssignedRetailer($profile);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $warehouse->id);
+
+    // Branch-tagged alerts must not be routed to DSR via ManagerLookup or surfaced in DSR's feed.
+    expect(ManagerLookup::managersFor($warehouse->id)->contains('id', $dsrUser->id))->toBeFalse();
+    NotificationService::notify($dsrUser, 'Unrelated Warehouse Alert', 'Branch only', '/stocks', 'info', $warehouse->id);
+    NotificationService::notify($dsrUser, 'Other Branch Alert', 'Teknaf only', '/stocks', 'info', $otherBranch->id);
+
+    // 1. Stock transfer dispatched to DSR & accepted by DSR
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\TH:i'),
+        'status' => StockTransferStatus::Draft->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 4, 'unit_price' => 100]],
+    ])->assertRedirect();
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+    $this->patch(route('stock-transfers.dispatch', $transfer))->assertRedirect();
+    $this->actingAs($dsrUser)->patch(route('stock-transfers.approve', $transfer->fresh()), [
+        'received_quantities' => [$transfer->items()->firstOrFail()->id => 4],
+    ])->assertRedirect();
+
+    // 2. Field sale + collection + provisional retailer + deposit + stock return + settlement
+    $this->actingAs($dsrUser)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 50,
+        'initial_payment_method' => 'cash',
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0]],
+    ])->assertRedirect();
+
+    $invoice = SalesInvoice::query()->where('dsr_profile_id', $profile->id)->latest('id')->firstOrFail();
+    $this->actingAs($dsrUser)->post(route('dsrs.collections.store', $profile), [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 20,
+        'method' => 'cash',
+        'location_id' => $warehouse->id,
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 20]],
+    ])->assertRedirect();
+
+    $officeAccount = Account::factory()->cash()->create(['current_balance' => 0]);
+    $this->actingAs($dsrUser)->post(route('dsrs.deposits.store', $profile), [
+        'account_id' => $officeAccount->id,
+        'amount' => 30,
+        'deposit_date' => now()->format('Y-m-d H:i'),
+        'reference_no' => 'DEP-NOTIF-01',
+    ])->assertRedirect();
+
+    $this->actingAs($dsrUser)->post(route('dsrs.stock-returns.store', $profile), [
+        'submission_key' => (string) Str::uuid(),
+        'items' => [['unit_id' => $unit->id, 'quantity' => 1]],
+    ])->assertRedirect();
+
+    $this->actingAs($dsrUser)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertDontSee('Unrelated Warehouse Alert')
+        ->assertDontSee('Other Branch Alert')
+        ->assertSee("Stock transfer '{$transfer->reference_no}'")
+        ->assertSee("Incoming stock '{$transfer->reference_no}' received.")
+        ->assertSee("Field sale '{$invoice->invoice_no}' posted.")
+        ->assertSee("Cash deposit 'DEP-NOTIF-01' submitted.")
+        ->assertSee('submitted.');
+
+    $this->actingAs($otherRep)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertDontSee($invoice->invoice_no)
+        ->assertDontSee('DEP-NOTIF-01');
+});
+
+it('highlights active DSR sidebar items and shows Hand Stock, retailers, and dynamic movement tracking in My Workspace', function (): void {
+    [$user, $profile] = makeFieldRepresentative('dsr');
+    $retailerCustomer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $warehouse->id);
+
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\TH:i'),
+        'status' => StockTransferStatus::Draft->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [['unit_id' => $unit->id, 'quantity' => 5, 'unit_price' => 100]],
+    ])->assertRedirect();
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+    $this->patch(route('stock-transfers.dispatch', $transfer))->assertRedirect();
+
+    // While transfer is In Transit, Hand Stock shows Awaiting Approval & From -> To route dynamically.
+    $this->actingAs($user)
+        ->get(route('dsrs.stock', $profile))
+        ->assertOk()
+        ->assertSee('Main Warehouse')
+        ->assertSee('Awaiting Approval')
+        ->assertSee($transfer->reference_no)
+        ->assertSee('bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20', false);
+
+    // Accept incoming stock and record a sale.
+    $this->actingAs($user)->patch(route('stock-transfers.approve', $transfer->fresh()), [
+        'received_quantities' => [$transfer->items()->firstOrFail()->id => 5],
+    ])->assertRedirect();
+
+    $this->actingAs($user)->post(route('dsrs.sales.store', $profile), [
+        'invoice_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $retailerCustomer->id,
+        'location_id' => $warehouse->id,
+        'paid_amount' => 100,
+        'initial_payment_method' => 'cash',
+        'items' => [['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 100, 'discount' => 0]],
+    ])->assertRedirect();
+
+    // My Workspace shows Hand Stock button in tab bar, assigned retailer in Record Sale dropdown,
+    // and dynamic Received / Delivered statuses + From -> To routes in Stock movement history.
+    $this->actingAs($user)
+        ->get(route('dsrs.ledger', $profile))
+        ->assertOk()
+        ->assertSee('Hand Stock')
+        ->assertSee($retailerCustomer->name)
+        ->assertSee('Main Warehouse')
+        ->assertSee('Received')
+        ->assertSee('Delivered')
+        ->assertSee("href=\"/dsrs/{$profile->id}/ledger\"", false)
+        ->assertSee("href=\"/dsrs/{$profile->id}/stock\"", false);
+
+    // Any active retailer from the Retailer Directory appears in the DSR dropdown even without route assignment.
+    $directoryCustomer = Customer::factory()->create(['name' => 'Shop Directory Test', 'status' => 'active']);
+    Retailer::factory()->create(['customer_id' => $directoryCustomer->id, 'status' => 'active']);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.ledger', $profile))
+        ->assertOk()
+        ->assertSee('Shop Directory Test');
+});
+
+it('credits draft representative transfers on approval and displays accepted IMEIs on incoming and hand stock pages', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $product = Product::factory()->create(['name' => 'Galaxy A55']);
+    $unit = Unit::factory()->create(['product_id' => $product->id, 'quantity' => 2]);
+    stockAtLocation($unit, 2, $warehouse->id);
+    $pu1 = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $warehouse->id,
+        'status' => ProductUnitStatus::InStock->value,
+        'imei_1' => '351111111111111',
+    ]);
+    $pu2 = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $warehouse->id,
+        'status' => ProductUnitStatus::InStock->value,
+        'imei_1' => '352222222222222',
+    ]);
+
+    actingAsSuperAdmin();
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\TH:i'),
+        'status' => StockTransferStatus::Draft->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            [
+                'unit_id' => $unit->id,
+                'quantity' => 2,
+                'unit_price' => 500,
+                'product_unit_ids' => [$pu1->id, $pu2->id],
+            ],
+        ],
+    ])->assertRedirect();
+
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+
+    $this->actingAs($user)
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertSee('Approve')
+        ->assertSee('Confirm received stock')
+        ->assertSee('351111111111111')
+        ->assertSee('value="2"', false);
+
+    // Approving without explicit received_quantities must still receive full transfer quantity.
+    $this->actingAs($user)
+        ->patch(route('stock-transfers.approve', $transfer))
+        ->assertRedirect(route('dsrs.stock-transfers', $profile));
+
+    expect($transfer->fresh()->status)->toBe(StockTransferStatus::Received)
+        ->and((int) DsrStockMovement::query()->where('dsr_profile_id', $profile->id)->sum('quantity'))->toBe(2)
+        ->and($pu1->fresh()->location_id)->toBeNull()
+        ->and($pu2->fresh()->location_id)->toBeNull();
+
+    $this->actingAs($user)
+        ->get(route('dsrs.stock-transfers', $profile))
+        ->assertOk()
+        ->assertSee('Current Hand Stock')
+        ->assertSee('Recently Accepted Transfers')
+        ->assertSee($transfer->reference_no)
+        ->assertSee('Galaxy A55')
+        ->assertSee('351111111111111')
+        ->assertSee(route('dsrs.stock', $profile));
+
+    $this->actingAs($user)
+        ->get(route('dsrs.stock', $profile))
+        ->assertOk()
+        ->assertSee('Galaxy A55')
+        ->assertSee('351111111111111')
+        ->assertSee('352222222222222')
+        ->assertSee('2 units');
+});
+
+it('hides global product search for DSR, routes transfer invoice Back without 403, and prints individual product rows with IMEIs', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    [$otherUser, $otherProfile] = makeFieldRepresentative('sr');
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+
+    $iphone = Product::factory()->create(['name' => 'Galaxy S24 Ultra']);
+    $iphoneUnit = Unit::factory()->create(['product_id' => $iphone->id, 'quantity' => 1]);
+    stockAtLocation($iphoneUnit, 1, $warehouse->id);
+    $pu = ProductUnit::create([
+        'product_id' => $iphone->id,
+        'location_id' => $warehouse->id,
+        'status' => ProductUnitStatus::InStock->value,
+        'imei_1' => '359999999999991',
+        'imei_2' => '359999999999992',
+    ]);
+
+    $otherProduct = Product::factory()->create(['name' => 'Other Pocket Phone']);
+    $otherUnit = Unit::factory()->create(['product_id' => $otherProduct->id, 'quantity' => 5]);
+    stockAtLocation($otherUnit, 5, $warehouse->id);
+
+    actingAsSuperAdmin();
+    $this->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee('Search products, IMEIs... (Enter)', false);
+
+    $this->post(route('stock-transfers.store'), [
+        'transfer_date' => now()->format('Y-m-d\TH:i'),
+        'status' => StockTransferStatus::InTransit->value,
+        'from_location_id' => $warehouse->id,
+        'to_recipient' => 'dsr:'.$profile->id,
+        'shipping_charges' => 0,
+        'items' => [
+            [
+                'unit_id' => $iphoneUnit->id,
+                'quantity' => 1,
+                'unit_price' => 1000,
+                'product_unit_ids' => [$pu->id],
+            ],
+            [
+                'unit_id' => $otherUnit->id,
+                'quantity' => 5,
+                'unit_price' => 200,
+            ],
+        ],
+    ])->assertRedirect();
+
+    $transfer = StockTransfer::query()->latest('id')->firstOrFail();
+
+    // DSR transfer invoice hides global search and links Back to Incoming Stock instead of 403 index.
+    $this->actingAs($user)
+        ->get(route('stock-transfers.show', $transfer))
+        ->assertOk()
+        ->assertDontSee('Search products, IMEIs... (Enter)', false)
+        ->assertSee('href="'.route('dsrs.stock-transfers', $profile).'"', false)
+        ->assertDontSee('href="'.route('stock-transfers.index').'"', false);
+
+    $this->actingAs($user)
+        ->patch(route('stock-transfers.approve', $transfer))
+        ->assertRedirect(route('dsrs.stock-transfers', $profile));
+
+    $iphoneMovement = DsrStockMovement::query()
+        ->where('dsr_profile_id', $profile->id)
+        ->where('unit_id', $iphoneUnit->id)
+        ->firstOrFail();
+
+    $printUrl = route('dsrs.stock-movements.print', [
+        'dsr' => $profile,
+        'kind' => 'movement',
+        'entry' => $iphoneMovement->id,
+    ]);
+
+    // Hand Stock table renders Action column + individual Print link.
+    $this->actingAs($user)
+        ->get(route('dsrs.stock', $profile))
+        ->assertOk()
+        ->assertDontSee('Search products, IMEIs... (Enter)', false)
+        ->assertSee('Action')
+        ->assertSee('Print')
+        ->assertSee($printUrl);
+
+    // Clicking Print on that row shows only that product and its IMEIs.
+    $this->actingAs($user)
+        ->get($printUrl)
+        ->assertOk()
+        ->assertSee('Galaxy S24 Ultra')
+        ->assertSee('359999999999991')
+        ->assertSee('359999999999992')
+        ->assertDontSee('Other Pocket Phone');
+
+    // Another DSR cannot print this movement.
+    $this->actingAs($otherUser)
+        ->get($printUrl)
+        ->assertForbidden();
+});
+
+it('records a DSR collection without a location field in the form or payload', function (): void {
+    [$user, $profile] = makeFieldRepresentative();
+    $customer = makeAssignedRetailer($profile);
+    $warehouse = Location::factory()->create(['name' => 'Main Warehouse', 'type' => LocationType::Warehouse->value]);
+    $unit = Unit::factory()->create();
+    $invoice = SalesInvoice::factory()->create([
+        'customer_id' => $customer->id,
+        'dsr_profile_id' => $profile->id,
+        'location_id' => $warehouse->id,
+        'status' => 'posted',
+        'grand_total' => 500,
+        'paid_amount' => 0,
+        'due_amount' => 500,
+    ]);
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 500,
+        'discount' => 0,
+        'subtotal' => 500,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.collections', $profile))
+        ->assertOk()
+        ->assertDontSee('name="location_id"', false)
+        ->assertDontSee('Collection Location');
+
+    $this->actingAs($user)->post(route('dsrs.collections.store', $profile), [
+        'collection_date' => now()->format('Y-m-d H:i'),
+        'submission_key' => (string) Str::uuid(),
+        'customer_id' => $customer->id,
+        'amount' => 250,
+        'method' => 'cash',
+        'allocations' => [['sales_invoice_id' => $invoice->id, 'amount' => 250]],
+    ])->assertRedirect();
+
+    $collection = CustomerCollection::query()->latest('id')->firstOrFail();
+    expect((int) $collection->location_id)->toBe($warehouse->id)
+        ->and((float) $invoice->fresh()->due_amount)->toBe(250.0);
+
+    $this->actingAs($user)
+        ->get(route('dsrs.index'))
+        ->assertOk()
+        ->assertSee('Retailer Payments &amp; Due', false)
+        ->assertSee($customer->name)
+        ->assertSee('500.00')
+        ->assertSee('250.00')
+        ->assertSee('Recent stock movements');
 });

@@ -26,6 +26,7 @@ use App\Models\StockTransfer;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\CustomerCollectionService;
+use App\Services\DsrNotifier;
 use App\Services\DsrOperationsService;
 use App\Services\MoneyMath;
 use App\Services\NumberingService;
@@ -72,10 +73,22 @@ class DsrController extends Controller
             'active_representatives' => DsrProfile::query()->whereIn('id', $profileIds)->where('status', 'active')->count(),
         ];
 
+        $retailerBalances = collect();
+        $movementTimeline = collect();
+
+        if ($request->user()->isFieldRepresentative() && $profiles->count() === 1) {
+            /** @var DsrProfile $repProfile */
+            $repProfile = $profiles->first();
+            $retailerBalances = $this->retailerBalancesFor($repProfile);
+            $movementTimeline = app(DsrOperationsService::class)->presentStockMovementTimeline($repProfile, $request->user(), 15);
+        }
+
         return view('dsr.index', [
             'profiles' => $profiles,
             'metrics' => $metrics,
             'hasRepresentativeProfile' => $request->user()->dsrProfile()->exists(),
+            'retailerBalances' => $retailerBalances,
+            'movementTimeline' => $movementTimeline,
         ]);
     }
 
@@ -95,9 +108,27 @@ class DsrController extends Controller
             ->orderByDesc('transfer_date')
             ->paginate(15);
 
+        $operations = app(DsrOperationsService::class);
+        $heldStock = $operations->currentStock($dsr);
+        $receivedTransfers = StockTransfer::query()
+            ->where('to_dsr_profile_id', $dsr->id)
+            ->where('status', StockTransferStatus::Received)
+            ->with([
+                'fromLocation:id,name',
+                'approver:id,name',
+                'items.unit.product',
+                'items.productUnits',
+            ])
+            ->orderByDesc('approved_at')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
         return view('dsr.transfers', [
             'dsr' => $dsr,
             'transfers' => $transfers,
+            'heldStock' => $heldStock,
+            'receivedTransfers' => $receivedTransfers,
         ]);
     }
 
@@ -130,7 +161,7 @@ class DsrController extends Controller
         $collectionInvoices = SalesInvoice::query()
             ->with('customer')
             ->whereNotNull('dsr_profile_id')
-            ->when($dsr->isDsr(), fn ($query) => $query->whereIn('customer_id', Retailer::query()->active()->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $dsr->id)->where('active', true))->select('customer_id')))
+            ->whereIn('customer_id', Retailer::query()->active()->whereHas('customer', fn ($query) => $query->active())->select('customer_id'))
             ->where('status', SalesInvoiceStatus::Posted)
             ->where('due_amount', '>', 0)
             ->when($customerId, fn ($q) => $q->where('customer_id', $customerId))
@@ -140,16 +171,17 @@ class DsrController extends Controller
         $operations = app(DsrOperationsService::class);
         $stock = $operations->currentStock($dsr);
         $stockMovements = $operations->recentStockMovements($dsr);
+        $movementTimeline = $operations->presentStockMovementTimeline($dsr, $request->user());
+        $incomingTransfers = StockTransfer::query()
+            ->where('to_dsr_profile_id', $dsr->id)
+            ->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])
+            ->with(['fromLocation:id,name', 'items.unit.product'])
+            ->latest('transfer_date')
+            ->get();
+        $stockReturns = $dsr->stockReturns()->with(['items.unit.product', 'approver', 'rejecter'])->latest('requested_at')->limit(10)->get();
         $recentDeposits = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(10)->get();
 
-        $customers = Customer::query()
-            ->active()
-            ->whereHas('retailer', function ($query) use ($dsr): void {
-                $query->where('status', 'active')
-                    ->when($dsr->isDsr(), fn ($retailers) => $retailers->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $dsr->id)->where('active', true)));
-            })
-            ->orderBy('name')
-            ->get();
+        $customers = $this->retailersFor($dsr);
 
         $locations = $dsr->isDsr() || $dsr->isSr()
             ? collect([Location::mainWarehouse()])->filter()->values()
@@ -161,12 +193,12 @@ class DsrController extends Controller
 
         // Issue 3.4: Calculate current cash held from custody account
         // Finding 4: Use DsrOperationsService::cashHeld instead of string query
-        $cashHeld = app(DsrOperationsService::class)->cashHeld($dsr);
+        $cashHeld = $operations->cashHeld($dsr);
 
         // Issue 4.2: Check if representative can operate
-        $canOperate = app(DsrOperationsService::class)->canOperate($dsr);
+        $canOperate = $operations->canOperate($dsr);
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'movementTimeline' => $movementTimeline, 'incomingTransfers' => $incomingTransfers, 'stockReturns' => $stockReturns, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -174,18 +206,13 @@ class DsrController extends Controller
         $this->authorize('view', $dsr);
         $section = (string) $request->route('section');
         abort_unless(in_array($section, ['sales', 'collections', 'retailer', 'stock', 'deposit'], true), 404);
+        $operations = app(DsrOperationsService::class);
 
         $data = [
             'dsr' => $dsr,
             'section' => $section,
-            'customers' => Customer::query()
-                ->active()
-                ->whereHas('retailer', function ($query) use ($dsr): void {
-                    $query->where('status', 'active')
-                        ->when($dsr->isDsr(), fn ($retailers) => $retailers->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $dsr->id)->where('active', true)));
-                })
-                ->orderBy('name')
-                ->get(),
+            'canOperate' => $operations->canOperate($dsr),
+            'customers' => $this->retailersFor($dsr),
             'units' => $section === 'sales'
                 ? $this->availableRepresentativeUnits($dsr)
                 : Unit::query()->with('product')->orderBy('id')->get(),
@@ -199,7 +226,6 @@ class DsrController extends Controller
             $eligibleCustomerIds = Retailer::query()
                 ->active()
                 ->whereHas('customer', fn ($query) => $query->active())
-                ->when($dsr->isDsr(), fn ($query) => $query->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $dsr->id)->where('active', true)))
                 ->pluck('customer_id');
             $data['collectionInvoices'] = SalesInvoice::query()->with('customer')->whereNotNull('dsr_profile_id')->whereIn('customer_id', $eligibleCustomerIds)->where('status', SalesInvoiceStatus::Posted)->where('due_amount', '>', 0)->latest('invoice_date')->limit(100)->get();
         }
@@ -207,8 +233,15 @@ class DsrController extends Controller
         if ($section === 'stock') {
             abort_unless($dsr->isDsr() || $dsr->isSr(), 403, 'Only field representatives have assigned-stock operations.');
             abort_unless($request->user()->id === $dsr->user_id || $request->user()->can('dsr-stock.manage') || $request->user()->can('dsr.manage'), 403, 'Assigned stock is limited to the representative and authorized warehouse users.');
-            $data['stock'] = app(DsrOperationsService::class)->currentStock($dsr);
-            $data['stockMovements'] = app(DsrOperationsService::class)->recentStockMovements($dsr, 20);
+            $data['stock'] = $operations->currentStock($dsr);
+            $data['stockMovements'] = $operations->recentStockMovements($dsr, 20);
+            $data['movementTimeline'] = $operations->presentStockMovementTimeline($dsr, $request->user(), 30);
+            $data['incomingTransfers'] = StockTransfer::query()
+                ->where('to_dsr_profile_id', $dsr->id)
+                ->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])
+                ->with(['fromLocation:id,name', 'items.unit.product'])
+                ->latest('transfer_date')
+                ->get();
             $data['stockReturns'] = $dsr->stockReturns()->with(['items.unit.product', 'approver', 'rejecter'])->latest('requested_at')->limit(10)->get();
         }
 
@@ -217,10 +250,38 @@ class DsrController extends Controller
             abort_unless($request->user()->can('dsr-deposits.submit') || $request->user()->can('dsr-settlements.manage'), 403);
             $data['accounts'] = Account::query()->active()->orderBy('name')->get();
             $data['recentDeposits'] = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(15)->get();
-            $data['cashHeld'] = MoneyMath::max('0.00', (string) Account::query()->where('name', "Representative Cash Custody — {$dsr->dsr_no}")->value('current_balance'));
+            $data['cashHeld'] = $operations->cashHeld($dsr);
         }
 
         return view('dsr.operation', $data);
+    }
+
+    public function printStockMovement(Request $request, DsrProfile $dsr, DsrOperationsService $operations): View
+    {
+        $this->authorize('view', $dsr);
+        abort_unless($dsr->isDsr() || $dsr->isSr(), 403, 'Only field representatives have assigned-stock operations.');
+        abort_unless(
+            $request->user()->id === $dsr->user_id || $request->user()->can('dsr-stock.manage') || $request->user()->can('dsr.manage'),
+            403,
+            'Assigned stock is limited to the representative and authorized warehouse users.'
+        );
+
+        $validated = $request->validate([
+            'kind' => ['required', Rule::in(['movement', 'transfer_item', 'return_item'])],
+            'entry' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $entry = $operations->findPrintableStockMovement(
+            $dsr,
+            (string) $validated['kind'],
+            (int) $validated['entry'],
+            $request->user()
+        );
+
+        return view('dsr.stock-movement-print', [
+            'dsr' => $dsr->loadMissing('user'),
+            'entry' => $entry,
+        ]);
     }
 
     public function issue(StoreDsrIssueRequest $request, DsrProfile $dsr, DsrOperationsService $operations): RedirectResponse
@@ -268,6 +329,8 @@ class DsrController extends Controller
         if (str_starts_with((string) ($validated['movement'] ?? ''), 'adjustment_')) {
             AuditService::log('approved', $dsr, [], ['movement' => $validated['movement'], 'items' => $validated['items']], 'Authorized representative stock adjustment recorded.');
         }
+
+        DsrNotifier::stockMovementRecorded($dsr, (string) ($validated['movement'] ?? 'issue'), $issueReference, count($validated['items']));
 
         return back()->with('success', $issueReference !== null
             ? "Stock issue {$issueReference} recorded for {$dsr->dsr_no}."
@@ -347,6 +410,7 @@ class DsrController extends Controller
             return back()->with('success', "Sale {$invoice->invoice_no} was already recorded; no duplicate invoice was created.");
         }
         AuditService::posted($invoice, "DSR sale {$invoice->invoice_no} posted.");
+        DsrNotifier::saleRecorded($dsr, $invoice, $customer);
 
         return back()->with('success', "DSR sale {$invoice->invoice_no} posted.");
     }
@@ -397,11 +461,18 @@ class DsrController extends Controller
                 abort_if($invoice === null || MoneyMath::comp((string) $allocation['amount'], (string) $invoice->due_amount) > 0, 422, 'Invoice outstanding changed; refresh and retry the allocation.');
             }
 
+            $locationId = $data['location_id']
+                ?? $lockedInvoices->first()?->location_id
+                ?? Location::mainWarehouse()?->id
+                ?? Location::query()->active()->value('id')
+                ?? Location::query()->value('id');
+            abort_if($locationId === null, 422, 'No location is configured to record this collection.');
+
             $collection = CustomerCollection::create([
                 'customer_id' => $data['customer_id'], 'dsr_profile_id' => $dsr->id, 'collection_source' => $dsr->representative_type,
                 'submission_key' => $data['submission_key'],
                 'collection_date' => $data['collection_date'], 'amount' => $data['amount'], 'method' => $data['method'],
-                'location_id' => $data['location_id'], 'reference_no' => $data['reference_no'] ?? null, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
+                'location_id' => $locationId, 'reference_no' => $data['reference_no'] ?? null, 'note' => $data['note'] ?? null, 'created_by' => $request->user()->id,
             ]);
             foreach ($data['allocations'] as $allocation) {
                 $collection->allocations()->create($allocation);
@@ -414,6 +485,7 @@ class DsrController extends Controller
             return back()->with('success', "Collection {$collection->collection_no} was already recorded; no duplicate payment was created.");
         }
         AuditService::created($collection, "DSR collection {$collection->collection_no} recorded.");
+        DsrNotifier::collectionRecorded($dsr, $collection);
 
         return back()->with('success', "Collection {$collection->collection_no} recorded.");
     }
@@ -451,15 +523,16 @@ class DsrController extends Controller
                 'retailer_code' => 'RTL-'.str_pad((string) $customer->id, 6, '0', STR_PAD_LEFT),
                 'status' => 'active',
             ]);
-            DsrRetailer::firstOrCreate(
+            DsrRetailer::updateOrCreate(
                 ['dsr_profile_id' => $dsr->id, 'retailer_id' => $retailer->id],
-                ['assigned_from' => today(), 'active' => true],
+                ['assigned_from' => today(), 'assigned_until' => null, 'active' => true],
             );
 
             return [$customer, $retailer];
         });
 
         AuditService::created($customer, "Provisional retailer '{$customer->name}' created by {$dsr->dsr_no} during field operation.");
+        DsrNotifier::provisionalRetailerCreated($dsr, $customer);
 
         return redirect()->route('dsrs.ledger', ['dsr' => $dsr, 'customer_id' => $customer->id])
             ->with('success', "Provisional retailer {$customer->customer_id} created. Complete verification from Customers before extending credit.");
@@ -472,6 +545,7 @@ class DsrController extends Controller
         abort_unless(Account::query()->whereKey($request->validated('account_id'))->active()->exists(), 422, 'The selected account is not active.');
         $deposit = $operations->recordDeposit($dsr, $request->validated(), $request->user()->id);
         AuditService::created($deposit, "DSR deposit {$deposit->reference_no} submitted.");
+        DsrNotifier::depositSubmitted($dsr, $deposit);
 
         return back()->with('success', 'Deposit submitted for approval.');
     }
@@ -482,6 +556,7 @@ class DsrController extends Controller
         abort_if((int) $deposit->dsr?->user_id === (int) $request->user()->id, 403, 'Representatives cannot approve their own cash deposit.');
         $operations->approveDeposit($deposit, $request->user()->id);
         AuditService::log('approved', $deposit, [], $deposit->fresh()->toArray(), 'DSR cash deposit approved.');
+        DsrNotifier::depositApproved($deposit, $request->user());
 
         return back()->with('success', 'DSR deposit approved and account balance updated.');
     }
@@ -557,6 +632,7 @@ class DsrController extends Controller
 
         $settlement->update(['status' => 'submitted']);
         AuditService::log('submitted', $settlement, [], $settlement->fresh()->toArray(), 'Representative settlement submitted for review.');
+        DsrNotifier::settlementSubmitted($dsr, $settlement);
 
         return back()->with('success', 'Settlement submitted for review.');
     }
@@ -571,6 +647,7 @@ class DsrController extends Controller
         $oldStatus = $settlement->status;
         $settlement->update(['status' => $data['decision'], 'note' => $data['note'] ?? $settlement->note]);
         AuditService::log($data['decision'], $settlement, ['status' => $oldStatus], $settlement->fresh()->toArray(), 'Representative settlement reviewed.');
+        DsrNotifier::settlementReviewed($settlement, $data['decision'], $request->user(), $data['note'] ?? null);
 
         return back()->with('success', 'Settlement review decision saved.');
     }
@@ -583,6 +660,7 @@ class DsrController extends Controller
 
         $settlement->update(['status' => 'reopened', 'note' => $data['note'], 'approved_by' => null, 'approved_at' => null]);
         AuditService::log('reopened', $settlement, ['status' => 'approved'], $settlement->fresh()->toArray(), 'Approved representative settlement reopened for authorized correction.');
+        DsrNotifier::settlementReopened($settlement, $request->user(), $data['note']);
 
         return back()->with('success', 'Settlement reopened. Make corrections using authorized stock or financial transactions, then resubmit.');
     }
@@ -619,8 +697,90 @@ class DsrController extends Controller
             $locked->update(['status' => 'approved', 'approved_by' => $request->user()->id, 'approved_at' => now()]);
         });
         AuditService::log('approved', $settlement, [], $settlement->fresh()->toArray(), 'DSR settlement approved.');
+        DsrNotifier::settlementApproved($settlement, $request->user());
 
         return back()->with('success', 'DSR settlement approved.');
+    }
+
+    /**
+     * Active retailers available to the representative. Route assignments are
+     * guidance only and do not hide active retailers from the dropdown.
+     *
+     * @return Collection<int, Customer>
+     */
+    private function retailersFor(DsrProfile $dsr): Collection
+    {
+        return Customer::query()
+            ->active()
+            ->whereHas('retailer', fn ($query) => $query->where('status', 'active'))
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Build per-retailer sales, paid, and due balances for one representative dashboard.
+     *
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    private function retailerBalancesFor(DsrProfile $profile): \Illuminate\Support\Collection
+    {
+        $invoiceAgg = SalesInvoice::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->where('status', SalesInvoiceStatus::Posted)
+            ->selectRaw('customer_id, COUNT(*) as invoice_count, SUM(grand_total) as total_sales, SUM(paid_amount) as total_paid, SUM(due_amount) as total_due')
+            ->groupBy('customer_id')
+            ->get()
+            ->keyBy('customer_id');
+
+        $collectionAgg = CustomerCollection::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->selectRaw('customer_id, SUM(amount) as collected_amount')
+            ->groupBy('customer_id')
+            ->get()
+            ->keyBy('customer_id');
+
+        $customerIds = $invoiceAgg->keys()->merge($collectionAgg->keys())->unique()->values();
+        if ($customerIds->isEmpty()) {
+            return collect();
+        }
+
+        $customers = Customer::query()
+            ->whereKey($customerIds)
+            ->get(['id', 'name', 'mobile'])
+            ->keyBy('id');
+
+        return $customerIds
+            ->map(function ($customerId) use ($invoiceAgg, $collectionAgg, $customers): ?array {
+                $customer = $customers->get($customerId);
+                if ($customer === null) {
+                    return null;
+                }
+
+                $inv = $invoiceAgg->get($customerId);
+                $col = $collectionAgg->get($customerId);
+
+                $totalSales = round((float) ($inv?->total_sales ?? 0), 2);
+                $totalPaid = round(max((float) ($inv?->total_paid ?? 0), (float) ($col?->collected_amount ?? 0)), 2);
+                $totalDue = round((float) ($inv?->total_due ?? 0), 2);
+
+                return [
+                    'customer_id' => (int) $customerId,
+                    'customer_name' => $customer->name,
+                    'customer_mobile' => $customer->mobile,
+                    'invoice_count' => (int) ($inv?->invoice_count ?? 0),
+                    'total_sales' => $totalSales,
+                    'total_paid' => $totalPaid,
+                    'total_due' => $totalDue,
+                ];
+            })
+            ->filter()
+            ->sort(function (array $a, array $b): int {
+                return ($b['total_due'] <=> $a['total_due'])
+                    ?: ($b['total_sales'] <=> $a['total_sales'])
+                    ?: ($b['total_paid'] <=> $a['total_paid']);
+            })
+            ->take(15)
+            ->values();
     }
 
     private function authorizeRepresentativeAction(Request $request, DsrProfile $profile, string $managementPermission, array $additionalPermissions = []): void

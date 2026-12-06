@@ -14,7 +14,7 @@
         auth()->user()->can('dsr-sales.manage') ? ['key' => 'sales', 'label' => 'Record Sale', 'route' => route('dsrs.sales', $dsr), 'icon' => 'cart'] : null,
         auth()->user()->can('dsr-sales.manage') ? ['key' => 'collections', 'label' => 'Collection', 'route' => route('dsrs.collections', $dsr), 'icon' => 'payments'] : null,
         auth()->user()->can('dsr-sales.manage') ? ['key' => 'retailer', 'label' => 'New Retailer', 'route' => route('dsrs.retailers.create', $dsr), 'icon' => 'store'] : null,
-        ($dsr->isDsr() || $dsr->isSr()) && auth()->user()->can('inventory.view') ? ['key' => 'stock', 'label' => 'Hand Stock', 'route' => route('dsrs.stock', $dsr), 'icon' => 'box'] : null,
+        ($dsr->isDsr() || $dsr->isSr()) && (auth()->user()->can('inventory.view') || auth()->user()->can('dsr.view')) ? ['key' => 'stock', 'label' => 'Hand Stock', 'route' => route('dsrs.stock', $dsr), 'icon' => 'box'] : null,
         ($dsr->isDsr() || $dsr->isSr()) && (auth()->user()->can('dsr-deposits.submit') || auth()->user()->can('dsr-settlements.manage')) ? ['key' => 'deposit', 'label' => 'Cash Deposit', 'route' => route('dsrs.deposits', $dsr), 'icon' => 'wallet'] : null,
     ]));
 @endphp

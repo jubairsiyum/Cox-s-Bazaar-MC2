@@ -31,6 +31,8 @@ class ManagerLookup
         return User::query()
             ->active()
             ->where('branch_id', (int) $locationId)
-            ->get();
+            ->get()
+            ->reject(fn (User $user): bool => $user->isFieldRepresentative())
+            ->values();
     }
 }

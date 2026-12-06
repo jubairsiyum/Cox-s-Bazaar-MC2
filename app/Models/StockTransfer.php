@@ -85,9 +85,13 @@ class StockTransfer extends Model
 
     public function recipientName(): string
     {
-        return $this->toDsrProfile?->user?->name
-            ? $this->toDsrProfile->dsr_no.' · '.$this->toDsrProfile->user->name
-            : ($this->toLocation?->name ?? 'Destination');
+        if ($this->toDsrProfile !== null) {
+            return $this->toDsrProfile->user?->name
+                ? $this->toDsrProfile->dsr_no.' · '.$this->toDsrProfile->user->name
+                : $this->toDsrProfile->dsr_no;
+        }
+
+        return $this->toLocation?->name ?? 'Destination';
     }
 
     public function isRepresentativeTransfer(): bool
@@ -174,7 +178,9 @@ class StockTransfer extends Model
             $q->where('reference_no', 'like', "%{$term}%")
                 ->orWhere('additional_notes', 'like', "%{$term}%")
                 ->orWhereHas('fromLocation', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"))
-                ->orWhereHas('toLocation', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"));
+                ->orWhereHas('toLocation', fn (Builder $l) => $l->where('name', 'like', "%{$term}%"))
+                ->orWhereHas('toDsrProfile', fn (Builder $d) => $d->where('dsr_no', 'like', "%{$term}%")
+                    ->orWhereHas('user', fn (Builder $u) => $u->where('name', 'like', "%{$term}%")));
         });
     }
 }

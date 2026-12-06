@@ -1,4 +1,5 @@
-<form method="POST" action="{{ route('dsrs.collections.store', $dsr) }}" class="space-y-6" x-data="dsrCollectionForm()">
+<form method="POST" action="{{ route('dsrs.collections.store', $dsr) }}" class="space-y-6"
+      x-data="{ ...dsrCollectionForm(), selectedCustomerId: @js((string) old('customer_id', request('customer_id', ''))) }">
     @csrf
     <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
     <input type="hidden" name="collection_date" value="{{ now()->format('Y-m-d H:i') }}">
@@ -16,29 +17,16 @@
             </div>
         </div>
 
-        <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                    Retailer <span class="text-danger">*</span>
-                </label>
-                <select name="customer_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
-                    <option value="">Select retailer</option>
-                    @foreach($customers as $customer)
-                        <option value="{{ $customer->id }}" @selected((string) old('customer_id') === (string) $customer->id)>{{ $customer->name }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div>
-                <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                    Collection Location <span class="text-danger">*</span>
-                </label>
-                <select name="location_id" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
-                    @foreach($locations as $location)
-                        <option value="{{ $location->id }}" @selected((string) old('location_id') === (string) $location->id)>{{ $location->name }}</option>
-                    @endforeach
-                </select>
-            </div>
+        <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                Retailer <span class="text-danger">*</span>
+            </label>
+            <select name="customer_id" x-model="selectedCustomerId" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
+                <option value="">Select retailer</option>
+                @foreach($customers as $customer)
+                    <option value="{{ $customer->id }}" @selected((string) old('customer_id', request('customer_id', '')) === (string) $customer->id)>{{ $customer->name }}</option>
+                @endforeach
+            </select>
         </div>
     </div>
 
@@ -69,7 +57,12 @@
                         <select class="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20" :name="`allocations[${index}][sales_invoice_id]`" required>
                             <option value="">Select outstanding field invoice</option>
                             @foreach($collectionInvoices as $invoice)
-                                <option value="{{ $invoice->id }}">{{ $invoice->invoice_no }} — {{ $invoice->customer?->name }} — {{ number_format((float) $invoice->due_amount, 2) }} due</option>
+                                <option value="{{ $invoice->id }}"
+                                        data-customer-id="{{ $invoice->customer_id }}"
+                                        x-show="!selectedCustomerId || Number($el.dataset.customerId) === Number(selectedCustomerId)"
+                                        :disabled="Boolean(selectedCustomerId) && Number($el.dataset.customerId) !== Number(selectedCustomerId)">
+                                    {{ $invoice->invoice_no }} — {{ $invoice->customer?->name }} — {{ number_format((float) $invoice->due_amount, 2) }} due
+                                </option>
                             @endforeach
                         </select>
                     </div>

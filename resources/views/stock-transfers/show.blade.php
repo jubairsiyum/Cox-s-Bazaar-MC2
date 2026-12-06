@@ -25,10 +25,19 @@
     $canCancel = auth()->user()?->can('cancel', $transfer) && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true) && ! $hasDispatches;
     $isRequestDispatchStep = $transfer->is_request && $transfer->status === \App\Enums\StockTransferStatus::Requested;
     $isReceiveStep = $transfer->status === \App\Enums\StockTransferStatus::InTransit;
-    $isRepresentativeReceipt = $isReceiveStep && $transfer->isRepresentativeTransfer();
+    $isRepresentativeReceipt = $transfer->isRepresentativeTransfer()
+        && in_array($transfer->status, [\App\Enums\StockTransferStatus::Draft, \App\Enums\StockTransferStatus::InTransit], true);
     $companyName = \App\Models\Setting::get('company_name', config('app.name', "Cox's Bazaar Mobile Center"));
     $companyAddress = \App\Models\Setting::get('company_address', "Cox's Bazaar, Chittagong, Bangladesh");
     $companyPhone = \App\Models\Setting::get('company_phone', '+880 1800-000000');
+
+    $viewer = auth()->user();
+    $canViewTransferIndex = $viewer?->can('viewAny', \App\Models\StockTransfer::class) ?? false;
+    $backProfile = $viewer?->dsrProfile ?? ($transfer->toDsrProfile && $viewer?->can('view', $transfer->toDsrProfile) ? $transfer->toDsrProfile : null);
+    $backRoute = $canViewTransferIndex
+        ? route('stock-transfers.index')
+        : ($backProfile !== null ? route('dsrs.stock-transfers', $backProfile) : route('dashboard'));
+    $backSectionLabel = $canViewTransferIndex ? 'Stock Transfers' : 'Incoming Stock';
 @endphp
 
 <style>
@@ -105,9 +114,9 @@
                     <span>Home</span>
                 </a>
                 <span class="text-muted/60">/</span>
-                <span class="text-muted">Inventory</span>
+                <span class="text-muted">{{ $canViewTransferIndex ? 'Inventory' : 'Field Operations' }}</span>
                 <span class="text-muted/60">/</span>
-                <a href="{{ route('stock-transfers.index') }}" class="hover:text-brand-500 transition-colors">Stock Transfers</a>
+                <a href="{{ $backRoute }}" class="hover:text-brand-500 transition-colors">{{ $backSectionLabel }}</a>
                 <span class="text-muted/60">/</span>
                 <span class="font-medium text-ink">{{ $transfer->reference_no }}</span>
             </nav>
@@ -135,12 +144,12 @@
                         <span>Adjust &amp; Send ({{ number_format($stockVerification['total_available_to_transfer']) }})</span>
                     </button>
                 @endif
-                @if(! $isRepresentativeReceipt && (! $isRequestDispatchStep || $stockVerification === null || $stockVerification['all_covered']))
+                @if(! $isRequestDispatchStep || $stockVerification === null || $stockVerification['all_covered'])
                     <button type="button"
                             @click="confirmModal = { open: true, kind: 'approve' }"
                             class="btn-scale inline-flex items-center gap-1.5 rounded-2xl bg-success px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
                         <x-icon name="check" class="size-4" />
-                        <span>{{ $isRequestDispatchStep ? 'Dispatch All (In Transit)' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive') }}</span>
+                        <span>{{ $isRequestDispatchStep ? 'Dispatch All (In Transit)' : ($isRepresentativeReceipt ? 'Approve' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive')) }}</span>
                     </button>
                 @endif
             @endif
@@ -192,7 +201,7 @@
                 <span>Print Invoice</span>
             </button>
 
-            <a href="{{ route('stock-transfers.index') }}"
+            <a href="{{ $backRoute }}"
                class="btn-scale inline-flex items-center gap-1.5 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-muted hover:text-ink hover:bg-soft transition-colors shadow-2xs">
                 <x-svg.arrow-left class="size-4" />
                 <span>Back</span>
@@ -727,18 +736,29 @@
                     <p class="mt-1 text-xs text-muted">Check the product model and enter the actual quantity received. Only the confirmed quantity will become your assigned stock.</p>
                 </div>
             </div>
-            <form method="POST" action="{{ route('stock-transfers.approve', $transfer) }}" class="mt-5 space-y-3">
+            <form id="representative-receipt-form" method="POST" action="{{ route('stock-transfers.approve', $transfer) }}" class="mt-5 space-y-3">
                 @csrf
                 @method('PATCH')
                 @foreach($transfer->items as $item)
+                    @php
+                        $expectedQty = $item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity;
+                    @endphp
                     <div class="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <p class="text-sm font-bold text-ink">{{ $item->unit?->displayName() ?? 'Unknown product' }}</p>
-                            <p class="mt-1 text-xs text-muted">Dispatched: <strong class="text-ink">{{ number_format($item->dispatchedQty()) }}</strong> {{ $item->unit?->unit ?? 'Pcs' }}</p>
+                            <p class="mt-1 text-xs text-muted">
+                                {{ $transfer->status === \App\Enums\StockTransferStatus::Draft ? 'Transfer quantity' : 'Dispatched' }}:
+                                <strong class="text-ink">{{ number_format($expectedQty) }}</strong> {{ $item->unit?->unit ?? 'Pcs' }}
+                            </p>
+                            @if($item->productUnits->isNotEmpty())
+                                <p class="mt-1 text-[11px] text-muted tabular-nums">
+                                    IMEIs: {{ $item->productUnits->map(fn ($pu) => $pu->imei_1 ?: $pu->imei_2)->filter()->implode(', ') }}
+                                </p>
+                            @endif
                         </div>
                         <label class="flex items-center gap-2 text-xs font-semibold text-muted">
                             Actual received
-                            <input type="number" name="received_quantities[{{ $item->id }}]" value="{{ old('received_quantities.'.$item->id, $item->dispatchedQty()) }}" min="0" max="{{ $item->dispatchedQty() }}" required
+                            <input type="number" name="received_quantities[{{ $item->id }}]" value="{{ old('received_quantities.'.$item->id, $expectedQty) }}" min="0" max="{{ $expectedQty }}" required
                                    class="w-24 rounded-xl border border-line bg-surface px-3 py-2 text-center text-sm font-bold text-ink tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                         </label>
                     </div>
@@ -776,9 +796,9 @@
                             @if($isRequestDispatchStep)
                                 <span>Dispatching <strong class="text-ink">{{ $transfer->reference_no }}</strong> sends {{ number_format($totalRemainingUnits) }} {{ Str::plural('unit', $totalRemainingUnits) }} from <strong class="text-ink">{{ $transfer->fromLocation?->name }}</strong> as <strong class="text-ink">In Transit</strong>. Stock is added to <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong> once they receive it.</span>
                             @elseif($isReceiveStep)
-                                <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} into <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong>'s stock.</span>
+                                <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} into <strong class="text-ink">{{ $transfer->recipientName() }}</strong>'s stock.</span>
                             @else
-                                <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} to <strong class="text-ink">{{ $transfer->toLocation?->name }}</strong> and marks it Delivered for the sender.</span>
+                                <span>Receiving <strong class="text-ink">{{ $transfer->reference_no }}</strong> posts {{ number_format($totalUnits) }} {{ Str::plural('unit', $totalUnits) }} to <strong class="text-ink">{{ $transfer->recipientName() }}</strong> and marks it Delivered for the sender.</span>
                             @endif
                         </template>
                         <template x-if="confirmModal.kind === 'reject'">
@@ -800,16 +820,25 @@
                         class="btn-scale rounded-xl border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-soft transition-colors cursor-pointer">
                     Close
                 </button>
-                @if($canApprove && ! $isRepresentativeReceipt)
-                    <form x-show="confirmModal.kind === 'approve'" method="POST" action="{{ route('stock-transfers.approve', $transfer) }}">
-                        @csrf
-                        @method('PATCH')
-                        <button type="submit"
+                @if($canApprove)
+                    @if($isRepresentativeReceipt)
+                        <button type="button" x-show="confirmModal.kind === 'approve'"
+                                @click="document.getElementById('representative-receipt-form')?.submit()"
                                 class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-success px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
                             <x-icon name="check" class="size-3.5" />
-                            <span>{{ $isRequestDispatchStep ? 'Dispatch (In Transit)' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive') }}</span>
+                            <span>Approve &amp; Receive</span>
                         </button>
-                    </form>
+                    @else
+                        <form x-show="confirmModal.kind === 'approve'" method="POST" action="{{ route('stock-transfers.approve', $transfer) }}">
+                            @csrf
+                            @method('PATCH')
+                            <button type="submit"
+                                    class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-success px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:opacity-95 transition-opacity cursor-pointer">
+                                <x-icon name="check" class="size-3.5" />
+                                <span>{{ $isRequestDispatchStep ? 'Dispatch (In Transit)' : ($isReceiveStep ? 'Receive Stock' : 'Accept / Receive') }}</span>
+                            </button>
+                        </form>
+                    @endif
                 @endif
                 @if($canReject)
                     <form x-show="confirmModal.kind === 'reject'" method="POST" action="{{ route('stock-transfers.reject', $transfer) }}">

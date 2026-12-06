@@ -8,9 +8,9 @@ $statusValue = $status instanceof \BackedEnum
 $classes = match(strtolower((string) $statusValue)) {
     'active', 'posted', 'paid', 'delivered', 'completed', 'received', 'approved' => 'badge-success',
     'draft', 'pending' => 'badge-neutral',
-    'confirmed', 'partially_paid', 'partial', 'in-transit', 'in_transit', 'ordered', 'awaiting-approval', 'requested' => 'badge-info',
-    'cancelled', 'voided', 'inactive', 'rejected' => 'badge-danger',
-    'returned', 'reversed', 'due' => 'badge-warning',
+    'confirmed', 'partially_paid', 'partial', 'in-transit', 'in_transit', 'ordered', 'awaiting-approval', 'requested', 'restored' => 'badge-info',
+    'cancelled', 'voided', 'inactive', 'rejected', 'damaged' => 'badge-danger',
+    'returned', 'reversed', 'due', 'adjusted' => 'badge-warning',
     default => 'badge-neutral',
 };
 

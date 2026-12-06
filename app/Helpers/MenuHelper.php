@@ -191,7 +191,7 @@ class MenuHelper
                     ['name' => 'Record Sale', 'path' => $operationPaths['sales'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'Record Collection', 'path' => $operationPaths['collections'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
                     ['name' => 'New Retailer', 'path' => $operationPaths['retailer'] ?? $workspacePath, 'can' => 'dsr-sales.manage'],
-                    ['name' => 'Hand Stock', 'path' => $operationPaths['stock'] ?? $workspacePath, 'can' => 'inventory.view'],
+                    ['name' => 'Hand Stock', 'path' => $operationPaths['stock'] ?? $workspacePath, 'canany' => ['inventory.view', 'dsr.view']],
                     ['name' => 'Stock Return Approvals', 'path' => '/dsr-stock-returns', 'can' => 'dsr-stock.manage'],
                     ['name' => 'Cash Deposit', 'path' => $operationPaths['deposit'] ?? $workspacePath, 'can' => 'dsr-deposits.submit'],
                     $settlementPath === null ? null : ['name' => 'Settlement', 'path' => $settlementPath, 'can' => 'dsr.view'],
@@ -231,7 +231,12 @@ class MenuHelper
 
     public static function isActive(string $path): bool
     {
-        $trimmed = ltrim($path, '/');
+        $parsedPath = parse_url($path, PHP_URL_PATH);
+        $trimmed = ltrim((string) ($parsedPath ?: $path), '/');
+
+        if (request()->routeIs('stock-transfers.show') && str_ends_with($trimmed, '/stock-transfers') && auth()->user()?->isFieldRepresentative()) {
+            return true;
+        }
 
         // Route supplier edit page to the "New Supplier" (Add/Update Suppliers) menu item
         if ($trimmed === 'suppliers/create' && request()->routeIs('suppliers.edit')) {

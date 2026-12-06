@@ -48,8 +48,7 @@ class RetailerController extends Controller
 
         $retailers = Retailer::query()
             ->whereHas('customer')
-            ->when(! $request->user()->can('customers.manage') && $request->user()->dsrProfile?->isDsr(), fn ($query) => $query->whereHas('assignments', fn ($assignments) => $assignments->where('dsr_profile_id', $request->user()->dsrProfile->id)->where('active', true)))
-            ->when(! $request->user()->can('customers.manage') && $request->user()->dsrProfile?->isSr(), fn ($query) => $query->active())
+            ->when(! $request->user()->can('customers.manage') && $request->user()->dsrProfile !== null, fn ($query) => $query->active()->whereHas('customer', fn ($customer) => $customer->active()))
             ->with('customer')
             ->when($request->filled('search'), function ($query) use ($request): void {
                 $query->whereHas('customer', fn ($customer) => $customer->search($request->string('search')->toString()));

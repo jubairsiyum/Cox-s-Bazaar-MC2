@@ -75,7 +75,7 @@
                     <optgroup label="SR / DSR">
                         @foreach($representatives as $representative)
                             <option value="dsr:{{ $representative->id }}" @selected(old('to_recipient', $stockTransfer->to_dsr_profile_id ? 'dsr:'.$stockTransfer->to_dsr_profile_id : '') === 'dsr:'.$representative->id)>
-                                {{ strtoupper($representative->representative_type) }} · {{ $representative->dsr_no }} · {{ $representative->user?->name }}
+                                {{ strtoupper($representative->representative_type ?? 'dsr') }} · {{ $representative->dsr_no }} · {{ $representative->user?->name }}
                             </option>
                         @endforeach
                     </optgroup>
@@ -170,9 +170,9 @@
         </div>
 
         @if($itemsEditable)
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 max-w-5xl mx-auto mb-5">
-                {{-- Model / IMEI search: grouped in-stock units of the source location --}}
-                <div class="lg:col-span-7">
+            <div class="max-w-5xl mx-auto mb-5">
+                {{-- Unified product / IMEI search: grouped in-stock units of the source location, or quick-add exact IMEI on Enter --}}
+                <div>
                     <label for="unit-search" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                         Search product (e.g. iPhone 13) or type IMEI
                     </label>
@@ -183,10 +183,10 @@
                         <input type="text" id="unit-search"
                                x-model="unitSearch"
                                @input.debounce.300ms="searchUnits()"
-                               @keydown.enter.prevent="searchUnits()"
+                               @keydown.enter.prevent="handleUnitSearchEnter()"
                                @keydown.escape="clearUnitSearch()"
                                autocomplete="off"
-                               placeholder="Search a model or an IMEI..."
+                               placeholder="Search product name, model, or type/scan IMEI..."
                                class="w-full rounded-2xl border border-line bg-canvas/50 pl-11 pr-10 py-3 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
                         <span x-show="unitSearching" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
                             <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
@@ -194,6 +194,7 @@
                     </div>
                     <p x-show="unitSearchError" x-cloak x-text="unitSearchError" class="mt-1.5 text-xs font-medium text-danger"></p>
                     <p x-show="pickError" x-cloak x-text="pickError" class="mt-1.5 text-xs font-medium text-danger"></p>
+                    <p class="mt-1.5 text-[11px] text-muted">Type a product or IMEI to filter available stock, or scan/enter a full IMEI and press Enter to add it directly.</p>
 
                     <div x-show="unitSearching || unitGroups.length > 0 || unitSearch.length > 0" x-cloak class="mt-3 rounded-2xl border border-line bg-surface shadow-card max-h-96 overflow-auto p-2 space-y-2">
                         <div x-show="unitSearching" x-cloak class="flex items-center justify-center gap-2 px-3 py-6 text-xs font-medium text-muted">
@@ -225,11 +226,10 @@
                                 <div x-show="group.has_imei && isGroupOpen(group.product_id)" x-cloak class="divide-y divide-line">
                                     <template x-for="unit in group.units" :key="unit.id">
                                         <label class="flex items-center gap-3 px-3.5 py-2 cursor-pointer hover:bg-soft/50 transition-colors"
-                                               :class="isInTransfer(unit.id) ? 'opacity-60' : ''">
-                                            <input type="checkbox" class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/20"
-                                                   :disabled="isInTransfer(unit.id)"
-                                                   :checked="isInTransfer(unit.id) || isPending(unit.id)"
-                                                   @change="togglePending(group, unit, $event.target.checked)">
+                                               :class="isInTransfer(unit.id) ? 'bg-brand-500/5' : ''">
+                                            <input type="checkbox" class="size-4 rounded border-line text-brand-500 focus:ring-brand-500/20 cursor-pointer"
+                                                   :checked="isInTransfer(unit.id)"
+                                                   @change="toggleUnit(group, unit, $event.target.checked, $event.target)">
                                             <span class="min-w-0 flex-1 text-xs tabular-nums text-ink">
                                                 <span class="block font-semibold" x-text="'IMEI 1: ' + (unit.imei_1 || '—')"></span>
                                                 <span class="block text-muted" x-text="'IMEI 2: ' + (unit.imei_2 || '—')"></span>
@@ -241,40 +241,7 @@
                                 </div>
                             </div>
                         </template>
-
-                        <div class="flex items-center justify-between gap-3 px-1.5 pt-1">
-                            <span class="text-xs text-muted tabular-nums" x-text="`${pending.length} selected`"></span>
-                            <button type="button" @click="addPending()" :disabled="pending.length === 0"
-                                    class="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 px-3.5 py-2 text-xs font-semibold text-on-brand shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
-                                Add selected
-                            </button>
-                        </div>
                     </div>
-                </div>
-
-                {{-- Exact IMEI entry: type it, or scan with a barcode reader (it sends Enter) --}}
-                <div class="lg:col-span-5">
-                    <label for="imei-input" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                        Enter IMEI
-                    </label>
-                    <div class="relative flex items-center">
-                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-muted">
-                            <x-icon name="search" class="size-4" />
-                        </span>
-                        <input type="text" id="imei-input"
-                               x-model="imeiInput"
-                               @input="imeiError = ''"
-                               @keydown.enter.prevent="lookupImei()"
-                               inputmode="numeric"
-                               autocomplete="off"
-                               placeholder="Type or scan an IMEI, then press Enter"
-                               class="w-full rounded-2xl border border-line bg-canvas/50 pl-11 pr-10 py-3 text-sm font-semibold text-ink tabular-nums placeholder:text-muted placeholder:font-normal shadow-2xs focus:border-brand-500 focus:bg-surface focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all">
-                        <span x-show="imeiLooking" x-cloak class="absolute inset-y-0 right-0 pr-3.5 flex items-center">
-                            <span class="size-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
-                        </span>
-                    </div>
-                    <p x-show="imeiError" x-cloak x-text="imeiError" class="mt-1.5 text-xs font-medium text-danger"></p>
-                    <p class="mt-1.5 text-[11px] text-muted">The unit is added to the transfer straight away. Duplicates are refused.</p>
                 </div>
             </div>
         @endif
@@ -493,11 +460,7 @@ function transferForm(state) {
         lastSourceLocationId: '',
         unitSearchError: '',
         openGroups: {},
-        pending: [],
         pickError: '',
-        imeiInput: '',
-        imeiLooking: false,
-        imeiError: '',
 
         formatMoney(val) {
             const num = parseFloat(val) || 0;
@@ -529,7 +492,6 @@ function transferForm(state) {
 
             if (this.lastSourceLocationId !== '' && this.lastSourceLocationId !== sourceLocationId) {
                 this.items = [];
-                this.pending = [];
                 this.pickError = '';
             }
 
@@ -592,43 +554,75 @@ function transferForm(state) {
             }
         },
 
-        async lookupImei() {
-            const imei = this.imeiInput.trim();
-            this.imeiError = '';
+        async handleUnitSearchEnter() {
+            const query = this.unitSearch.trim();
+            this.unitSearchError = '';
 
-            if (imei === '') {
+            if (query === '') {
+                await this.searchUnits();
                 return;
             }
 
             if (this.sourceLocationId() === '') {
-                this.imeiError = 'Select the Location (From) first.';
+                this.unitGroups = [];
+                this.unitSearchError = 'Select the Location (From) first.';
                 return;
             }
 
-            this.imeiLooking = true;
+            const normalized = query.replace(/[\s\-]+/g, '');
+            if (/^\d{8,}$/.test(normalized)) {
+                const handled = await this.lookupExactImei(query);
+                if (handled) {
+                    return;
+                }
+            }
+
+            await this.searchUnits();
+        },
+
+        async lookupExactImei(imei) {
+            this.searchController?.abort();
+            const requestId = ++this.searchRequestId;
+            this.unitSearching = true;
             try {
                 const response = await fetch(@js(route('stock-transfers.product-units.lookup')) + '?' + this.requestParams({ imei }), {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const data = await response.json();
 
+                if (requestId !== this.searchRequestId) {
+                    return true;
+                }
+
+                if (response.status === 404) {
+                    return false;
+                }
+
                 if (!response.ok || !data.success) {
-                    this.imeiError = data.message || 'No unit found for this IMEI.';
-                    return;
+                    this.unitSearchError = data.message || 'No unit found for this IMEI.';
+                    return true;
                 }
 
                 const error = this.addUnit(data.unit);
 
                 if (error) {
-                    this.imeiError = error;
-                    return;
+                    this.unitSearchError = error;
+                    return true;
                 }
 
-                this.imeiInput = '';
+                this.clearUnitSearch();
+                return true;
             } catch (error) {
-                this.imeiError = 'Lookup failed. Try again.';
+                if (error.name === 'AbortError') {
+                    return true;
+                }
+
+                this.unitSearchError = 'Lookup failed. Try again.';
+                return true;
             } finally {
-                this.imeiLooking = false;
+                if (requestId === this.searchRequestId) {
+                    this.unitSearching = false;
+                }
             }
         },
 
@@ -648,10 +642,6 @@ function transferForm(state) {
             return this.items.some(item => item.product_units.some(unit => unit.id === unitId));
         },
 
-        isPending(unitId) {
-            return this.pending.some(unit => unit.id === unitId);
-        },
-
         unitPayload(group, unit) {
             return {
                 ...unit,
@@ -663,31 +653,35 @@ function transferForm(state) {
             };
         },
 
-        togglePending(group, unit, checked) {
+        toggleUnit(group, unit, checked, checkbox = null) {
+            this.pickError = '';
+
             if (!checked) {
-                this.pending = this.pending.filter(item => item.id !== unit.id);
+                this.removeUnitById(unit.id);
                 return;
             }
 
-            if (!this.isPending(unit.id) && !this.isInTransfer(unit.id)) {
-                this.pending.push(this.unitPayload(group, unit));
+            if (this.isInTransfer(unit.id)) {
+                return;
+            }
+
+            const error = this.addUnit(this.unitPayload(group, unit));
+
+            if (error) {
+                this.pickError = error;
+
+                if (checkbox) {
+                    checkbox.checked = false;
+                }
             }
         },
 
-        addPending() {
-            this.pickError = '';
+        removeUnitById(unitId) {
+            const index = this.items.findIndex(item => item.product_units.some(unit => unit.id === unitId));
 
-            const errors = [];
-            this.pending.forEach(unit => {
-                const error = this.addUnit(unit);
-
-                if (error) {
-                    errors.push(error);
-                }
-            });
-
-            this.pending = [];
-            this.pickError = errors[0] || '';
+            if (index !== -1) {
+                this.removeUnit(index, unitId);
+            }
         },
 
         selectAllInGroup(group) {
@@ -706,7 +700,6 @@ function transferForm(state) {
                 }
             });
 
-            this.pending = this.pending.filter(item => !this.isInTransfer(item.id));
             this.pickError = errors[0] || '';
         },
 

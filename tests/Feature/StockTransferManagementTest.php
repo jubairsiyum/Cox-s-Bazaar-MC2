@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\StockTransferStatus;
+use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\StockTransfer;
 use App\Models\Unit;
@@ -45,21 +46,57 @@ it('lists stock transfers', function () {
     actingAsSuperAdmin();
 
     $transfer = StockTransfer::factory()->create();
+    $dsrUser = User::factory()->create(['name' => 'Salim DSR', 'status' => 'active']);
+    $dsrProfile = DsrProfile::factory()->create([
+        'user_id' => $dsrUser->id,
+        'representative_type' => 'dsr',
+        'status' => 'active',
+    ]);
+    $dsrTransfer = StockTransfer::factory()->create([
+        'from_location_id' => $transfer->from_location_id,
+        'to_location_id' => null,
+        'to_dsr_profile_id' => $dsrProfile->id,
+    ]);
 
     $this->get(route('stock-transfers.index'))
         ->assertOk()
         ->assertSee($transfer->reference_no)
+        ->assertSee($dsrTransfer->reference_no)
+        ->assertSee("{$dsrProfile->dsr_no} · Salim DSR", false)
         ->assertSee('Location (From)', false);
 });
 
 it('shows the add stock transfer form', function () {
     actingAsSuperAdmin();
 
+    $srUser = User::factory()->create(['name' => 'Rahim SR', 'status' => 'active']);
+    $srProfile = DsrProfile::factory()->create([
+        'user_id' => $srUser->id,
+        'representative_type' => 'sr',
+        'status' => 'active',
+    ]);
+    $dsrUser = User::factory()->create(['name' => 'Karim DSR', 'status' => 'active']);
+    $dsrProfile = DsrProfile::factory()->create([
+        'user_id' => $dsrUser->id,
+        'representative_type' => 'dsr',
+        'status' => 'active',
+    ]);
+
     $this->get(route('stock-transfers.create'))
         ->assertOk()
         ->assertSee('Location (From)', false)
+        ->assertSee('Location (To)', false)
+        ->assertSee('SR / DSR', false)
+        ->assertSee("SR · {$srProfile->dsr_no} · Rahim SR", false)
+        ->assertSee("DSR · {$dsrProfile->dsr_no} · Karim DSR", false)
         ->assertSee('Search product (e.g. iPhone 13) or type IMEI', false)
-        ->assertDontSee('value="in-transit"', false)
+        ->assertSee('toggleUnit(', false)
+        ->assertDontSee('Add selected', false)
+        ->assertDontSee('id="imei-input"', false)
+        ->assertDontSee('Enter IMEI', false)
+        ->assertSee('value="draft"', false)
+        ->assertSee('value="in-transit"', false)
+        ->assertSee('value="cancelled"', false)
         ->assertSee('Shipping Charges');
 });
 
