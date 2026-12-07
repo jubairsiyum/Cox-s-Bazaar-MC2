@@ -42,7 +42,7 @@
         'label' => $inv->invoice_no.' — '.number_format((float) $inv->due_amount, 2).' due',
     ])->values();
 @endphp
-<div class="mx-auto max-w-6xl space-y-6"
+<div class="space-y-6"
      x-data="{
         activeTab: '{{ $activeWorkspaceTab }}',
         ledgerTab: '{{ $activeLedgerTab }}',

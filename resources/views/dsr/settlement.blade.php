@@ -8,7 +8,7 @@
     $hasVariance = $metrics['stock_variance_count'] > 0 || ($metrics['cash_variance'] !== null && (float) $metrics['cash_variance'] !== 0.0);
     $isEditable = in_array($settlement->status, ['draft', 'rejected', 'reopened'], true);
 @endphp
-<div class="mx-auto max-w-6xl space-y-6">
+<div class="space-y-6">
     {{-- Header --}}
     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>

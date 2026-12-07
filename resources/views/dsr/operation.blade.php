@@ -23,7 +23,7 @@
 @section('page_title', $sectionMeta['title'])
 
 @section('content')
-<div class="mx-auto max-w-6xl space-y-6">
+<div class="space-y-6">
     {{-- Header --}}
     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
