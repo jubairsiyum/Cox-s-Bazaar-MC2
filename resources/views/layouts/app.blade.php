@@ -126,6 +126,9 @@
         </div>
     </div>
 
+    {{-- Global page loader (navigation + form submissions) --}}
+    <x-ui.page-loader />
+
     {{-- Offline Banner --}}
     <div class="offline-banner" id="offline-banner">
         ⚠ You are offline. Transaction actions require an internet connection.

@@ -8,6 +8,7 @@ import { initThemedSelects } from "./ui/themed-select";
 import { registerMotion, startMotion, themeSwitch } from "./motion";
 import errorScene from "./error-scene";
 import { loginForm, authStage } from "./auth";
+import { initPageLoader } from "./page-loader";
 
 Alpine.plugin(persist);
 
@@ -450,6 +451,9 @@ Alpine.data("dsrIssueForm", () => ({
 
 // Start Alpine
 Alpine.start();
+
+// Global page loader (navigation + form submissions)
+initPageLoader();
 
 // Global keyboard-wedge barcode scanner capture. USB and Bluetooth scanners
 // used in Bangladesh behave like a keyboard: they type the code in a fast burst

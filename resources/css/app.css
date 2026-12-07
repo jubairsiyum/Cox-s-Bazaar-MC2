@@ -384,6 +384,161 @@
     }
 }
 
+/* Global page loader overlay (resources/js/page-loader.js) */
+#app-loader {
+    position: fixed;
+    inset: 0;
+    z-index: 99998; /* below toasts (99999) and the nav progress bar */
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    background: color-mix(in srgb, var(--canvas) 55%, transparent);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity 180ms ease,
+        visibility 0s linear 180ms;
+}
+#app-loader.is-visible {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    cursor: progress;
+    transition: opacity 180ms ease;
+}
+.app-loader-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.875rem;
+    min-width: 9.5rem;
+    padding: 1.5rem 1.75rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 1.5rem;
+    background: var(--surface);
+    box-shadow:
+        0 1px 2px rgb(var(--shadow-rgb) / 0.06),
+        0 18px 48px rgb(var(--shadow-rgb) / 0.16);
+    transform: scale(0.94) translateY(4px);
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+#app-loader.is-visible .app-loader-card {
+    transform: none;
+}
+.app-loader-spinner {
+    position: relative;
+    width: 4rem;
+    height: 4rem;
+}
+.app-loader-track,
+.app-loader-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    border: 3px solid transparent;
+}
+.app-loader-track {
+    border-color: color-mix(in srgb, var(--brand-500) 14%, transparent);
+}
+.app-loader-ring {
+    border-top-color: var(--brand-500);
+    border-right-color: var(--brand-500);
+    animation: app-loader-spin 0.85s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+.app-loader-ring--inner {
+    inset: 7px;
+    border-width: 2px;
+    border-top-color: transparent;
+    border-right-color: transparent;
+    border-bottom-color: var(--brand-400, var(--brand-500));
+    border-left-color: var(--brand-400, var(--brand-500));
+    opacity: 0.75;
+    animation-duration: 1.3s;
+    animation-direction: reverse;
+}
+.app-loader-logo {
+    position: absolute;
+    inset: 15px;
+    width: calc(100% - 30px);
+    height: calc(100% - 30px);
+    border-radius: 9999px;
+    object-fit: cover;
+    background: var(--surface);
+    animation: app-loader-pulse 1.6s ease-in-out infinite;
+}
+.app-loader-label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.125rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+}
+.app-loader-dots {
+    display: inline-flex;
+    gap: 2px;
+}
+.app-loader-dots i {
+    width: 3px;
+    height: 3px;
+    border-radius: 9999px;
+    background: currentColor;
+    animation: app-loader-dot 1.2s ease-in-out infinite;
+}
+.app-loader-dots i:nth-child(2) {
+    animation-delay: 0.15s;
+}
+.app-loader-dots i:nth-child(3) {
+    animation-delay: 0.3s;
+}
+@keyframes app-loader-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@keyframes app-loader-pulse {
+    0%,
+    100% {
+        transform: scale(1);
+    }
+    50% {
+        transform: scale(0.9);
+    }
+}
+@keyframes app-loader-dot {
+    0%,
+    80%,
+    100% {
+        opacity: 0.25;
+    }
+    40% {
+        opacity: 1;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    /* Keep a slow spin so the loader still reads as "working". */
+    #app-loader .app-loader-ring {
+        animation-duration: 1.8s !important;
+    }
+    #app-loader .app-loader-logo,
+    #app-loader .app-loader-dots i {
+        animation: none !important;
+    }
+    #app-loader,
+    #app-loader .app-loader-card {
+        transition: none !important;
+    }
+}
+@media print {
+    #app-loader {
+        display: none !important;
+    }
+}
+
 .tableCheckbox:checked ~ span span {
     @apply opacity-100;
 }
