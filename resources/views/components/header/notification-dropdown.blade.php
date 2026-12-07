@@ -50,6 +50,7 @@
         notifyOpen: false,
         activeTab: 'all',
         unreadCount: {{ (int) $unreadCount }},
+        markingAll: false,
         meta: @js($initialNotificationMeta),
         csrf: @js(csrf_token()),
 
@@ -73,11 +74,27 @@
             return Object.values(this.meta).filter((item) => item.type === 'warning' && !item.read).length;
         },
 
+        syncSidebarBadges() {
+            const label = this.unreadCount > 99 ? '99+' : String(this.unreadCount);
+            document.querySelectorAll('[data-notifications-badge]').forEach((el) => {
+                if (this.unreadCount > 0) {
+                    el.textContent = label;
+                    el.style.display = '';
+                } else {
+                    el.style.display = 'none';
+                }
+            });
+            document.querySelectorAll('[data-notifications-dot]').forEach((el) => {
+                el.style.display = this.unreadCount > 0 ? '' : 'none';
+            });
+        },
+
         markRead(id, readUrl, navigateUrl = null) {
             const wasUnread = this.meta[id] && !this.meta[id].read;
             if (wasUnread) {
                 this.meta[id].read = true;
                 this.unreadCount = Math.max(0, this.unreadCount - 1);
+                this.syncSidebarBadges();
                 fetch(readUrl, {
                     method: 'PATCH',
                     keepalive: true,
@@ -89,6 +106,43 @@
             }
             if (navigateUrl) {
                 window.location.href = navigateUrl;
+            }
+        },
+
+        async markAllRead(readAllUrl) {
+            if (this.markingAll || this.unreadCount === 0) {
+                return;
+            }
+
+            this.markingAll = true;
+            try {
+                const response = await fetch(readAllUrl, {
+                    method: 'PATCH',
+                    headers: {
+                        'X-CSRF-TOKEN': this.csrf,
+                        'Accept': 'application/json',
+                    },
+                });
+
+                if (!response.ok) {
+                    throw new Error('Request failed');
+                }
+
+                if (window.location.pathname === @js(route('notifications.index', [], false))) {
+                    window.location.reload();
+                    return;
+                }
+
+                Object.keys(this.meta).forEach((id) => {
+                    this.meta[id].read = true;
+                });
+                this.unreadCount = 0;
+                this.syncSidebarBadges();
+                window.Alpine?.store('toast')?.show('All notifications marked as read.', 'success');
+            } catch (error) {
+                window.Alpine?.store('toast')?.show('Could not mark notifications as read. Please try again.', 'error');
+            } finally {
+                this.markingAll = false;
             }
         }
      }"
@@ -299,13 +353,18 @@
         {{-- Footer Actions --}}
         <div class="flex items-center gap-2 border-t border-line bg-canvas/35 px-4 py-3">
             @if($unreadCount > 0)
-                <form method="POST" action="{{ route('notifications.read-all') }}" class="flex-1" x-show="unreadCount > 0">
+                <form method="POST"
+                      action="{{ route('notifications.read-all') }}"
+                      @submit.prevent="markAllRead(@js(route('notifications.read-all')))"
+                      class="flex-1"
+                      x-show="unreadCount > 0">
                     @csrf
                     @method('PATCH')
                     <button type="submit"
-                            class="btn-scale inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-soft hover:text-brand-500 cursor-pointer">
+                            :disabled="markingAll"
+                            class="btn-scale inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-soft hover:text-brand-500 disabled:opacity-60 cursor-pointer">
                         <x-icon name="check" class="size-3.5 text-success" />
-                        <span>Mark all as read</span>
+                        <span x-text="markingAll ? 'Marking...' : 'Mark all as read'">Mark all as read</span>
                     </button>
                 </form>
             @endif

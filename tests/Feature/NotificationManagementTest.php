@@ -83,6 +83,34 @@ it('marks all notifications as read', function () {
     expect($user->fresh()->unreadNotifications()->count())->toBe(0);
 });
 
+it('redirects back to the current page when marking all notifications as read', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+
+    NotificationService::notify($user, 'First', 'Body', null, 'warning');
+    NotificationService::notify($user, 'Second', 'Body', null, 'info');
+
+    $this->actingAs($user)
+        ->from(route('dashboard'))
+        ->patch(route('notifications.read-all'))
+        ->assertRedirect(route('dashboard'));
+
+    expect($user->fresh()->unreadNotifications()->count())->toBe(0);
+});
+
+it('marks all notifications as read over json without redirecting', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+
+    NotificationService::notify($user, 'First', 'Body', null, 'warning');
+    NotificationService::notify($user, 'Second', 'Body', null, 'info');
+
+    $this->actingAs($user)
+        ->patchJson(route('notifications.read-all'))
+        ->assertOk()
+        ->assertJsonPath('success', true);
+
+    expect($user->fresh()->unreadNotifications()->count())->toBe(0);
+});
+
 it('filters unread notifications', function () {
     $user = User::factory()->create(['email_verified_at' => now()]);
 

@@ -537,7 +537,7 @@ foreach ($menuGroups as $gIdx => $g) {
                     :class="isActive('{{ $subItem['path'] }}') ? 'bg-brand-500/10 text-brand-500 font-semibold ring-1 ring-brand-500/20' : 'text-muted hover:bg-soft/60 hover:text-ink'">
                     <span class="truncate">{{ __($subItem['name']) }}</span>
                     @if (!empty($subItem['badge']))
-                    <span class="rounded-full bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger tabular-nums leading-none">{{ $subItem['badge'] }}</span>
+                    <span @if(($subItem['path'] ?? '') === '/notifications') data-notifications-badge @endif class="rounded-full bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger tabular-nums leading-none">{{ $subItem['badge'] }}</span>
                     @elseif (!empty($subItem['new']))
                     <span class="rounded-full bg-brand-500/10 px-1.5 py-0.2 text-[9px] font-bold text-brand-500 uppercase">New</span>
                     @endif
@@ -563,8 +563,8 @@ foreach ($menuGroups as $gIdx => $g) {
                 <span class="erp-sidebar-label truncate whitespace-nowrap">{{ __($item['name']) }}</span>
               </span>
               @if (!empty($item['badge']))
-              <span class="erp-sidebar-label rounded-full bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger tabular-nums leading-none">{{ $item['badge'] }}</span>
-              <span aria-hidden="true" class="erp-sidebar-collapsed-dot hidden absolute top-2 right-2 size-2 rounded-full bg-danger ring-2 ring-surface"></span>
+              <span @if(($item['path'] ?? '') === '/notifications') data-notifications-badge @endif class="erp-sidebar-label rounded-full bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger tabular-nums leading-none">{{ $item['badge'] }}</span>
+              <span aria-hidden="true" @if(($item['path'] ?? '') === '/notifications') data-notifications-dot @endif class="erp-sidebar-collapsed-dot hidden absolute top-2 right-2 size-2 rounded-full bg-danger ring-2 ring-surface"></span>
               @elseif (!empty($item['new']))
               <span class="erp-sidebar-label rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-bold text-brand-500 uppercase">New</span>
               @endif

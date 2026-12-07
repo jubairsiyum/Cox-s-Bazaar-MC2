@@ -69,11 +69,18 @@ class NotificationController extends Controller
     /**
      * Mark every unread notification of the user as read.
      */
-    public function readAll(Request $request): RedirectResponse
+    public function readAll(Request $request): JsonResponse|RedirectResponse
     {
-        $request->user()->unreadNotifications()->get()->each->markAsRead();
+        NotificationService::scopeFor($request->user()->unreadNotifications(), $request->user())
+            ->get()
+            ->each
+            ->markAsRead();
 
-        return redirect()->route('notifications.index')
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true]);
+        }
+
+        return redirect()->back(fallback: route('notifications.index'))
             ->with('success', 'All notifications marked as read.');
     }
 }
