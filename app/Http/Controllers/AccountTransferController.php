@@ -48,12 +48,14 @@ class AccountTransferController extends Controller
         $transfersQuery = AccountTransfer::query();
         if (BranchScope::isRestricted($user)) {
             $branchId = BranchScope::locationId($user);
-            $transfersQuery->where(function ($q) use ($branchId) {
-                if ($branchId !== null) {
+            if ($branchId === null) {
+                $transfersQuery->whereRaw('1 = 0');
+            } else {
+                $transfersQuery->where(function ($q) use ($branchId) {
                     $q->where('location_id', $branchId)
                         ->orWhereHas('toAccount', fn ($tq) => $tq->where('location_id', $branchId));
-                }
-            });
+                });
+            }
         }
 
         $transfers = $transfersQuery
@@ -74,12 +76,14 @@ class AccountTransferController extends Controller
         $monthTotalsQuery = AccountTransfer::query();
         if (BranchScope::isRestricted($user)) {
             $branchId = BranchScope::locationId($user);
-            $monthTotalsQuery->where(function ($q) use ($branchId) {
-                if ($branchId !== null) {
+            if ($branchId === null) {
+                $monthTotalsQuery->whereRaw('1 = 0');
+            } else {
+                $monthTotalsQuery->where(function ($q) use ($branchId) {
                     $q->where('location_id', $branchId)
                         ->orWhereHas('toAccount', fn ($tq) => $tq->where('location_id', $branchId));
-                }
-            });
+                });
+            }
         }
 
         $monthTotals = $monthTotalsQuery

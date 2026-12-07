@@ -56,10 +56,15 @@ backup_db() {   # MySQL/MariaDB dump into storage/backups (last 5 kept)
     local dir=storage/backups host port file
     host="$(env_val DB_HOST)"; port="$(env_val DB_PORT)"
     mkdir -p "$dir"
+    chmod 700 "$dir"
     file="$dir/$(env_val DB_DATABASE)-$(date +%Y%m%d-%H%M%S).sql.gz"
-    MYSQL_PWD="$(env_val DB_PASSWORD)" mysqldump --single-transaction --routines --no-tablespaces \
-        -h "${host:-127.0.0.1}" -P "${port:-3306}" -u "$(env_val DB_USERNAME)" "$(env_val DB_DATABASE)" \
-        | gzip > "$file" || { rm -f "$file"; fail "Database backup failed."; }
+    (
+        umask 077
+        MYSQL_PWD="$(env_val DB_PASSWORD)" mysqldump --single-transaction --routines --no-tablespaces \
+            -h "${host:-127.0.0.1}" -P "${port:-3306}" -u "$(env_val DB_USERNAME)" "$(env_val DB_DATABASE)" \
+            | gzip > "$file"
+    ) || { rm -f "$file"; fail "Database backup failed."; }
+    chmod 600 "$file"
     ls -1t "$dir"/*.sql.gz | tail -n +6 | xargs -r rm -f --
     log "Database backed up: $file"
 }
@@ -127,7 +132,9 @@ main() {
     "$PHP" -r 'exit(PHP_VERSION_ID >= 80300 ? 0 : 1);' || fail "PHP 8.3+ is required."
     [[ -n "$(env_val APP_KEY)" ]] || fail "APP_KEY is empty: run 'php artisan key:generate'."
     [[ -n "$(env_val APP_URL)" ]] || fail "APP_URL is empty in .env."
-    [[ "$(env_val APP_DEBUG)" != "true" ]] || log "WARNING: APP_DEBUG=true in production"
+    if [[ "$(env_val APP_ENV)" == "production" && "$(env_val APP_DEBUG)" == "true" ]]; then
+        fail "APP_DEBUG=true is not allowed in production."
+    fi
 
     # One deploy at a time
     if command -v flock >/dev/null; then
@@ -157,6 +164,7 @@ main() {
 
     mkdir -p storage/framework/{cache,sessions,views} bootstrap/cache
     chmod -R ug+rwX storage bootstrap/cache || log "WARNING: chmod failed, check permissions"
+    [[ ! -d storage/backups ]] || chmod -R go-rwx storage/backups || true
 
     # Build, migrate, cache
     log "Installing PHP dependencies";  install_deps

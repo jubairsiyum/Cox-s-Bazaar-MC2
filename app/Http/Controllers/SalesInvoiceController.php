@@ -122,7 +122,8 @@ class SalesInvoiceController extends Controller
     {
         $this->authorize('create', SalesInvoice::class);
 
-        $order = SalesOrder::query()->with('items.unit')
+        $order = SalesScope::scopeQuery(SalesOrder::query(), $request->user())
+            ->with('items.unit')
             ->find(old('sales_order_id', $request->input('sales_order')));
 
         return view('sales-invoices.create', [
@@ -246,7 +247,7 @@ class SalesInvoiceController extends Controller
         $salesInvoice->load('items');
 
         $order = old('sales_order_id')
-            ? SalesOrder::query()->with('items.unit')->find(old('sales_order_id'))
+            ? SalesScope::scopeQuery(SalesOrder::query(), $request->user())->with('items.unit')->find(old('sales_order_id'))
             : $salesInvoice->salesOrder()->with('items.unit')->first();
 
         return view('sales-invoices.edit', [

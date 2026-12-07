@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PurchaseReturnController extends Controller
 {
@@ -79,7 +80,8 @@ class PurchaseReturnController extends Controller
     {
         $this->authorize('create', PurchaseReturn::class);
 
-        $parent = PurchaseOrder::query()->with('items.unit')
+        $parent = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items.unit')
             ->find(old('purchase_order_id', $request->input('purchase_order')));
 
         return view('purchase-returns.create', [
@@ -102,7 +104,9 @@ class PurchaseReturnController extends Controller
         $this->authorize('create', PurchaseReturn::class);
 
         $validated = $request->validated();
-        $order = PurchaseOrder::query()->with('items')->findOrFail($validated['purchase_order_id']);
+        $order = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['purchase_order_id']);
         $items = $this->returnableItems($validated['items']);
 
         try {
@@ -170,7 +174,7 @@ class PurchaseReturnController extends Controller
         $purchaseReturn->load('items');
 
         $order = old('purchase_order_id')
-            ? PurchaseOrder::query()->with('items.unit')->find(old('purchase_order_id'))
+            ? LocationScope::scopeQuery(PurchaseOrder::query(), Auth::user())->with('items.unit')->find(old('purchase_order_id'))
             : $purchaseReturn->purchaseOrder()->with('items.unit')->first();
 
         $quantities = old('items')
@@ -202,7 +206,9 @@ class PurchaseReturnController extends Controller
         $originalQuantities = $purchaseReturn->items->pluck('quantity', 'unit_id')->all();
         $wasApproved = $purchaseReturn->approval_status === ApprovalStatus::Approved;
         $validated = $request->validated();
-        $order = PurchaseOrder::query()->with('items')->findOrFail($validated['purchase_order_id']);
+        $order = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['purchase_order_id']);
         $items = $this->returnableItems($validated['items']);
 
         try {
@@ -254,6 +260,7 @@ class PurchaseReturnController extends Controller
             PurchaseReturnService::releaseSupplierDue($purchaseReturn);
 
             if ($purchaseReturn->document) {
+                Storage::disk('local')->delete($purchaseReturn->document);
                 Storage::disk('public')->delete($purchaseReturn->document);
             }
 
@@ -650,12 +657,35 @@ class PurchaseReturnController extends Controller
     }
 
     /**
-     * Store the uploaded document and return its public path.
+     * Stream the attached purchase return document to an authorized user.
+     */
+    public function document(PurchaseReturn $purchaseReturn): StreamedResponse
+    {
+        $this->authorize('view', $purchaseReturn);
+
+        $path = $purchaseReturn->document;
+        abort_if($path === null || $path === '', 404);
+
+        $disk = match (true) {
+            Storage::disk('local')->exists($path) => 'local',
+            Storage::disk('public')->exists($path) => 'public',
+            default => null,
+        };
+
+        abort_if($disk === null, 404);
+
+        return Storage::disk($disk)->download($path, basename($path), [
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Store the uploaded document on the private disk and return its path.
      */
     private function storeDocument(Request $request): ?string
     {
         return $request->hasFile('document')
-            ? $request->file('document')->store('purchase-documents', 'public')
+            ? $request->file('document')->store('purchase-documents', 'local')
             : null;
     }
 
@@ -669,6 +699,7 @@ class PurchaseReturnController extends Controller
         $previous = $original['document'] ?? null;
 
         if ($previous && $request->hasFile('document')) {
+            Storage::disk('local')->delete($previous);
             Storage::disk('public')->delete($previous);
         }
     }

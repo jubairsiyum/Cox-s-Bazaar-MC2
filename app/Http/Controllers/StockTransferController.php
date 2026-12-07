@@ -1448,9 +1448,20 @@ class StockTransferController extends Controller
             $columns = $availableColumns;
         }
 
-        $transfers = StockTransfer::query()
+        $query = StockTransfer::query()
             ->with(['fromLocation', 'toLocation', 'toDsrProfile.user'])
-            ->when($search !== '', fn ($q) => $q->search($search))
+            ->when($search !== '', fn ($q) => $q->search($search));
+
+        $ids = LocationScope::accessibleLocationIds($request->user());
+        if ($ids !== null) {
+            if ($ids === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where(fn ($q) => $q->whereIn('from_location_id', $ids)->orWhereIn('to_location_id', $ids));
+            }
+        }
+
+        $transfers = $query
             ->orderBy('transfer_date', 'desc')
             ->get();
 

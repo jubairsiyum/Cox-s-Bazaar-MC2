@@ -12,13 +12,18 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable implements MustVerifyEmail
 {
     use HasFactory, HasRoles, Notifiable, SoftDeletes;
 
-    private ?bool $isFieldRepresentativeCache = null;
+    protected $attributes = [
+        'status' => UserStatus::Active->value,
+    ];
 
     protected $fillable = [
         'name',
@@ -91,6 +96,27 @@ class User extends Authenticatable implements MustVerifyEmail
     public function deactivate(): void
     {
         $this->update(['status' => UserStatus::Inactive]);
+        $this->revokeSessions();
+    }
+
+    /**
+     * Invalidate persisted database sessions and rotate the remember token
+     * so deactivated, deleted, or password-changed accounts cannot reuse old sessions.
+     */
+    public function revokeSessions(?string $exceptSessionId = null): void
+    {
+        $this->forceFill([
+            'remember_token' => Str::random(60),
+        ])->saveQuietly();
+
+        $sessionTable = (string) config('session.table', 'sessions');
+
+        if ($sessionTable !== '' && Schema::hasTable($sessionTable)) {
+            DB::table($sessionTable)
+                ->where('user_id', $this->getKey())
+                ->when($exceptSessionId !== null && $exceptSessionId !== '', fn ($q) => $q->where('id', '!=', $exceptSessionId))
+                ->delete();
+        }
     }
 
     public function getInitialsAttribute(): string

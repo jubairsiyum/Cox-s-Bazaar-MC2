@@ -9,6 +9,7 @@ use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesReturnStatus;
 use App\Models\SalesInvoice;
 use App\Models\SalesReturn;
+use App\Services\SalesScope;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -35,7 +36,7 @@ class StoreSalesReturnRequest extends FormRequest
                 function (string $attribute, mixed $value, \Closure $fail): void {
                     $invoice = SalesInvoice::query()->find($value);
 
-                    if ($invoice === null) {
+                    if ($invoice === null || ! SalesScope::canAccessRecord($this->user(), $invoice)) {
                         $fail('The selected invoice is invalid.');
 
                         return;
@@ -51,7 +52,8 @@ class StoreSalesReturnRequest extends FormRequest
                 'integer',
                 'exists:customers,id',
                 function (string $attribute, mixed $value, \Closure $fail): void {
-                    $invoice = SalesInvoice::query()->find($this->input('sales_invoice_id'));
+                    $invoice = SalesScope::scopeQuery(SalesInvoice::query(), $this->user())
+                        ->find($this->input('sales_invoice_id'));
 
                     if ($invoice !== null && (int) $invoice->customer_id !== (int) $value) {
                         $fail('The selected invoice does not belong to the selected customer.');
@@ -128,7 +130,9 @@ class StoreSalesReturnRequest extends FormRequest
      */
     protected function returnableQuantities(): Collection
     {
-        $invoice = SalesInvoice::query()->with('items')->find($this->input('sales_invoice_id'));
+        $invoice = SalesScope::scopeQuery(SalesInvoice::query(), $this->user())
+            ->with('items')
+            ->find($this->input('sales_invoice_id'));
 
         if ($invoice === null) {
             return collect();

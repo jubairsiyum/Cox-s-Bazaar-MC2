@@ -73,12 +73,14 @@ class AccountTransactionController extends Controller
 
         if (BranchScope::isRestricted($user)) {
             $branchId = BranchScope::locationId($user);
-            $trBase->where(function ($q) use ($branchId) {
-                if ($branchId !== null) {
+            if ($branchId === null) {
+                $trBase->whereRaw('1 = 0');
+            } else {
+                $trBase->where(function ($q) use ($branchId) {
                     $q->where('location_id', $branchId)
                         ->orWhereHas('toAccount', fn ($tq) => $tq->where('location_id', $branchId));
-                }
-            });
+                });
+            }
         }
 
         if ($type === 'transfer') {

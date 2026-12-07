@@ -7,6 +7,7 @@ namespace App\Exports;
 use App\Helpers\Money;
 use App\Models\SalesInvoice;
 use App\Models\User;
+use App\Support\SpreadsheetSanitizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -94,7 +95,7 @@ class SalesInvoiceExport implements FromCollection, WithHeadings, WithMapping
             };
         }
 
-        return $mapped;
+        return SpreadsheetSanitizer::sanitizeRow($mapped);
     }
 
     /**

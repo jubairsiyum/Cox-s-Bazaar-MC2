@@ -77,7 +77,8 @@ class SalesReturnController extends Controller
     {
         $this->authorize('create', SalesReturn::class);
 
-        $invoice = SalesInvoice::query()->with('items.unit')
+        $invoice = SalesScope::scopeQuery(SalesInvoice::query(), $request->user())
+            ->with('items.unit')
             ->find(old('sales_invoice_id', $request->input('invoice')));
 
         return view('sales-returns.create', [
@@ -94,7 +95,9 @@ class SalesReturnController extends Controller
     public function store(StoreSalesReturnRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $invoice = SalesInvoice::query()->with('items')->findOrFail($validated['sales_invoice_id']);
+        $invoice = SalesScope::scopeQuery(SalesInvoice::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['sales_invoice_id']);
         $items = $this->returnableItems($validated['items']);
 
         $return = DB::transaction(function () use ($request, $validated, $invoice, $items) {
@@ -153,7 +156,7 @@ class SalesReturnController extends Controller
         $salesReturn->load('items');
 
         $invoice = old('sales_invoice_id')
-            ? SalesInvoice::query()->with('items.unit')->find(old('sales_invoice_id'))
+            ? SalesScope::scopeQuery(SalesInvoice::query(), Auth::user())->with('items.unit')->find(old('sales_invoice_id'))
             : $salesReturn->salesInvoice()->with('items.unit')->first();
 
         return view('sales-returns.edit', [
@@ -178,7 +181,9 @@ class SalesReturnController extends Controller
 
         $original = $salesReturn->getOriginal();
         $validated = $request->validated();
-        $invoice = SalesInvoice::query()->with('items')->findOrFail($validated['sales_invoice_id']);
+        $invoice = SalesScope::scopeQuery(SalesInvoice::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['sales_invoice_id']);
         $items = $this->returnableItems($validated['items']);
         $wasRejected = $salesReturn->status === SalesReturnStatus::Rejected;
 
