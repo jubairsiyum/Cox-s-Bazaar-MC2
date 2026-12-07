@@ -456,6 +456,7 @@ Route::middleware('auth')->group(function () {
         Route::get('purchase-invoices/pdf-view', [PurchaseOrderController::class, 'pdfView'])->name('purchase-invoices.pdf-view');
         Route::get('purchase-invoices/print-view', [PurchaseOrderController::class, 'printView'])->name('purchase-invoices.print-view');
         Route::get('purchase-invoices/export/{format?}', [PurchaseOrderController::class, 'export'])->name('purchase-invoices.export');
+        Route::get('purchase-invoices/{purchaseOrder}/document', [PurchaseOrderController::class, 'document'])->name('purchase-invoices.document');
         Route::get('purchase-invoices/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-invoices.show');
     });
 
@@ -506,6 +507,7 @@ Route::middleware('auth')->group(function () {
         // complete documents that still carry the old pending approval state.
         Route::patch('purchase-returns/{purchaseReturn}/approve', [PurchaseReturnController::class, 'approve'])->name('purchase-returns.approve');
         Route::patch('purchase-returns/{purchaseReturn}/reject', [PurchaseReturnController::class, 'reject'])->name('purchase-returns.reject');
+        Route::get('purchase-returns/{purchaseReturn}/document', [PurchaseReturnController::class, 'document'])->name('purchase-returns.document');
         Route::get('purchase-returns/{purchaseReturn}', [PurchaseReturnController::class, 'show'])->name('purchase-returns.show');
     });
 });
@@ -777,9 +779,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware(['verified', 'permission:sales-invoices.view|finance.view'])
         ->name('branch-targets.index');
     Route::post('branch-targets', [BranchTargetController::class, 'store'])
-        ->middleware('verified')
+        ->middleware(['verified', 'role:Super Admin'])
         ->name('branch-targets.store');
     Route::delete('branch-targets/{branchTarget}', [BranchTargetController::class, 'destroy'])
-        ->middleware('verified')
+        ->middleware(['verified', 'role:Super Admin'])
         ->name('branch-targets.destroy');
 });

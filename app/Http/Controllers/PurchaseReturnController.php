@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PurchaseReturnController extends Controller
 {
@@ -259,6 +260,7 @@ class PurchaseReturnController extends Controller
             PurchaseReturnService::releaseSupplierDue($purchaseReturn);
 
             if ($purchaseReturn->document) {
+                Storage::disk('local')->delete($purchaseReturn->document);
                 Storage::disk('public')->delete($purchaseReturn->document);
             }
 
@@ -655,12 +657,35 @@ class PurchaseReturnController extends Controller
     }
 
     /**
-     * Store the uploaded document and return its public path.
+     * Stream the attached purchase return document to an authorized user.
+     */
+    public function document(PurchaseReturn $purchaseReturn): StreamedResponse
+    {
+        $this->authorize('view', $purchaseReturn);
+
+        $path = $purchaseReturn->document;
+        abort_if($path === null || $path === '', 404);
+
+        $disk = match (true) {
+            Storage::disk('local')->exists($path) => 'local',
+            Storage::disk('public')->exists($path) => 'public',
+            default => null,
+        };
+
+        abort_if($disk === null, 404);
+
+        return Storage::disk($disk)->download($path, basename($path), [
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Store the uploaded document on the private disk and return its path.
      */
     private function storeDocument(Request $request): ?string
     {
         return $request->hasFile('document')
-            ? $request->file('document')->store('purchase-documents', 'public')
+            ? $request->file('document')->store('purchase-documents', 'local')
             : null;
     }
 
@@ -674,6 +699,7 @@ class PurchaseReturnController extends Controller
         $previous = $original['document'] ?? null;
 
         if ($previous && $request->hasFile('document')) {
+            Storage::disk('local')->delete($previous);
             Storage::disk('public')->delete($previous);
         }
     }

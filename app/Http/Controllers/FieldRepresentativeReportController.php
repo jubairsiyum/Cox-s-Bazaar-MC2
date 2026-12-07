@@ -11,6 +11,7 @@ use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
 use App\Models\SalesInvoice;
 use App\Models\SalesInvoiceItem;
+use App\Support\SpreadsheetSanitizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -64,7 +65,7 @@ class FieldRepresentativeReportController extends Controller
                 for ($page = 1; ; $page++) {
                     $results = (clone $query)->paginate(500, ['*'], 'page', $page);
                     foreach ($results as $record) {
-                        fputcsv($stream, $this->row($report, $record, $to));
+                        fputcsv($stream, SpreadsheetSanitizer::sanitizeRow($this->row($report, $record, $to)));
                     }
                     if ($page >= $results->lastPage()) {
                         break;

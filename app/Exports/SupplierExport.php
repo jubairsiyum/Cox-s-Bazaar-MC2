@@ -6,6 +6,7 @@ namespace App\Exports;
 
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\SpreadsheetSanitizer;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -103,6 +104,6 @@ class SupplierExport implements FromCollection, WithHeadings, WithMapping
             };
         }
 
-        return $mapped;
+        return SpreadsheetSanitizer::sanitizeRow($mapped);
     }
 }

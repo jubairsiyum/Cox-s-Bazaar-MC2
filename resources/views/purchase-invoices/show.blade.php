@@ -223,7 +223,7 @@
                         </dd>
                     </div>
                     @if($order->document)
-                        <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($order->document) }}" target="_blank"
+                        <a href="{{ route('purchase-invoices.document', $order) }}" target="_blank"
                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500/10 px-3 py-1.5 text-xs font-semibold text-brand-500 ring-1 ring-brand-500/20 hover:bg-brand-500 hover:text-on-brand transition-colors shrink-0">
                             <x-svg.paper-clip class="size-3.5" />
                             <span>View document</span>

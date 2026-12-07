@@ -32,6 +32,7 @@ use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Purchases are the products received from suppliers.
@@ -265,6 +266,7 @@ class PurchaseOrderController extends Controller
                 }
 
                 if ($purchaseOrder->document) {
+                    Storage::disk('local')->delete($purchaseOrder->document);
                     Storage::disk('public')->delete($purchaseOrder->document);
                 }
 
@@ -644,12 +646,35 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * Store the uploaded document and return its public path.
+     * Stream the attached purchase document to an authorized user.
+     */
+    public function document(PurchaseOrder $purchaseOrder): StreamedResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+
+        $path = $purchaseOrder->document;
+        abort_if($path === null || $path === '', 404);
+
+        $disk = match (true) {
+            Storage::disk('local')->exists($path) => 'local',
+            Storage::disk('public')->exists($path) => 'public',
+            default => null,
+        };
+
+        abort_if($disk === null, 404);
+
+        return Storage::disk($disk)->download($path, basename($path), [
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Store the uploaded document on the private disk and return its path.
      */
     private function storeDocument(Request $request): ?string
     {
         return $request->hasFile('document')
-            ? $request->file('document')->store('purchase-documents', 'public')
+            ? $request->file('document')->store('purchase-documents', 'local')
             : null;
     }
 
@@ -663,6 +688,7 @@ class PurchaseOrderController extends Controller
         $previous = $original['document'] ?? null;
 
         if ($previous && $request->hasFile('document')) {
+            Storage::disk('local')->delete($previous);
             Storage::disk('public')->delete($previous);
         }
     }

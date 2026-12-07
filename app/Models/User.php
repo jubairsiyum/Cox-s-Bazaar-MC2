@@ -100,10 +100,10 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
-     * Invalidate all persisted database sessions and rotate the remember token
-     * so deactivated or deleted accounts lose access immediately.
+     * Invalidate persisted database sessions and rotate the remember token
+     * so deactivated, deleted, or password-changed accounts cannot reuse old sessions.
      */
-    public function revokeSessions(): void
+    public function revokeSessions(?string $exceptSessionId = null): void
     {
         $this->forceFill([
             'remember_token' => Str::random(60),
@@ -112,7 +112,10 @@ class User extends Authenticatable implements MustVerifyEmail
         $sessionTable = (string) config('session.table', 'sessions');
 
         if ($sessionTable !== '' && Schema::hasTable($sessionTable)) {
-            DB::table($sessionTable)->where('user_id', $this->getKey())->delete();
+            DB::table($sessionTable)
+                ->where('user_id', $this->getKey())
+                ->when($exceptSessionId !== null && $exceptSessionId !== '', fn ($q) => $q->where('id', '!=', $exceptSessionId))
+                ->delete();
         }
     }
 

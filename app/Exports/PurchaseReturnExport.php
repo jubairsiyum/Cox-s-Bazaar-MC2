@@ -8,6 +8,7 @@ use App\Helpers\Money;
 use App\Models\PurchaseReturn;
 use App\Models\User;
 use App\Services\LocationScope;
+use App\Support\SpreadsheetSanitizer;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -91,6 +92,6 @@ class PurchaseReturnExport implements FromCollection, WithHeadings, WithMapping
             };
         }
 
-        return $mapped;
+        return SpreadsheetSanitizer::sanitizeRow($mapped);
     }
 }

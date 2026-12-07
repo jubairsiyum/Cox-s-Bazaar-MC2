@@ -7,6 +7,7 @@ use App\Enums\ReturnCondition;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
 use App\Enums\UserStatus;
+use App\Exports\CustomerExport;
 use App\Models\Account;
 use App\Models\AccountTransfer;
 use App\Models\Brand;
@@ -26,10 +27,14 @@ use App\Models\StockTransfer;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
+use App\Support\SpreadsheetSanitizer;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
@@ -329,4 +334,152 @@ it('immediately logs out deactivated users and purges persisted sessions on deac
     $this->actingAs($staff)
         ->getJson(route('notifications.index'))
         ->assertUnauthorized();
+});
+
+it('neutralizes spreadsheet formula injection while preserving numeric values', function () {
+    expect(SpreadsheetSanitizer::sanitize('=SUM(A1:A2)'))->toBe("'=SUM(A1:A2)")
+        ->and(SpreadsheetSanitizer::sanitize('+cmd|calc'))->toBe("'+cmd|calc")
+        ->and(SpreadsheetSanitizer::sanitize('-2+3'))->toBe("'-2+3")
+        ->and(SpreadsheetSanitizer::sanitize('@IMPORTXML()'))->toBe("'@IMPORTXML()")
+        ->and(SpreadsheetSanitizer::sanitize("\t=1+1"))->toBe("'\t=1+1")
+        ->and(SpreadsheetSanitizer::sanitize("\r+1"))->toBe("'\r+1")
+        ->and(SpreadsheetSanitizer::sanitize('-250.50'))->toBe('-250.50')
+        ->and(SpreadsheetSanitizer::sanitize('Regular Name'))->toBe('Regular Name')
+        ->and(SpreadsheetSanitizer::sanitize(42))->toBe(42);
+
+    $customer = Customer::factory()->make([
+        'customer_id' => 'CUST-1',
+        'name' => '=HYPERLINK("http://evil.example","Click")',
+        'status' => 'active',
+    ]);
+
+    $row = (new CustomerExport('', '', 'name'))->map($customer);
+    expect($row[0])->toBe('\'=HYPERLINK("http://evil.example","Click")');
+});
+
+it('streams purchase and purchase return documents only to authorized branch users', function () {
+    Storage::fake('local');
+    Storage::fake('public');
+
+    $branchA = Location::factory()->create(['name' => 'Branch A']);
+    $branchB = Location::factory()->create(['name' => 'Branch B']);
+
+    Storage::disk('local')->put('purchase-documents/invoice-a.pdf', '%PDF-1.4 sample');
+    Storage::disk('local')->put('purchase-documents/return-a.pdf', '%PDF-1.4 return');
+
+    $orderA = PurchaseOrder::factory()->create([
+        'location_id' => $branchA->id,
+        'document' => 'purchase-documents/invoice-a.pdf',
+    ]);
+    $returnA = PurchaseReturn::factory()->create([
+        'purchase_order_id' => $orderA->id,
+        'supplier_id' => $orderA->supplier_id,
+        'location_id' => $branchA->id,
+        'document' => 'purchase-documents/return-a.pdf',
+    ]);
+
+    $userA = securityBranchUser($branchA, ['purchase-invoices.view', 'purchase-returns.manage']);
+    $userB = securityBranchUser($branchB, ['purchase-invoices.view', 'purchase-returns.manage']);
+
+    $this->get(route('purchase-invoices.document', $orderA))->assertRedirect(route('login'));
+    $this->get(route('purchase-returns.document', $returnA))->assertRedirect(route('login'));
+
+    $this->actingAs($userB)->get(route('purchase-invoices.document', $orderA))->assertForbidden();
+    $this->actingAs($userB)->get(route('purchase-returns.document', $returnA))->assertForbidden();
+
+    $this->actingAs($userA)
+        ->get(route('purchase-invoices.document', $orderA))
+        ->assertOk()
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertDownload('invoice-a.pdf');
+
+    $this->actingAs($userA)
+        ->get(route('purchase-returns.document', $returnA))
+        ->assertOk()
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertDownload('return-a.pdf');
+});
+
+it('attaches full CSP headers on authenticated ERP routes in staging and production', function () {
+    $user = securityBranchUser(Location::factory()->create());
+
+    foreach (['staging', 'production'] as $env) {
+        app()->detectEnvironment(fn () => $env);
+
+        try {
+            $response = $this->actingAs($user)
+                ->get(route('notifications.index'))
+                ->assertOk()
+                ->assertHeader('Content-Security-Policy');
+
+            $csp = (string) $response->headers->get('Content-Security-Policy');
+            expect($csp)
+                ->toContain("default-src 'self'")
+                ->toContain("form-action 'self'")
+                ->toContain("connect-src 'self'")
+                ->toContain("frame-ancestors 'none'");
+        } finally {
+            app()->detectEnvironment(fn () => 'testing');
+        }
+    }
+});
+
+it('requires email re-verification on profile email change and revokes other sessions on password change', function () {
+    Notification::fake();
+
+    $user = User::factory()->create([
+        'email' => 'old@example.com',
+        'email_verified_at' => now(),
+        'password' => Hash::make('OldPassword@123'),
+        'remember_token' => 'old-remember-token',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('profile.update'), [
+            'name' => $user->name,
+            'email' => 'new@example.com',
+            'phone' => $user->phone,
+        ])
+        ->assertRedirect();
+
+    expect($user->fresh()->email)->toBe('new@example.com')
+        ->and($user->fresh()->email_verified_at)->toBeNull();
+    Notification::assertSentTo($user, VerifyEmail::class);
+
+    // Re-verify to test password change session revocation.
+    $user->forceFill(['email_verified_at' => now()])->save();
+
+    DB::table(config('session.table', 'sessions'))->insert([
+        'id' => 'other-device-session-id',
+        'user_id' => $user->id,
+        'ip_address' => '198.51.100.10',
+        'user_agent' => 'OtherBrowser',
+        'payload' => base64_encode('a:0:{}'),
+        'last_activity' => time(),
+    ]);
+
+    $this->actingAs($user)
+        ->put(route('password.update'), [
+            'current_password' => 'OldPassword@123',
+            'password' => 'NewStrongPass@456',
+            'password_confirmation' => 'NewStrongPass@456',
+        ])
+        ->assertRedirect()
+        ->assertSessionHasNoErrors();
+
+    expect($user->fresh()->remember_token)->not->toBe('old-remember-token')
+        ->and(DB::table(config('session.table', 'sessions'))->where('id', 'other-device-session-id')->exists())->toBeFalse();
+});
+
+it('blocks non-super-admin users from branch-targets write routes at middleware level', function () {
+    $branch = Location::factory()->create();
+    $manager = securityBranchUser($branch, ['sales-invoices.view', 'finance.view']);
+
+    $this->actingAs($manager)
+        ->post(route('branch-targets.store'), [
+            'location_id' => $branch->id,
+            'target_month' => now()->format('Y-m'),
+            'target_amount' => 100000,
+        ])
+        ->assertForbidden();
 });

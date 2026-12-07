@@ -6,6 +6,7 @@ namespace App\Exports;
 
 use App\Models\Product;
 use App\Models\Unit;
+use App\Support\SpreadsheetSanitizer;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -72,6 +73,6 @@ class UnitExport implements FromCollection, WithHeadings, WithMapping
             };
         }
 
-        return $mapped;
+        return SpreadsheetSanitizer::sanitizeRow($mapped);
     }
 }

@@ -131,7 +131,7 @@
                     <div class="mt-2 inline-flex items-center gap-2 rounded-xl bg-soft px-3 py-1.5 text-xs border border-line">
                         <x-svg.paper-clip class="size-3.5 text-brand-500" />
                         <span class="text-muted">Current:</span>
-                        <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($order->document) }}" target="_blank"
+                        <a href="{{ route('purchase-invoices.document', $order) }}" target="_blank"
                            class="font-semibold text-brand-500 hover:underline">View document</a>
                     </div>
                 @endif

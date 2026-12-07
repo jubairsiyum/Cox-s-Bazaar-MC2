@@ -42,9 +42,12 @@ class SecurityHeaders
 
         if (app()->environment('production')) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+
+        if (! app()->environment(['local', 'testing'])) {
             $response->headers->set(
                 'Content-Security-Policy',
-                $isAuthRoute ? $this->csp($nonce) : "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+                $isAuthRoute ? $this->csp($nonce) : $this->appCsp()
             );
         }
 
@@ -61,6 +64,22 @@ class SecurityHeaders
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
             "font-src 'self' https://fonts.gstatic.com data:",
             "img-src 'self' data: https:",
+            "connect-src 'self'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ]);
+    }
+
+    private function appCsp(): string
+    {
+        return implode('; ', [
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' https://fonts.gstatic.com data:",
+            "img-src 'self' data: blob: https:",
             "connect-src 'self'",
             "form-action 'self'",
             "frame-ancestors 'none'",
