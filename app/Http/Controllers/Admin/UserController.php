@@ -167,6 +167,10 @@ class UserController extends Controller
         DB::transaction(function () use ($user, $validated): void {
             $user->save();
 
+            if (! $user->isActive()) {
+                $user->revokeSessions();
+            }
+
             if (array_key_exists('roles', $validated)) {
                 $user->syncRoles($validated['roles'] ?? []);
             }
@@ -220,7 +224,10 @@ class UserController extends Controller
 
         $this->authorize('delete', $user);
 
-        $user->delete();
+        DB::transaction(function () use ($user): void {
+            $user->revokeSessions();
+            $user->delete();
+        });
 
         AuditService::deleted($user, 'User account deleted.');
 

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Requests\SalesInvoice;
 
 use App\Models\SalesInvoice;
+use App\Models\SalesOrder;
 use App\Services\MoneyMath;
+use App\Services\SalesScope;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\ValidationRule;
 use Illuminate\Validation\Validator;
@@ -30,7 +32,17 @@ class UpdateSalesInvoiceRequest extends FormRequest
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'dsr_profile_id' => ['nullable', 'integer', 'exists:dsr_profiles,id'],
             'sale_channel' => ['nullable', 'in:warehouse,sr,dsr'],
-            'sales_order_id' => ['nullable', 'integer', 'exists:sales_orders,id'],
+            'sales_order_id' => [
+                'nullable',
+                'integer',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $order = SalesOrder::query()->find($value);
+
+                    if ($order === null || ! SalesScope::canAccessRecord($this->user(), $order)) {
+                        $fail('The selected sales order is invalid.');
+                    }
+                },
+            ],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],

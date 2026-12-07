@@ -342,7 +342,7 @@ class StockAdjustmentController extends Controller
             $columns = $availableColumns;
         }
 
-        $adjustments = StockAdjustment::query()
+        $adjustments = LocationScope::scopeQuery(StockAdjustment::query(), $request->user())
             ->with('creator')
             ->when($search !== '', fn ($q) => $q->search($search))
             ->orderBy('adjustment_date', 'desc')

@@ -139,7 +139,7 @@ it('notifies the responsible branch managers when a return awaits approval', fun
     $manager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $location->id]);
     $manager->assignRole('Outlet Manager');
 
-    $salesUser = User::factory()->create(['email_verified_at' => now()]);
+    $salesUser = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $location->id]);
     $salesUser->assignRole('Sales Staff');
     $salesUser->givePermissionTo(['sales-returns.manage']);
 
@@ -409,7 +409,7 @@ it('lets a salesman submit a return that stays on hold', function () {
     $unit = Unit::factory()->create(['quantity' => 50]);
     $invoice = salesReturnParentInvoice($unit, 5, 200.0, ['paid_amount' => 1000]);
 
-    $salesman = User::factory()->create(['email_verified_at' => now()]);
+    $salesman = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $invoice->location_id]);
     $salesman->assignRole('Sales Staff');
 
     $this->actingAs($salesman)
@@ -459,7 +459,7 @@ it('processes a salesman return only once the manager approves it', function () 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $invoice = salesReturnParentInvoice($unit, 5, 200.0, ['location_id' => $location->id, 'paid_amount' => 1000]);
 
-    $salesman = User::factory()->create(['email_verified_at' => now()]);
+    $salesman = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $location->id]);
     $salesman->assignRole('Sales Staff');
 
     $this->actingAs($salesman)
@@ -493,7 +493,7 @@ it('leaves a salesman return unprocessed when the manager rejects it', function 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $invoice = salesReturnParentInvoice($unit, 5, 200.0, ['location_id' => $location->id, 'paid_amount' => 1000]);
 
-    $salesman = User::factory()->create(['email_verified_at' => now()]);
+    $salesman = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $location->id]);
     $salesman->assignRole('Sales Staff');
 
     $this->actingAs($salesman)

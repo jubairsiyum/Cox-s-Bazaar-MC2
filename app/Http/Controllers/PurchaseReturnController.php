@@ -79,7 +79,8 @@ class PurchaseReturnController extends Controller
     {
         $this->authorize('create', PurchaseReturn::class);
 
-        $parent = PurchaseOrder::query()->with('items.unit')
+        $parent = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items.unit')
             ->find(old('purchase_order_id', $request->input('purchase_order')));
 
         return view('purchase-returns.create', [
@@ -102,7 +103,9 @@ class PurchaseReturnController extends Controller
         $this->authorize('create', PurchaseReturn::class);
 
         $validated = $request->validated();
-        $order = PurchaseOrder::query()->with('items')->findOrFail($validated['purchase_order_id']);
+        $order = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['purchase_order_id']);
         $items = $this->returnableItems($validated['items']);
 
         try {
@@ -170,7 +173,7 @@ class PurchaseReturnController extends Controller
         $purchaseReturn->load('items');
 
         $order = old('purchase_order_id')
-            ? PurchaseOrder::query()->with('items.unit')->find(old('purchase_order_id'))
+            ? LocationScope::scopeQuery(PurchaseOrder::query(), Auth::user())->with('items.unit')->find(old('purchase_order_id'))
             : $purchaseReturn->purchaseOrder()->with('items.unit')->first();
 
         $quantities = old('items')
@@ -202,7 +205,9 @@ class PurchaseReturnController extends Controller
         $originalQuantities = $purchaseReturn->items->pluck('quantity', 'unit_id')->all();
         $wasApproved = $purchaseReturn->approval_status === ApprovalStatus::Approved;
         $validated = $request->validated();
-        $order = PurchaseOrder::query()->with('items')->findOrFail($validated['purchase_order_id']);
+        $order = LocationScope::scopeQuery(PurchaseOrder::query(), $request->user())
+            ->with('items')
+            ->findOrFail($validated['purchase_order_id']);
         $items = $this->returnableItems($validated['items']);
 
         try {

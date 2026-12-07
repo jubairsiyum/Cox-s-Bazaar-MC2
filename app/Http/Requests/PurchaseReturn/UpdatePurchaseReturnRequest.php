@@ -6,6 +6,7 @@ namespace App\Http\Requests\PurchaseReturn;
 
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseReturn;
+use App\Services\LocationScope;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -35,7 +36,7 @@ class UpdatePurchaseReturnRequest extends FormRequest
                 function (string $attribute, mixed $value, \Closure $fail): void {
                     $order = PurchaseOrder::query()->find($value);
 
-                    if ($order === null) {
+                    if ($order === null || ! LocationScope::canAccess($this->user(), $order->location_id)) {
                         $fail('The selected purchase is invalid.');
 
                         return;
@@ -112,7 +113,7 @@ class UpdatePurchaseReturnRequest extends FormRequest
      */
     private function purchasedQuantities(): Collection
     {
-        return PurchaseOrder::query()
+        return LocationScope::scopeQuery(PurchaseOrder::query(), $this->user())
             ->find($this->input('purchase_order_id'))
             ?->items()
             ->pluck('quantity', 'unit_id')
