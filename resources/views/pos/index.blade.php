@@ -28,7 +28,8 @@
         discountValue: @js($oldCartDiscount),
         note: @js(old('note', ''))
     })"
-    @keydown.window="if ($event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$event.ctrlKey && !$event.metaKey && !$event.altKey) { $event.preventDefault(); $refs.searchInput?.focus(); }"
+    @keydown.window="if ($event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$event.ctrlKey && !$event.metaKey && !$event.altKey) { $event.preventDefault(); $refs.searchInput?.focus(); } else if ($event.altKey && $event.key.toLowerCase() === 'i') { $event.preventDefault(); $refs.imeiInput?.focus(); }"
+    @barcode-scanned.window="handleHardwareScan($event.detail?.code)"
     class="space-y-5">
 
     {{-- Header --}}
@@ -125,6 +126,72 @@
             {{-- Left: Branch Product Catalog + Search (7 cols) --}}
             <div class="xl:col-span-7 space-y-5 min-w-0">
                 <div class="rounded-3xl border border-line bg-surface p-4 sm:p-6 shadow-card">
+                    {{-- Dedicated IMEI Scanner Bar --}}
+                    <div class="mb-4 rounded-2xl border border-brand-500/25 bg-brand-500/[0.04] p-3.5 sm:p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <label for="pos_imei_scanner" class="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ink">
+                                <span class="inline-flex size-6 items-center justify-center rounded-lg bg-brand-500/15 text-brand-500">
+                                    <svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                                        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                                        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                                        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                                        <path d="M7 8v8" />
+                                        <path d="M11 8v8" />
+                                        <path d="M15 8v8" />
+                                        <path d="M17 8v8" />
+                                    </svg>
+                                </span>
+                                <span>IMEI Scanner</span>
+                            </label>
+                            <div class="flex items-center gap-2 text-[11px] text-muted">
+                                <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success ring-1 ring-success/20">
+                                    <span class="size-1.5 rounded-full bg-success"></span>
+                                    USB / Bluetooth Ready
+                                </span>
+                                <span class="hidden sm:inline">Press <kbd class="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink">Alt+I</kbd></span>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <div class="relative flex-1">
+                                <input id="pos_imei_scanner"
+                                       x-ref="imeiInput"
+                                       type="text"
+                                       inputmode="numeric"
+                                       autocomplete="off"
+                                       x-model="imeiInput"
+                                       @keydown.enter.prevent="scanImei()"
+                                       placeholder="Scan or enter IMEI 1 / IMEI 2 and press Enter..."
+                                       class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pr-9 text-sm font-mono text-ink placeholder:font-sans placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                <button type="button"
+                                        x-show="imeiInput.trim() !== ''"
+                                        x-cloak
+                                        @click="imeiInput = ''; imeiFeedback = null; $refs.imeiInput?.focus()"
+                                        aria-label="Clear IMEI input"
+                                        class="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted hover:bg-soft hover:text-ink transition-colors cursor-pointer">
+                                    <x-svg.x class="size-3.5" />
+                                </button>
+                            </div>
+                            <button type="button"
+                                    @click="scanImei()"
+                                    :disabled="scanningImei || imeiInput.trim() === ''"
+                                    class="btn-scale inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 text-xs font-semibold text-on-brand shadow-xs transition-colors cursor-pointer shrink-0">
+                                <span x-text="scanningImei ? 'Scanning...' : 'Scan & Add'"></span>
+                            </button>
+                        </div>
+
+                        <template x-if="imeiFeedback">
+                            <p class="mt-2 text-xs font-medium flex items-center gap-1.5"
+                               :class="{
+                                   'text-success': imeiFeedback.type === 'success',
+                                   'text-warning': imeiFeedback.type === 'warning',
+                                   'text-danger': imeiFeedback.type === 'error'
+                               }"
+                               x-text="imeiFeedback.message"></p>
+                        </template>
+                    </div>
+
                     {{-- Catalog Header: Active Branch & Search Input --}}
                     <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                         <div class="{{ $isPosAdmin ? 'sm:col-span-7' : 'sm:col-span-8' }}">
@@ -345,6 +412,22 @@
                                                 <span x-show="row.branches && row.branches.length" class="truncate"
                                                       x-text="row.branches ? row.branches.map(b => b.name + ': ' + b.quantity).join(' · ') : ''"></span>
                                             </div>
+                                            <template x-if="row.scanned_imeis && row.scanned_imeis.length > 0">
+                                                <div class="mt-2 flex flex-wrap gap-1.5">
+                                                    <template x-for="(pu, puIdx) in row.scanned_imeis" :key="pu.id">
+                                                        <span class="inline-flex items-center gap-1 rounded-lg border border-brand-500/25 bg-brand-500/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-brand-600 dark:text-brand-400">
+                                                            <input type="hidden" :name="`items[${index}][product_unit_ids][]`" :value="pu.id">
+                                                            <span x-text="'IMEI: ' + pu.label"></span>
+                                                            <button type="button"
+                                                                    @click="removeScannedImei(index, puIdx)"
+                                                                    aria-label="Remove scanned IMEI"
+                                                                    class="ml-0.5 rounded p-0.5 hover:bg-danger/15 hover:text-danger transition-colors cursor-pointer">
+                                                                <x-svg.x class="size-3" />
+                                                            </button>
+                                                        </span>
+                                                    </template>
+                                                </div>
+                                            </template>
                                         </div>
                                     </div>
 
@@ -366,12 +449,12 @@
                                         <div class="flex items-center rounded-xl border border-line bg-surface overflow-hidden shadow-2xs">
                                             <button type="button"
                                                     @click="decrementRow(index)"
-                                                    :disabled="(row.quantity || 1) <= 1"
+                                                    :disabled="(row.quantity || 1) <= Math.max(1, (row.scanned_imeis || []).length)"
                                                     class="px-2 py-1.5 text-sm font-bold text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
                                                 −
                                             </button>
                                             <input type="number"
-                                                   min="1"
+                                                   :min="Math.max(1, (row.scanned_imeis || []).length)"
                                                    step="1"
                                                    :max="row.stock"
                                                    :name="`items[${index}][quantity]`"
@@ -692,8 +775,11 @@
 <script>
 function posTerminal(state) {
     return {
-        rows: Array.isArray(state.rows) ? state.rows : [],
+        rows: Array.isArray(state.rows) ? state.rows.map(r => ({ ...r, scanned_imeis: Array.isArray(r.scanned_imeis) ? r.scanned_imeis : [] })) : [],
         searchQuery: '',
+        imeiInput: '',
+        scanningImei: false,
+        imeiFeedback: null,
         selectedBrand: 'all',
         inStockOnly: false,
         results: Array.isArray(state.initialUnits) ? state.initialUnits : [],
@@ -834,6 +920,122 @@ function posTerminal(state) {
             }
         },
 
+        async handleHardwareScan(code) {
+            const raw = String(code || '').trim();
+            if (!raw) return;
+
+            const normalized = raw.replace(/[\s\-]+/g, '');
+            if (/^\d{8,20}$/.test(normalized)) {
+                const matched = await this.scanImei(normalized, true);
+                if (matched) return;
+            }
+
+            this.searchQuery = raw;
+            await this.searchUnits();
+        },
+
+        async scanImei(overrideCode = null, silentFallback = false) {
+            const raw = String(overrideCode !== null ? overrideCode : this.imeiInput).trim();
+            const normalized = raw.replace(/[\s\-]+/g, '');
+            if (!normalized || this.scanningImei) {
+                return false;
+            }
+
+            const alreadyInCart = this.rows.some(row =>
+                (row.scanned_imeis || []).some(pu => pu.imei_1 === normalized || pu.imei_2 === normalized || pu.label === normalized)
+            );
+            if (alreadyInCart) {
+                this.imeiFeedback = { type: 'warning', message: `IMEI ${normalized} is already in the cart.` };
+                window.Alpine?.store('toast')?.show(`IMEI ${normalized} is already in the cart.`, 'warning');
+                this.imeiInput = '';
+                this.$refs.imeiInput?.focus();
+                return true;
+            }
+
+            this.scanningImei = true;
+            this.imeiFeedback = null;
+
+            try {
+                const params = new URLSearchParams({ imei: normalized });
+                if (this.locationId) {
+                    params.set('location_id', this.locationId);
+                }
+
+                const response = await fetch(@js(route('pos.lookup-imei')) + '?' + params.toString(), {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await response.json().catch(() => ({}));
+
+                if (!response.ok || !data.success || !data.unit || !data.product_unit) {
+                    if (silentFallback && response.status === 404) {
+                        return false;
+                    }
+                    const msg = data.message || `No available device found for IMEI ${normalized}.`;
+                    this.imeiFeedback = { type: 'error', message: msg };
+                    window.Alpine?.store('toast')?.show(msg, 'error');
+                    return false;
+                }
+
+                this.addScannedDevice(data.unit, data.product_unit);
+                this.imeiInput = '';
+                this.imeiFeedback = { type: 'success', message: `Added ${data.unit.display_name} (IMEI: ${data.product_unit.label})` };
+                window.Alpine?.store('toast')?.show(`Added ${data.unit.display_name} (${data.product_unit.label})`, 'success', 2500);
+                this.$refs.imeiInput?.focus();
+                return true;
+            } catch (error) {
+                const msg = 'Could not look up IMEI. Please check your connection and try again.';
+                this.imeiFeedback = { type: 'error', message: msg };
+                window.Alpine?.store('toast')?.show(msg, 'error');
+                return false;
+            } finally {
+                this.scanningImei = false;
+            }
+        },
+
+        addScannedDevice(unit, productUnit) {
+            const existing = this.rows.find(row => row.unit_id === unit.id);
+            if (existing) {
+                if (!Array.isArray(existing.scanned_imeis)) {
+                    existing.scanned_imeis = [];
+                }
+                if (existing.scanned_imeis.some(pu => pu.id === productUnit.id)) {
+                    this.imeiFeedback = { type: 'warning', message: `IMEI ${productUnit.label} is already in the cart.` };
+                    return;
+                }
+                existing.stock = unit.quantity || existing.stock || 1;
+                existing.scanned_imeis.push(productUnit);
+                existing.quantity = Math.min(
+                    Math.max((parseInt(existing.quantity, 10) || 0) + 1, existing.scanned_imeis.length),
+                    Math.max(existing.stock, existing.scanned_imeis.length)
+                );
+            } else {
+                this.rows.push({
+                    unit_id: unit.id,
+                    product_name: unit.display_name,
+                    quantity: 1,
+                    unit_price: parseFloat(unit.sale_price) || 0,
+                    discount: 0,
+                    stock: unit.quantity || 1,
+                    branches: unit.sell_location
+                        ? [{ name: unit.sell_location, quantity: unit.quantity || 1 }]
+                        : (unit.branches || []),
+                    scanned_imeis: [productUnit]
+                });
+            }
+        },
+
+        removeScannedImei(rowIndex, imeiIndex) {
+            const row = this.rows[rowIndex];
+            if (!row || !Array.isArray(row.scanned_imeis)) return;
+            row.scanned_imeis.splice(imeiIndex, 1);
+            const nextQty = (parseInt(row.quantity, 10) || 1) - 1;
+            if (nextQty <= 0 && row.scanned_imeis.length === 0) {
+                this.rows.splice(rowIndex, 1);
+            } else {
+                row.quantity = Math.max(1, nextQty, row.scanned_imeis.length);
+            }
+        },
+
         addRow(unit) {
             if (!unit.in_stock) {
                 return;
@@ -852,7 +1054,8 @@ function posTerminal(state) {
                     stock: unit.quantity || 0,
                     branches: unit.sell_location
                         ? [{ name: unit.sell_location, quantity: unit.quantity || 0 }]
-                        : (unit.branches || [])
+                        : (unit.branches || []),
+                    scanned_imeis: []
                 });
             }
 
@@ -872,7 +1075,8 @@ function posTerminal(state) {
         decrementRow(index) {
             const row = this.rows[index];
             if (!row) return;
-            row.quantity = Math.max(1, (parseInt(row.quantity, 10) || 1) - 1);
+            const minQty = Math.max(1, (row.scanned_imeis || []).length);
+            row.quantity = Math.max(minQty, (parseInt(row.quantity, 10) || 1) - 1);
         },
 
         clearCart() {

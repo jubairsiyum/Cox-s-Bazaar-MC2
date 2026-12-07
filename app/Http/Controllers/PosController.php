@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
+use App\Enums\StockTransferStatus;
 use App\Exceptions\DayClosedException;
 use App\Exceptions\InsufficientStockException;
 use App\Helpers\Money;
@@ -12,6 +14,7 @@ use App\Http\Requests\Pos\StorePosSaleRequest;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\SalesInvoice;
 use App\Models\Unit;
 use App\Models\User;
@@ -23,6 +26,7 @@ use App\Services\MoneyMath;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
+use App\Services\StockTransferService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -108,13 +112,34 @@ class PosController extends Controller
 
         $quantities = $locationId !== null ? StockService::saleableQuantitiesAt($locationId) : [];
         $branchName = $locationId !== null ? Location::query()->whereKey($locationId)->value('name') : null;
+        $allProductUnitIds = collect($items)
+            ->flatMap(fn (array $item): array => array_map('intval', (array) ($item['product_unit_ids'] ?? [])))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $productUnits = $allProductUnitIds === []
+            ? collect()
+            : ProductUnit::query()->whereIn('id', $allProductUnitIds)->get(['id', 'imei_1', 'imei_2'])->keyBy('id');
 
-        return array_values(array_map(function (array $item) use ($units, $quantities, $branchName, $locationId): array {
+        return array_values(array_map(function (array $item) use ($units, $quantities, $branchName, $locationId, $productUnits): array {
             $unitId = (int) ($item['unit_id'] ?? 0);
             $unit = $units->get($unitId);
             $stock = $locationId !== null
                 ? (int) ($quantities[$unitId] ?? 0)
                 : (int) ($unit?->quantity ?? 0);
+
+            $scannedImeis = collect((array) ($item['product_unit_ids'] ?? []))
+                ->map(fn (mixed $id): ?ProductUnit => $productUnits->get((int) $id))
+                ->filter()
+                ->map(fn (ProductUnit $pu): array => [
+                    'id' => (int) $pu->id,
+                    'imei_1' => $pu->imei_1,
+                    'imei_2' => $pu->imei_2,
+                    'label' => $pu->imei_1 ?: ($pu->imei_2 ?: 'Unit #'.$pu->id),
+                ])
+                ->values()
+                ->all();
 
             return [
                 'unit_id' => $unitId,
@@ -124,6 +149,7 @@ class PosController extends Controller
                 'discount' => (float) ($item['discount'] ?? 0),
                 'stock' => $stock,
                 'branches' => $branchName === null ? [] : [['name' => $branchName, 'quantity' => $stock]],
+                'scanned_imeis' => $scannedImeis,
             ];
         }, $items));
     }
@@ -179,6 +205,76 @@ class PosController extends Controller
                     }
                 }
 
+                // Lock and validate any scanned IMEI units so the same physical device cannot be sold twice.
+                $requestedProductUnitIds = collect($validated['items'])
+                    ->flatMap(fn (array $item): array => array_map('intval', (array) ($item['product_unit_ids'] ?? [])))
+                    ->filter()
+                    ->values();
+
+                $lockedProductUnits = $requestedProductUnitIds->isEmpty()
+                    ? collect()
+                    : ProductUnit::query()
+                        ->whereIn('id', $requestedProductUnitIds->unique()->sort()->values()->all())
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                $soldImeiLabels = [];
+                $seenProductUnitIds = [];
+
+                foreach ($validated['items'] as $index => $item) {
+                    $lockedUnit = $lockedUnits->get((int) $item['unit_id']);
+                    $lineProductUnitIds = array_values(array_filter(array_map('intval', (array) ($item['product_unit_ids'] ?? []))));
+
+                    foreach ($lineProductUnitIds as $puId) {
+                        if (isset($seenProductUnitIds[$puId])) {
+                            throw ValidationException::withMessages([
+                                "items.{$index}.product_unit_ids" => 'The same IMEI unit cannot be sold twice on one bill.',
+                            ]);
+                        }
+                        $seenProductUnitIds[$puId] = true;
+
+                        $productUnit = $lockedProductUnits->get($puId);
+                        $imeiLabel = $productUnit?->imei_1 ?: ($productUnit?->imei_2 ?: "#{$puId}");
+
+                        if ($productUnit === null || (int) $productUnit->product_id !== (int) $lockedUnit?->product_id) {
+                            throw ValidationException::withMessages([
+                                "items.{$index}.product_unit_ids" => "IMEI {$imeiLabel} does not match the selected product.",
+                            ]);
+                        }
+
+                        if (! StockTransferService::isInStockAt($productUnit, $locationId)) {
+                            throw ValidationException::withMessages([
+                                "items.{$index}.product_unit_ids" => "IMEI {$imeiLabel} is no longer in stock at this branch.",
+                            ]);
+                        }
+
+                        $inOpenTransfer = $productUnit->transferItems()
+                            ->whereHas('transfer', fn (Builder $q) => $q->whereIn('status', [
+                                StockTransferStatus::Draft->value,
+                                StockTransferStatus::InTransit->value,
+                            ]))
+                            ->exists();
+
+                        if ($inOpenTransfer) {
+                            throw ValidationException::withMessages([
+                                "items.{$index}.product_unit_ids" => "IMEI {$imeiLabel} is reserved in an open stock transfer.",
+                            ]);
+                        }
+
+                        $soldImeiLabels[] = $imeiLabel;
+                    }
+                }
+
+                $invoiceNote = trim((string) ($validated['note'] ?? ''));
+                if ($soldImeiLabels !== []) {
+                    $imeiSummary = 'IMEI: '.implode(', ', $soldImeiLabels);
+                    $invoiceNote = $invoiceNote === '' ? $imeiSummary : $invoiceNote.' | '.$imeiSummary;
+                } elseif ($invoiceNote === '') {
+                    $invoiceNote = 'POS sale';
+                }
+
                 $canOverridePrice = $user->isSuperAdmin() || $user->can('pos.override-price');
                 $cartDiscount = MoneyMath::clean((string) ($validated['cart_discount'] ?? '0.00'));
                 $taxRate = MoneyMath::clean((string) ($validated['tax_rate'] ?? '0.00'));
@@ -207,7 +303,7 @@ class PosController extends Controller
                     'status' => SalesInvoiceStatus::Draft,
                     'tax_rate' => $taxRate,
                     'cart_discount' => $cartDiscount,
-                    'note' => $validated['note'] ?? 'POS sale',
+                    'note' => $invoiceNote,
                     'created_by' => $request->user()?->id,
                 ]);
 
@@ -263,6 +359,15 @@ class PosController extends Controller
 
                 SalesInvoiceService::post($invoice);
 
+                if ($lockedProductUnits->isNotEmpty()) {
+                    ProductUnit::query()
+                        ->whereIn('id', $lockedProductUnits->keys()->all())
+                        ->update([
+                            'status' => ProductUnitStatus::Sold->value,
+                            'location_id' => $locationId,
+                        ]);
+                }
+
                 return [$invoice, $change];
             });
         } catch (InsufficientStockException $e) {
@@ -309,6 +414,131 @@ class PosController extends Controller
         return response()->json([
             'success' => true,
             'units' => $this->resolveUnitsForTerminal($user, $sellLocationId, $term),
+        ]);
+    }
+
+    /**
+     * Look up one physical device by IMEI 1 or IMEI 2 at the active selling
+     * branch so the POS terminal can add it to the bill on scan.
+     */
+    public function lookupImei(Request $request): JsonResponse
+    {
+        $this->authorize('create', SalesInvoice::class);
+
+        $validated = $request->validate([
+            'imei' => ['required', 'string', 'max:30'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
+        ]);
+
+        $user = $request->user();
+        $restricted = BranchScope::isRestricted($user);
+        $requestedLocationId = isset($validated['location_id']) ? (int) $validated['location_id'] : null;
+
+        if ($restricted) {
+            $assignedLocationId = BranchScope::locationId($user);
+            if ($assignedLocationId === null || ($requestedLocationId !== null && $requestedLocationId !== $assignedLocationId)) {
+                abort(403, 'You can only scan IMEIs for your own branch/location.');
+            }
+            $sellLocationId = $assignedLocationId;
+        } else {
+            $sellLocationId = $requestedLocationId
+                ?? Location::mainWarehouse()?->id
+                ?? Location::query()->active()->orderBy('name')->value('id');
+        }
+
+        if ($sellLocationId === null) {
+            return response()->json(['success' => false, 'message' => 'Select a selling branch first.'], 422);
+        }
+
+        $imei = ProductUnit::normalizeImei($validated['imei']);
+        if ($imei === null) {
+            return response()->json(['success' => false, 'message' => 'Enter or scan a valid IMEI.'], 422);
+        }
+
+        $productUnit = ProductUnit::query()
+            ->with([
+                'product:id,name,barcode,sale_price,brand_id,photo,storage,color,status',
+                'product.brand:id,name,logo',
+                'product.stockRow',
+                'location:id,name',
+            ])
+            ->whereImei($imei)
+            ->first();
+
+        if ($productUnit === null) {
+            return response()->json(['success' => false, 'message' => "No device found for IMEI {$imei}."], 404);
+        }
+
+        $product = $productUnit->product;
+        $stockRow = $product?->stockRow;
+
+        if ($product === null || ! $product->isActive() || $stockRow === null) {
+            return response()->json(['success' => false, 'message' => "The product for IMEI {$imei} is inactive or unavailable for sale."], 422);
+        }
+
+        if ($productUnit->status === ProductUnitStatus::Sold) {
+            return response()->json(['success' => false, 'message' => "IMEI {$imei} has already been sold."], 422);
+        }
+
+        if ($productUnit->status === ProductUnitStatus::InTransit) {
+            return response()->json(['success' => false, 'message' => "IMEI {$imei} is currently in transit."], 422);
+        }
+
+        $branchName = Location::query()->whereKey($sellLocationId)->value('name') ?? 'the selected branch';
+
+        if (! StockTransferService::isInStockAt($productUnit, $sellLocationId)) {
+            $currentLoc = $productUnit->location?->name;
+            $hint = $currentLoc ? " (currently at {$currentLoc})" : '';
+
+            return response()->json([
+                'success' => false,
+                'message' => "IMEI {$imei} is not in stock at {$branchName}{$hint}.",
+            ], 422);
+        }
+
+        $inOpenTransfer = $productUnit->transferItems()
+            ->whereHas('transfer', fn (Builder $q) => $q->whereIn('status', [
+                StockTransferStatus::Draft->value,
+                StockTransferStatus::InTransit->value,
+            ]))
+            ->exists();
+
+        if ($inOpenTransfer) {
+            return response()->json(['success' => false, 'message' => "IMEI {$imei} is reserved in an open stock transfer."], 422);
+        }
+
+        $branchQuantities = StockService::saleableQuantitiesAt($sellLocationId);
+        $quantity = (int) ($branchQuantities[$stockRow->id] ?? 0);
+
+        if ($quantity <= 0) {
+            return response()->json(['success' => false, 'message' => "No saleable stock remaining for {$stockRow->displayName()} at {$branchName}."], 422);
+        }
+
+        $variant = collect([$product->storage, $product->color])->filter()->implode(' · ');
+
+        return response()->json([
+            'success' => true,
+            'unit' => [
+                'id' => (int) $stockRow->id,
+                'display_name' => $stockRow->displayName(),
+                'variant' => $variant !== '' ? $variant : null,
+                'unit' => $stockRow->unit,
+                'quantity' => $quantity,
+                'in_stock' => true,
+                'sale_price' => (float) ($product->sale_price ?? 0),
+                'barcode' => $product->barcode,
+                'brand_name' => $product->brand?->name,
+                'brand_logo' => $product->brand?->logo_url,
+                'photo' => $product->photo_url,
+                'sell_location' => $branchName,
+                'branches' => [['name' => $branchName, 'quantity' => $quantity]],
+            ],
+            'product_unit' => [
+                'id' => (int) $productUnit->id,
+                'imei_1' => $productUnit->imei_1,
+                'imei_2' => $productUnit->imei_2,
+                'label' => $productUnit->imei_1 ?: ($productUnit->imei_2 ?: 'Unit #'.$productUnit->id),
+            ],
         ]);
     }
 
