@@ -9,12 +9,11 @@ use App\Models\SalesInvoice;
 use App\Models\User;
 use App\Support\SpreadsheetSanitizer;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
-class SalesInvoiceExport implements FromCollection, WithHeadings, WithMapping
+class SalesInvoiceExport implements FromQuery, WithHeadings, WithMapping
 {
     /**
      * @var array<string, string>
@@ -59,11 +58,10 @@ class SalesInvoiceExport implements FromCollection, WithHeadings, WithMapping
         }
     }
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         return $this->filteredQuery()
-            ->orderBy('invoice_date', 'desc')
-            ->get();
+            ->orderBy('invoice_date', 'desc');
     }
 
     public function headings(): array

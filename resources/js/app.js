@@ -1,4 +1,3 @@
-import { createPopper } from "@popperjs/core";
 import Alpine from "alpinejs";
 import persist from "@alpinejs/persist";
 import "./bootstrap";
@@ -13,7 +12,6 @@ import { initPageLoader } from "./page-loader";
 Alpine.plugin(persist);
 
 window.Alpine = Alpine;
-window.createPopper = createPopper;
 window.loadFlatpickr = async () => {
     const [{ default: flatpickr }] = await Promise.all([
         import("flatpickr"),

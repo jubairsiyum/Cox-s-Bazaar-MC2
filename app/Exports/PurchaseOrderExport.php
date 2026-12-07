@@ -9,12 +9,12 @@ use App\Models\PurchaseOrder;
 use App\Models\User;
 use App\Services\LocationScope;
 use App\Support\SpreadsheetSanitizer;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Illuminate\Database\Eloquent\Builder;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
-class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
+class PurchaseOrderExport implements FromQuery, WithHeadings, WithMapping
 {
     /**
      * @var array<string, string>
@@ -51,7 +51,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
         }
     }
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         $query = PurchaseOrder::query()
             ->with(['supplier', 'location', 'creator', 'items.brand', 'items.product', 'items.unit.product'])
@@ -62,9 +62,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping
             $query = LocationScope::scopeQuery($query, $this->user);
         }
 
-        return $query
-            ->orderBy('order_date', 'desc')
-            ->get();
+        return $query->orderBy('order_date', 'desc');
     }
 
     public function headings(): array

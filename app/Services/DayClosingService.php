@@ -550,6 +550,52 @@ class DayClosingService
                     ->keyBy('location_id');
 
                 $yesterday = now()->subDay()->toDateString();
+                $yesterdayEnd = now()->toDateString();
+
+                $pastTransfersByLoc = [];
+                if ($pastClosings->isNotEmpty()) {
+                    $earliestClosingDate = $pastClosings
+                        ->map(fn (DayClosing $c) => $c->closing_date->toDateString())
+                        ->min();
+
+                    $pastBranchIds = $pastClosings->keys()->all();
+                    $pastTransferRows = AccountTransfer::query()
+                        ->with(['fromAccount:id,location_id', 'toAccount:id,location_id', 'toAccount.location:id,type'])
+                        ->where(function ($q) use ($pastBranchIds) {
+                            $q->whereIn('location_id', $pastBranchIds)
+                                ->orWhereHas('fromAccount', fn ($fq) => $fq->whereIn('location_id', $pastBranchIds));
+                        })
+                        ->where('transfer_date', '>=', $earliestClosingDate)
+                        ->where('transfer_date', '<', $yesterdayEnd)
+                        ->where('status', AccountEntryStatus::Completed)
+                        ->get(['id', 'location_id', 'from_account_id', 'to_account_id', 'transfer_date', 'amount']);
+
+                    foreach ($pastTransferRows as $transfer) {
+                        $transferDate = $transfer->transfer_date?->toDateString() ?? '';
+                        $sourceLocIds = array_unique(array_filter([
+                            $transfer->location_id !== null ? (int) $transfer->location_id : null,
+                            $transfer->fromAccount?->location_id !== null ? (int) $transfer->fromAccount->location_id : null,
+                        ]));
+
+                        foreach ($sourceLocIds as $srcLocId) {
+                            $pastClosing = $pastClosings->get($srcLocId);
+                            if ($pastClosing === null || $transferDate < $pastClosing->closing_date->toDateString()) {
+                                continue;
+                            }
+
+                            $toAcc = $transfer->toAccount;
+                            $isHqBound = $toAcc !== null && (
+                                $toAcc->location_id === null
+                                || (int) $toAcc->location_id !== $srcLocId
+                                || $toAcc->location?->type === LocationType::Warehouse
+                            );
+
+                            if ($isHqBound) {
+                                $pastTransfersByLoc[$srcLocId] = ($pastTransfersByLoc[$srcLocId] ?? 0.0) + (float) $transfer->amount;
+                            }
+                        }
+                    }
+                }
 
                 foreach ($openBranchIds as $locId) {
                     $todayNetInflows = max(
@@ -571,20 +617,7 @@ class DayClosingService
                         $pastRemittedAtClose = (float) $pastClosing->cash_remittances;
                         $pastTotal = round($pastBase + $pastRemittedAtClose, 2);
 
-                        $pastTransfers = (float) AccountTransfer::query()
-                            ->where(function ($q) use ($locId) {
-                                $q->where('location_id', $locId)
-                                    ->orWhereHas('fromAccount', fn ($fq) => $fq->where('location_id', $locId));
-                            })
-                            ->whereBetween('transfer_date', [$pastClosing->closing_date->toDateString(), $yesterday.' 23:59:59'])
-                            ->where('status', AccountEntryStatus::Completed)
-                            ->whereHas('toAccount', function ($tq) use ($locId) {
-                                $tq->whereNull('location_id')
-                                    ->orWhere('location_id', '!=', $locId)
-                                    ->orWhereHas('location', fn ($l) => $l->where('type', LocationType::Warehouse));
-                            })
-                            ->sum('amount');
-
+                        $pastTransfers = (float) ($pastTransfersByLoc[$locId] ?? 0.0);
                         $pastRemitted = max($pastRemittedAtClose, $pastTransfers);
                         $pastUnremitted = max(0.0, round($pastTotal - $pastRemitted, 2));
                     }

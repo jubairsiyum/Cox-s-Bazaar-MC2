@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -369,8 +370,8 @@ class PurchaseOrderController extends Controller
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('supplier_id'), fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id')))
             ->when($request->filled('purchase_status'), fn ($q) => $q->where('purchase_status', $request->string('purchase_status')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('order_date', '>=', $request->string('date_from')->toString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('order_date', '<=', $request->string('date_to')->toString()));
+            ->when($request->filled('date_from'), fn ($q) => $q->where('order_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn ($q) => $q->where('order_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()));
 
         $query = LocationScope::scopeQuery($query, $request->user());
 

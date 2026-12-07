@@ -6,12 +6,12 @@ namespace App\Exports;
 
 use App\Models\Customer;
 use App\Support\SpreadsheetSanitizer;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Illuminate\Database\Eloquent\Builder;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
-class CustomerExport implements FromCollection, WithHeadings, WithMapping
+class CustomerExport implements FromQuery, WithHeadings, WithMapping
 {
     /**
      * @var array<string, string>
@@ -52,13 +52,12 @@ class CustomerExport implements FromCollection, WithHeadings, WithMapping
         }
     }
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         return Customer::query()
             ->when($this->search, fn ($q) => $q->search($this->search))
             ->when($this->status, fn ($q) => $q->where('status', $this->status))
-            ->latest('id')
-            ->get();
+            ->latest('id');
     }
 
     public function headings(): array

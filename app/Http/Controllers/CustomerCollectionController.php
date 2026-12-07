@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -280,8 +281,8 @@ class CustomerCollectionController extends Controller
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('customer_id'), fn ($q) => $q->where('customer_id', (int) $request->input('customer_id')))
             ->when($request->filled('method'), fn ($q) => $q->where('method', $request->string('method')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('collection_date', '>=', $request->string('date_from')->toString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('collection_date', '<=', $request->string('date_to')->toString()));
+            ->when($request->filled('date_from'), fn ($q) => $q->where('collection_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn ($q) => $q->where('collection_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()));
 
         $query = SalesScope::scopeQuery($query, $request->user());
 

@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -541,8 +542,8 @@ class PurchaseReturnController extends Controller
             ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('supplier_id'), fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id')))
             ->when($request->filled('payment_status'), fn ($q) => $q->where('payment_status', $request->string('payment_status')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('return_date', '>=', $request->string('date_from')->toString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('return_date', '<=', $request->string('date_to')->toString()));
+            ->when($request->filled('date_from'), fn ($q) => $q->where('return_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn ($q) => $q->where('return_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()));
 
         $query = LocationScope::scopeQuery($query, $request->user());
 

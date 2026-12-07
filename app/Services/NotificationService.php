@@ -7,9 +7,13 @@ namespace App\Services;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Notifications\GenericDatabaseNotification;
+use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 
 /**
  * Thin wrapper over database notifications so every module sends
@@ -52,6 +56,7 @@ class NotificationService
      */
     public static function notifyMany(iterable $users, string $title, string $body = '', ?string $url = null, string $type = 'info', ?int $locationId = null): void
     {
+        $recipients = [];
         $seen = [];
 
         foreach ($users as $user) {
@@ -60,8 +65,50 @@ class NotificationService
             }
 
             $seen[$user->id] = true;
+            $recipients[] = $user;
+        }
 
-            self::notify($user, $title, $body, $url, $type, $locationId);
+        if ($recipients === []) {
+            return;
+        }
+
+        // Preserve Notification::fake() assertions in tests and keep single-recipient path standard.
+        if (count($recipients) === 1 || app(Dispatcher::class) instanceof NotificationFake) {
+            foreach ($recipients as $user) {
+                self::notify($user, $title, $body, $url, $type, $locationId);
+            }
+
+            return;
+        }
+
+        $now = now();
+        $payload = json_encode([
+            'title' => $title,
+            'body' => $body,
+            'url' => self::relativeUrl($url),
+            'type' => $type,
+            'location_id' => $locationId,
+        ], JSON_THROW_ON_ERROR);
+
+        $rows = [];
+        foreach ($recipients as $user) {
+            $rows[] = [
+                'id' => (string) Str::uuid(),
+                'type' => GenericDatabaseNotification::class,
+                'notifiable_type' => $user->getMorphClass(),
+                'notifiable_id' => $user->getKey(),
+                'data' => $payload,
+                'location_id' => $locationId,
+                'read_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        DB::table('notifications')->insert($rows);
+
+        foreach ($recipients as $user) {
+            self::forgetUnreadCountFor($user);
         }
     }
 

@@ -21,6 +21,8 @@ class User extends Authenticatable implements MustVerifyEmail
 {
     use HasFactory, HasRoles, Notifiable, SoftDeletes;
 
+    private ?bool $isFieldRepresentativeCache = null;
+
     protected $attributes = [
         'status' => UserStatus::Active->value,
     ];

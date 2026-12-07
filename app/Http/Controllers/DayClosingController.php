@@ -11,6 +11,7 @@ use App\Services\BranchScope;
 use App\Services\DayClosingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
 class DayClosingController extends Controller
@@ -42,7 +43,8 @@ class DayClosingController extends Controller
 
         $today = now()->toDateString();
         $todayClosingQuery = DayClosing::query()
-            ->whereDate('closing_date', $today)
+            ->where('closing_date', '>=', $today)
+            ->where('closing_date', '<', Carbon::parse($today)->addDay()->toDateString())
             ->where('status', 'closed');
 
         if (BranchScope::isRestricted($user)) {
@@ -120,7 +122,11 @@ class DayClosingController extends Controller
         abort_if($locationId === null, 403, 'You must be assigned to a branch location to close the day.');
 
         $date = $request->input('closing_date', now()->toDateString());
-        $existing = DayClosing::query()->where('location_id', $locationId)->whereDate('closing_date', $date)->first();
+        $existing = DayClosing::query()
+            ->where('location_id', $locationId)
+            ->where('closing_date', '>=', $date)
+            ->where('closing_date', '<', Carbon::parse($date)->addDay()->toDateString())
+            ->first();
 
         // If today is already closed and locked, redirect back to index
         if ($existing && $existing->status === 'closed' && ! $user->isSuperAdmin()) {

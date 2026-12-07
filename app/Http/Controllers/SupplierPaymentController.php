@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 use RuntimeException;
 
@@ -47,8 +48,8 @@ class SupplierPaymentController extends Controller
             ->with(['supplier', 'account', 'creator', 'allocations.supplierInvoice'])
             ->when($request->filled('supplier_id'), fn (Builder $q) => $q->where('supplier_id', (int) $request->input('supplier_id')))
             ->when($request->filled('account_id'), fn (Builder $q) => $q->where('account_id', (int) $request->input('account_id')))
-            ->when($request->filled('date_from'), fn (Builder $q) => $q->whereDate('payment_date', '>=', $request->input('date_from')))
-            ->when($request->filled('date_to'), fn (Builder $q) => $q->whereDate('payment_date', '<=', $request->input('date_to')))
+            ->when($request->filled('date_from'), fn (Builder $q) => $q->where('payment_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn (Builder $q) => $q->where('payment_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()))
             ->when($request->filled('search'), function (Builder $q) use ($request): void {
                 $term = $request->string('search')->toString();
                 $q->where(function (Builder $inner) use ($term): void {
@@ -63,8 +64,8 @@ class SupplierPaymentController extends Controller
 
         $monthTotals = $this->scopedPayments($user)
             ->selectRaw('COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as amount_total')
-            ->whereDate('payment_date', '>=', now()->startOfMonth()->toDateString())
-            ->whereDate('payment_date', '<=', now()->endOfMonth()->toDateString())
+            ->where('payment_date', '>=', now()->startOfMonth()->toDateString())
+            ->where('payment_date', '<', now()->startOfMonth()->addMonth()->toDateString())
             ->first();
 
         return view('supplier-payments.index', [
