@@ -25,7 +25,7 @@ class BrandController extends Controller
      *
      * @var array<string>
      */
-    protected const SORTABLE = ['name', 'note'];
+    protected const SORTABLE = ['name', 'note', 'status'];
 
     /**
      * Display a listing of brands.
@@ -65,6 +65,7 @@ class BrandController extends Controller
     {
         $validated = $request->validated();
         $validated['created_by'] = $request->user()->id;
+        $validated['status'] = $validated['status'] ?? 'active';
 
         // Re-using the name of an archived brand restores that record instead
         // of failing on the unique name (products relink to it automatically).
@@ -132,6 +133,29 @@ class BrandController extends Controller
 
         return redirect()->route('brands.index')
             ->with('success', "Brand '{$brand->name}' deleted successfully.");
+    }
+
+    /**
+     * Toggle active/inactive status of the specified brand.
+     */
+    public function toggleStatus(Brand $brand): RedirectResponse
+    {
+        $this->authorize('toggleStatus', $brand);
+
+        $oldStatus = $brand->status ?? 'active';
+        $newStatus = $oldStatus === 'active' ? 'inactive' : 'active';
+
+        $brand->update(['status' => $newStatus]);
+
+        AuditService::log(
+            'updated',
+            $brand,
+            ['status' => $oldStatus],
+            ['status' => $newStatus],
+            "Brand '{$brand->name}' status changed to {$newStatus}."
+        );
+
+        return back()->with('success', "Brand '{$brand->name}' status updated to ".ucfirst($newStatus).'.');
     }
 
     /**

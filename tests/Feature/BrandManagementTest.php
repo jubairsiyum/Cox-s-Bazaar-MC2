@@ -358,3 +358,61 @@ it('sorts brands by name', function () {
         mb_strpos($response->getContent(), 'Vivo')
     );
 });
+
+it('shows the active/inactive toggle switch on the brand form modal and persists status on create and update', function () {
+    actingAsSuperAdmin();
+
+    $this->get(route('brands.index'))
+        ->assertOk()
+        ->assertSee('role="switch"', false)
+        ->assertSee('toggleFormStatus()', false)
+        ->assertSee('name="status"', false);
+
+    // Create an inactive brand directly via the form status field
+    $this->post(route('brands.store'), [
+        'name' => 'Honor',
+        'note' => 'Honor devices',
+        'status' => 'inactive',
+    ])->assertRedirect(route('brands.index'));
+
+    $brand = Brand::where('name', 'Honor')->firstOrFail();
+    expect($brand->status)->toBe('inactive')
+        ->and($brand->isActive())->toBeFalse();
+
+    // Clicking edit on the brand passes its current status into openEdit and can switch back to active
+    $this->get(route('brands.index'))
+        ->assertOk()
+        ->assertSee('\u0022status\u0022:\u0022inactive\u0022', false);
+
+    $this->patch(route('brands.update', $brand), [
+        'name' => 'Honor Global',
+        'note' => 'Honor devices updated',
+        'status' => 'active',
+    ])->assertRedirect(route('brands.index'));
+
+    expect($brand->fresh()->status)->toBe('active')
+        ->and($brand->fresh()->isActive())->toBeTrue();
+});
+
+it('toggles a brand active and inactive status directly and blocks unauthorized users', function () {
+    actingAsSuperAdmin();
+
+    $brand = Brand::factory()->create(['name' => 'Nothing', 'status' => 'active']);
+
+    $this->patch(route('brands.toggle-status', $brand))
+        ->assertRedirect();
+
+    expect($brand->fresh()->status)->toBe('inactive');
+
+    $this->patch(route('brands.toggle-status', $brand))
+        ->assertRedirect();
+
+    expect($brand->fresh()->status)->toBe('active');
+
+    $viewer = User::factory()->create(['email_verified_at' => now()]);
+    $viewer->givePermissionTo('brands.view');
+
+    $this->actingAs($viewer)
+        ->patch(route('brands.toggle-status', $brand))
+        ->assertForbidden();
+});

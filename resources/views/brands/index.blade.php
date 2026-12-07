@@ -11,6 +11,7 @@
         'brandId' => (int) old('brand_id', 0) ?: null,
         'name' => (string) old('name', ''),
         'note' => (string) old('note', ''),
+        'status' => (string) old('status', 'active'),
         'productCount' => (int) old('_product_count', 0),
         'logoUrl' => null,
     ];
@@ -415,7 +416,7 @@
                             </svg>
                             <span>Columns</span>
                             <span class="rounded-full bg-soft px-1.5 py-0.2 text-[10px] font-bold text-brand-500"
-                                  x-text="activeColumnsCount() + '/3'"></span>
+                                  x-text="activeColumnsCount() + '/4'"></span>
                         </button>
 
                         <div x-show="columnsDropdownOpen" x-cloak
@@ -484,12 +485,25 @@
                                             <x-brand-logo :name="$brand->name" size="lg" class="group-hover:scale-105 transition-transform duration-200" />
                                         @endif
                                         <div class="min-w-0">
-                                            <h3 class="text-base font-bold text-ink truncate group-hover:text-brand-500 transition-colors" title="{{ $brand->name }}">
-                                                {{ $brand->name }}
-                                            </h3>
-                                            <p class="text-[11px] text-muted mt-0.5">
-                                                ID #{{ $brand->id }} · Added {{ $brand->created_at?->format('d M Y') ?? 'N/A' }}
-                                            </p>
+                                            @can('update', $brand)
+                                                <button type="button"
+                                                        @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'status' => $brand->status ?? 'active', 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
+                                                        class="block max-w-full text-left text-base font-bold text-ink truncate group-hover:text-brand-500 transition-colors cursor-pointer"
+                                                        title="Edit {{ $brand->name }}">
+                                                    {{ $brand->name }}
+                                                </button>
+                                            @else
+                                                <h3 class="text-base font-bold text-ink truncate group-hover:text-brand-500 transition-colors" title="{{ $brand->name }}">
+                                                    {{ $brand->name }}
+                                                </h3>
+                                            @endcan
+                                            <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                                                <span>ID #{{ $brand->id }} · Added {{ $brand->created_at?->format('d M Y') ?? 'N/A' }}</span>
+                                                <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold {{ $brand->isActive() ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20' }}">
+                                                    <span class="size-1.5 rounded-full {{ $brand->isActive() ? 'bg-success' : 'bg-danger' }}"></span>
+                                                    <span>{{ $brand->isActive() ? 'Active' : 'Inactive' }}</span>
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -545,7 +559,7 @@
 
                                 @can('update', $brand)
                                     <button type="button"
-                                            @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
+                                            @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'status' => $brand->status ?? 'active', 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
                                             class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors cursor-pointer"
                                             title="Update {{ $brand->name }}">
                                         <x-svg.pencil class="size-3.5 text-muted group-hover:text-brand-500" />
@@ -641,6 +655,11 @@
                             </a>
                         </th>
 
+                        {{-- Status Column Header --}}
+                        <th x-show="columns.status" scope="col" class="py-3.5 px-5 text-start text-xs font-bold text-ink">
+                            Status
+                        </th>
+
                         {{-- Action Column Header (Preserved for permission assertions; Update only, no Delete) --}}
                         @can('brands.manage')
                             <th scope="col" class="py-3.5 px-5 text-end text-xs font-bold text-ink">Action</th>
@@ -671,9 +690,17 @@
                                         <x-brand-logo :name="$brand->name" size="default" class="group-hover:scale-110 transition-transform duration-200" />
                                     @endif
                                     <div>
-                                        <span class="block text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors">
-                                            {{ $brand->name }}
-                                        </span>
+                                        @can('update', $brand)
+                                            <button type="button"
+                                                    @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'status' => $brand->status ?? 'active', 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
+                                                    class="block text-left text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors cursor-pointer">
+                                                {{ $brand->name }}
+                                            </button>
+                                        @else
+                                            <span class="block text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors">
+                                                {{ $brand->name }}
+                                            </span>
+                                        @endcan
                                         <span class="block text-[11px] text-muted">
                                             ID #{{ $brand->id }} · {{ $brand->created_at?->format('d M Y') ?? 'N/A' }}
                                         </span>
@@ -715,6 +742,26 @@
                                 @endif
                             </td>
 
+                            {{-- Status Column --}}
+                            <td x-show="columns.status" data-col="status" class="py-4 px-5 text-start whitespace-nowrap">
+                                @can('toggleStatus', $brand)
+                                    <form method="POST" action="{{ route('brands.toggle-status', $brand) }}" class="inline">
+                                        @csrf
+                                        @method('PATCH')
+                                        <button type="submit"
+                                                class="cursor-pointer inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-all {{ $brand->isActive() ? 'bg-success/10 text-success ring-1 ring-success/20 hover:bg-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20 hover:bg-danger/20' }}">
+                                            <span class="size-1.5 rounded-full {{ $brand->isActive() ? 'bg-success' : 'bg-danger' }}"></span>
+                                            <span>{{ $brand->isActive() ? 'Active' : 'Inactive' }}</span>
+                                        </button>
+                                    </form>
+                                @else
+                                    <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold {{ $brand->isActive() ? 'bg-success/10 text-success ring-1 ring-success/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20' }}">
+                                        <span class="size-1.5 rounded-full {{ $brand->isActive() ? 'bg-success' : 'bg-danger' }}"></span>
+                                        <span>{{ $brand->isActive() ? 'Active' : 'Inactive' }}</span>
+                                    </span>
+                                @endcan
+                            </td>
+
                             {{-- Actions Column (View Products + Update ONLY — Delete intentionally disabled) --}}
                             @can('brands.manage')
                                 <td class="py-4 px-5 text-end whitespace-nowrap">
@@ -728,7 +775,7 @@
 
                                         @can('update', $brand)
                                             <button type="button"
-                                                    @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
+                                                    @click="openEdit(@js(['id' => $brand->id, 'name' => $brand->name, 'note' => $brand->note, 'status' => $brand->status ?? 'active', 'logoUrl' => $brand->logo_url, 'productCount' => $productCount]))"
                                                     class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors cursor-pointer"
                                                     title="Update {{ $brand->name }}">
                                                 <x-svg.pencil class="size-3.5 text-muted group-hover:text-brand-500" />
@@ -888,6 +935,29 @@
                             <p class="mt-1 text-xs text-danger font-medium">{{ $message }}</p>
                         @enderror
                     </div>
+
+                    {{-- Brand Status Toggle --}}
+                    <div>
+                        <span class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                            Status
+                        </span>
+                        <input type="hidden" name="status" :value="form.status">
+                        <button type="button"
+                                role="switch"
+                                :aria-checked="(form.status === 'active').toString()"
+                                @click="toggleFormStatus()"
+                                class="flex w-full items-center justify-between rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-semibold text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all cursor-pointer">
+                            <span x-text="form.status === 'active' ? 'Active' : 'Inactive'">Active</span>
+                            <span class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors"
+                                  :class="form.status === 'active' ? 'bg-success' : 'bg-line'">
+                                <span class="inline-block size-5 rounded-full bg-surface shadow-sm transition-transform"
+                                      :class="form.status === 'active' ? 'translate-x-5' : 'translate-x-0.5'"></span>
+                            </span>
+                        </button>
+                        @error('status')
+                            <p class="mt-1 text-xs text-danger font-medium">{{ $message }}</p>
+                        @enderror
+                    </div>
                 </div>
 
                 {{-- Modal Footer --}}
@@ -921,19 +991,22 @@
             selectedProductCount: state.productCount ?? 0,
             form: {
                 name: state.name,
-                note: state.note
+                note: state.note,
+                status: state.status || 'active'
             },
 
             columnsDropdownOpen: false,
             columns: {
                 name: true,
                 products: true,
-                note: true
+                note: true,
+                status: true
             },
             columnList: [
                 { key: 'name', label: 'Brands' },
                 { key: 'products', label: 'Products' },
-                { key: 'note', label: 'Note' }
+                { key: 'note', label: 'Note' },
+                { key: 'status', label: 'Status' }
             ],
 
             createAction: @js(route('brands.store')),
@@ -965,7 +1038,7 @@
                 this.brandId = null;
                 this.logoUrl = null;
                 this.selectedProductCount = 0;
-                this.form = { name: '', note: '' };
+                this.form = { name: '', note: '', status: 'active' };
                 this.resetLogoInput();
                 this.modalOpen = true;
             },
@@ -977,10 +1050,15 @@
                 this.selectedProductCount = brand.productCount ?? 0;
                 this.form = {
                     name: brand.name,
-                    note: brand.note ?? ''
+                    note: brand.note ?? '',
+                    status: brand.status ?? 'active'
                 };
                 this.resetLogoInput();
                 this.modalOpen = true;
+            },
+
+            toggleFormStatus() {
+                this.form.status = this.form.status === 'active' ? 'inactive' : 'active';
             },
 
             resetLogoInput() {

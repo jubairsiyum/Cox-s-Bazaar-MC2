@@ -21,6 +21,7 @@ class Brand extends Model
         'name',
         'logo',
         'note',
+        'status',
         'created_by',
     ];
 
@@ -48,7 +49,17 @@ class Brand extends Model
         );
     }
 
-    // ── Scopes ─────────────────────────────────────────────
+    // ── Scopes & Helpers ───────────────────────────────────
+
+    public function isActive(): bool
+    {
+        return ($this->status ?? 'active') === 'active';
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('status', 'active');
+    }
 
     public function scopeSearch(Builder $query, ?string $term): Builder
     {
