@@ -407,7 +407,10 @@
     visibility: visible;
     pointer-events: auto;
     cursor: progress;
-    transition: opacity 180ms ease;
+    transition: opacity 90ms ease;
+}
+#app-loader.is-boot {
+    transition: none;
 }
 .app-loader-card {
     display: flex;

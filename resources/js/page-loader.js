@@ -2,26 +2,21 @@
  * Global page loader.
  *
  * Shows the branded spinner overlay (#app-loader, rendered by
- * <x-ui.page-loader />) while the browser leaves the page: same-tab link
- * navigation and real (non-AJAX) form submissions, including
- * `form.submit()` calls such as `onchange="this.form.submit()"` filters.
+ * <x-ui.page-loader />) on initial page load and while the browser leaves the
+ * page: same-tab link navigation and real (non-AJAX) form submissions,
+ * including `form.submit()` calls such as `onchange="this.form.submit()"`.
  *
- * Safety rules so it never gets in the way:
- *  - it only appears after SHOW_DELAY ms, so fast pages never flash it;
- *  - the decision is re-checked when the delay ends, so handlers that call
- *    `preventDefault()` (Alpine `@click.prevent`, `@submit.prevent`, confirm
- *    dialogs, fetch-based forms) never trigger it;
- *  - new-tab links/forms, downloads, exports, print/PDF views, hash links and
- *    other origins are ignored, as is anything marked `data-no-loader`;
- *  - it hides on bfcache restores (Back/Forward), on Escape, and after a
- *    failsafe timeout in case the browser never leaves (e.g. a download).
+ * NOTE: <x-ui.page-loader /> also bootstraps inline at the top of <body> so it
+ * renders immediately on first paint and still works even when a developer has
+ * not yet re-run `npm run build` after `git pull`. `loader.dataset.ready`
+ * ensures listeners are never bound twice.
  */
 
-const SHOW_DELAY = 250;
+const MIN_VISIBLE_MS = 220;
 const FAILSAFE_TIMEOUT = 15000;
 
 /** URL paths that stream a file or open a print view instead of a page. */
-const NON_PAGE_PATH = /\/(export|template|pdf-view|print-view|print|download)(\/|$)/i;
+const NON_PAGE_PATH = /\/(export|import-template|template|pdf-view|print-view|print|download)(\/|$)/i;
 
 function isNavigableUrl(rawUrl) {
     let url;
@@ -70,7 +65,6 @@ function shouldTrackForm(form, submitter = null) {
 
     const action = submitter?.getAttribute("formaction") || form.getAttribute("action") || window.location.href;
 
-    // A form submitted to the exact current URL (no hash) is still a reload.
     return isNavigableUrl(action.split("#")[0] || window.location.href);
 }
 
@@ -84,13 +78,20 @@ export function initPageLoader() {
     loader.dataset.ready = "true";
 
     let showTimer = null;
+    let hideTimer = null;
     let failsafeTimer = null;
+    let shownAt = 0;
 
     const isVisible = () => loader.classList.contains("is-visible");
 
     function show() {
         clearTimeout(showTimer);
+        clearTimeout(hideTimer);
         clearTimeout(failsafeTimer);
+
+        if (!isVisible()) {
+            shownAt = Date.now();
+        }
 
         loader.classList.add("is-visible");
         loader.setAttribute("aria-hidden", "false");
@@ -100,10 +101,17 @@ export function initPageLoader() {
 
     function hide() {
         clearTimeout(showTimer);
+        clearTimeout(hideTimer);
         clearTimeout(failsafeTimer);
 
-        loader.classList.remove("is-visible");
+        loader.classList.remove("is-visible", "is-boot");
         loader.setAttribute("aria-hidden", "true");
+    }
+
+    function hideAfterMinDuration() {
+        const remaining = Math.max(0, MIN_VISIBLE_MS - (Date.now() - shownAt));
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hide, remaining);
     }
 
     function schedule(stillLeaving) {
@@ -112,12 +120,11 @@ export function initPageLoader() {
             if (stillLeaving()) {
                 show();
             }
-        }, SHOW_DELAY);
+        }, 0);
     }
 
-    // Same-tab link navigation.
     document.addEventListener("click", (event) => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
             return;
         }
 
@@ -143,8 +150,11 @@ export function initPageLoader() {
         schedule(() => !event.defaultPrevented);
     });
 
-    // Real form submissions (AJAX forms call preventDefault and are skipped).
     document.addEventListener("submit", (event) => {
+        if (event.defaultPrevented) {
+            return;
+        }
+
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || !shouldTrackForm(form, event.submitter)) {
             return;
@@ -153,12 +163,11 @@ export function initPageLoader() {
         schedule(() => !event.defaultPrevented);
     });
 
-    // Programmatic `form.submit()` does not fire a submit event.
     const nativeSubmit = HTMLFormElement.prototype.submit;
     HTMLFormElement.prototype.submit = function (...args) {
         try {
             if (shouldTrackForm(this)) {
-                schedule(() => true);
+                show();
             }
         } catch (error) {
             // Never let the loader break a submission.
@@ -167,8 +176,13 @@ export function initPageLoader() {
         return nativeSubmit.apply(this, args);
     };
 
-    // Back/Forward cache restores the page exactly as it was left.
-    window.addEventListener("pageshow", hide);
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            hide();
+        } else {
+            hideAfterMinDuration();
+        }
+    });
 
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && isVisible()) {

@@ -65,6 +65,8 @@
 <body class="min-h-screen bg-canvas font-sans text-ink antialiased p-3 sm:p-4 lg:p-5 selection:bg-brand-500/20 selection:text-brand-600">
     {{-- Instant navigation top progress indicator (accessible, bfcache-safe) --}}
     <div id="nav-progress" aria-hidden="true"></div>
+    {{-- Global page loader (initial load, navigation & form submissions) --}}
+    <x-ui.page-loader />
     <script>
       (function () {
         var bar = document.getElementById('nav-progress');
@@ -125,9 +127,6 @@
             </main>
         </div>
     </div>
-
-    {{-- Global page loader (navigation + form submissions) --}}
-    <x-ui.page-loader />
 
     {{-- Offline Banner --}}
     <div class="offline-banner" id="offline-banner">
