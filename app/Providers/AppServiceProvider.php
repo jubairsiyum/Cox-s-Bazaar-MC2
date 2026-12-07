@@ -25,12 +25,15 @@ use App\Policies\RolePolicy;
 use App\Services\DashboardMetricsService;
 use App\Services\InventoryRequestService;
 use App\Services\NotificationService;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
@@ -53,6 +56,11 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         ini_set('default_charset', 'UTF-8');
+        DB::prohibitDestructiveCommands($this->app->isProduction());
+        Model::preventLazyLoading($this->app->environment('local'));
+        Model::handleLazyLoadingViolationUsing(function (Model $model, string $relation): void {
+            Log::warning(sprintf('Attempted to lazy load [%s] on model [%s].', $relation, $model::class));
+        });
         $this->ensureStorageLinkExists();
         $this->registerSuperAdminGateBypass();
         $this->registerPasswordDefaults();

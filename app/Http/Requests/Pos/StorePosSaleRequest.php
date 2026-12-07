@@ -37,6 +37,8 @@ class StorePosSaleRequest extends FormRequest
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'items.*.discount' => ['nullable', 'numeric', 'min:0'],
+            'items.*.product_unit_ids' => ['nullable', 'array'],
+            'items.*.product_unit_ids.*' => ['integer', 'distinct', 'exists:product_units,id'],
         ];
     }
 
@@ -57,6 +59,8 @@ class StorePosSaleRequest extends FormRequest
             'items.*.quantity' => 'Quantity',
             'items.*.unit_price' => 'Rate',
             'items.*.discount' => 'Discount',
+            'items.*.product_unit_ids' => 'Scanned IMEIs',
+            'items.*.product_unit_ids.*' => 'Scanned IMEI',
         ];
     }
 
@@ -93,6 +97,15 @@ class StorePosSaleRequest extends FormRequest
                             $validator->errors()->add(
                                 "items.{$index}.unit_id",
                                 "{$productName} is inactive and cannot be sold."
+                            );
+                        }
+
+                        $productUnitIds = array_values(array_filter(array_map('intval', (array) ($item['product_unit_ids'] ?? []))));
+                        $quantity = (int) ($item['quantity'] ?? 0);
+                        if ($productUnitIds !== [] && count($productUnitIds) > $quantity) {
+                            $validator->errors()->add(
+                                "items.{$index}.product_unit_ids",
+                                'Scanned IMEI count cannot exceed the line quantity.'
                             );
                         }
                     }

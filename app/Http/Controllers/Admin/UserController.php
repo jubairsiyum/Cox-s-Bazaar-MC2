@@ -160,15 +160,22 @@ class UserController extends Controller
             'branch_id' => $validated['branch_id'] ?? null,
         ]);
 
-        if (! empty($validated['password'])) {
+        $passwordChanged = ! empty($validated['password']);
+        if ($passwordChanged) {
             $user->password = Hash::make($validated['password']);
         }
 
-        DB::transaction(function () use ($user, $validated): void {
+        $exceptSessionId = $request->user()->is($user) && $request->hasSession()
+            ? $request->session()->getId()
+            : null;
+
+        DB::transaction(function () use ($user, $validated, $passwordChanged, $exceptSessionId): void {
             $user->save();
 
             if (! $user->isActive()) {
                 $user->revokeSessions();
+            } elseif ($passwordChanged) {
+                $user->revokeSessions($exceptSessionId);
             }
 
             if (array_key_exists('roles', $validated)) {

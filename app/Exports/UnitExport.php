@@ -7,12 +7,12 @@ namespace App\Exports;
 use App\Models\Product;
 use App\Models\Unit;
 use App\Support\SpreadsheetSanitizer;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Illuminate\Database\Eloquent\Builder;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
-class UnitExport implements FromCollection, WithHeadings, WithMapping
+class UnitExport implements FromQuery, WithHeadings, WithMapping
 {
     /**
      * @var array<string, string>
@@ -43,13 +43,12 @@ class UnitExport implements FromCollection, WithHeadings, WithMapping
         }
     }
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         return Unit::query()
             ->with('product')
             ->when($this->search, fn ($q) => $q->search($this->search))
-            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
-            ->get();
+            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'));
     }
 
     public function headings(): array

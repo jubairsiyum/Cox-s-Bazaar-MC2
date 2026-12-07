@@ -251,22 +251,74 @@ class InventoryRequestService
         string $pageUrl = '/requests',
         array $queryParams = []
     ): LengthAwarePaginator {
-        $items = collect();
+        $page = max(1, $page);
+        $offset = ($page - 1) * $perPage;
+        $window = $offset + $perPage;
 
-        if ($type === self::TYPE_ALL || $type === self::TYPE_STOCK) {
-            $items = $items->concat($this->fetchStockEntries($user, $status, $search, $branchFilterId));
+        $includeStock = ($type === self::TYPE_ALL || $type === self::TYPE_STOCK) && self::canViewStockRequests($user);
+        $includeProduct = ($type === self::TYPE_ALL || $type === self::TYPE_PRODUCT) && self::canViewProductRequests($user);
+
+        $stockQuery = $includeStock ? $this->filteredStockQuery($user, $status, $search, $branchFilterId) : null;
+        $productQuery = $includeProduct ? $this->filteredProductQuery($user, $status, $search, $branchFilterId) : null;
+
+        $total = ($stockQuery !== null ? (clone $stockQuery)->count() : 0)
+            + ($productQuery !== null ? (clone $productQuery)->count() : 0);
+
+        $candidates = collect();
+
+        if ($stockQuery !== null) {
+            $stockRows = (clone $stockQuery)
+                ->select(['id', 'transfer_date', 'created_at'])
+                ->orderByRaw('COALESCE(transfer_date, created_at) DESC')
+                ->orderByDesc('id')
+                ->when(! $includeProduct, fn (Builder $q) => $q->offset($offset)->limit($perPage), fn (Builder $q) => $q->limit($window))
+                ->get();
+
+            foreach ($stockRows as $row) {
+                $candidates->push([
+                    'type' => self::TYPE_STOCK,
+                    'id' => (int) $row->id,
+                    'sort_timestamp' => ($row->transfer_date ?? $row->created_at)?->getTimestamp() ?? 0,
+                ]);
+            }
         }
 
-        if ($type === self::TYPE_ALL || $type === self::TYPE_PRODUCT) {
-            $items = $items->concat($this->fetchProductEntries($user, $status, $search, $branchFilterId));
+        if ($productQuery !== null) {
+            $productRows = (clone $productQuery)
+                ->select(['id', 'created_at'])
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->when(! $includeStock, fn (Builder $q) => $q->offset($offset)->limit($perPage), fn (Builder $q) => $q->limit($window))
+                ->get();
+
+            foreach ($productRows as $row) {
+                $candidates->push([
+                    'type' => self::TYPE_PRODUCT,
+                    'id' => (int) $row->id,
+                    'sort_timestamp' => $row->created_at?->getTimestamp() ?? 0,
+                ]);
+            }
         }
 
-        $sorted = $items
-            ->sortByDesc(fn (array $entry): int => $entry['sort_timestamp'])
+        $selected = ($includeStock && $includeProduct)
+            ? $candidates->sortByDesc(fn (array $entry): int => $entry['sort_timestamp'])->values()->slice($offset, $perPage)->values()
+            : $candidates->values();
+
+        $stockIds = $selected->where('type', self::TYPE_STOCK)->pluck('id')->all();
+        $productIds = $selected->where('type', self::TYPE_PRODUCT)->pluck('id')->all();
+
+        $stockMap = $stockIds === []
+            ? collect()
+            : $this->hydrateStockEntries($user, $stockIds)->keyBy(fn (array $entry): int => (int) $entry['model']->id);
+
+        $productMap = $productIds === []
+            ? collect()
+            : $this->hydrateProductEntries($productIds)->keyBy(fn (array $entry): int => (int) $entry['model']->id);
+
+        $slice = $selected
+            ->map(fn (array $ref): ?array => $ref['type'] === self::TYPE_STOCK ? $stockMap->get($ref['id']) : $productMap->get($ref['id']))
+            ->filter()
             ->values();
-
-        $total = $sorted->count();
-        $slice = $sorted->slice(($page - 1) * $perPage, $perPage)->values();
 
         return new LengthAwarePaginator(
             $slice,
@@ -403,23 +455,9 @@ class InventoryRequestService
         ];
     }
 
-    /**
-     * @return Collection<int, array<string, mixed>>
-     */
-    protected function fetchStockEntries(User $user, string $status, ?string $search, ?int $branchFilterId): Collection
+    protected function filteredStockQuery(User $user, string $status, ?string $search, ?int $branchFilterId): Builder
     {
-        if (! self::canViewStockRequests($user)) {
-            return collect();
-        }
-
-        $query = self::stockBaseQuery($user)
-            ->with([
-                'fromLocation',
-                'toLocation',
-                'creator',
-                'items.unit.product',
-                'dispatches' => fn ($q) => $q->orderByDesc('id'),
-            ]);
+        $query = self::stockBaseQuery($user);
 
         if ($branchFilterId !== null && BranchScope::isUnrestricted($user)) {
             $query->where(fn (Builder $q) => $q->where('from_location_id', $branchFilterId)->orWhere('to_location_id', $branchFilterId));
@@ -457,7 +495,27 @@ class InventoryRequestService
             ]);
         });
 
-        return $query->latest('id')->get()->map(function (StockTransfer $transfer) use ($user): array {
+        return $query;
+    }
+
+    /**
+     * @param  array<int, int>  $ids
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function hydrateStockEntries(User $user, array $ids): Collection
+    {
+        $transfers = StockTransfer::query()
+            ->whereIn('id', $ids)
+            ->with([
+                'fromLocation',
+                'toLocation',
+                'creator',
+                'items.unit.product',
+                'dispatches' => fn ($q) => $q->orderByDesc('id'),
+            ])
+            ->get();
+
+        return $transfers->map(function (StockTransfer $transfer) use ($user): array {
             $displayStatus = $transfer->displayStatusFor($user);
             $requestedTotal = $transfer->items->sum(fn (StockTransferItem $item): int => $item->requestedQty());
             $dispatchedTotal = $transfer->items->sum(fn (StockTransferItem $item): int => $item->dispatchedQty());
@@ -506,18 +564,9 @@ class InventoryRequestService
         });
     }
 
-    /**
-     * @return Collection<int, array<string, mixed>>
-     */
-    protected function fetchProductEntries(User $user, string $status, ?string $search, ?int $branchFilterId): Collection
+    protected function filteredProductQuery(User $user, string $status, ?string $search, ?int $branchFilterId): Builder
     {
-        if (! self::canViewProductRequests($user)) {
-            return collect();
-        }
-
-        $query = ProductRequest::query()
-            ->visibleTo($user)
-            ->with(['location', 'brand', 'category', 'requester', 'createdProduct']);
+        $query = ProductRequest::query()->visibleTo($user);
 
         if ($branchFilterId !== null && BranchScope::isUnrestricted($user)) {
             $query->where('location_id', $branchFilterId);
@@ -556,7 +605,21 @@ class InventoryRequestService
             $q->where('status', ProductRequestStatus::Rejected->value);
         });
 
-        return $query->latest('id')->get()->map(function (ProductRequest $productRequest): array {
+        return $query;
+    }
+
+    /**
+     * @param  array<int, int>  $ids
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function hydrateProductEntries(array $ids): Collection
+    {
+        $requests = ProductRequest::query()
+            ->whereIn('id', $ids)
+            ->with(['location', 'brand', 'category', 'requester', 'createdProduct'])
+            ->get();
+
+        return $requests->map(function (ProductRequest $productRequest): array {
             $subtitleParts = array_filter([
                 $productRequest->brand?->name ?? 'Unbranded',
                 $productRequest->category?->name ?? 'Uncategorized',

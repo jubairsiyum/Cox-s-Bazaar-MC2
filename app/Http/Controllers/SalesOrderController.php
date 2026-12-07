@@ -18,6 +18,7 @@ use App\Models\SalesOrder;
 use App\Models\StockMovement;
 use App\Models\Unit;
 use App\Services\AuditService;
+use App\Services\BranchScope;
 use App\Services\CustomerResolver;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
@@ -26,6 +27,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -332,7 +334,25 @@ class SalesOrderController extends Controller
     {
         $this->authorize('viewAny', SalesOrder::class);
 
-        $locationId = $request->filled('location_id') ? (int) $request->input('location_id') : null;
+        $user = $request->user();
+        $requestedLocationId = $request->filled('location_id') ? (int) $request->input('location_id') : null;
+
+        if (SalesScope::isRestricted($user)) {
+            if ($requestedLocationId !== null && ! SalesScope::canAccess($user, $requestedLocationId)) {
+                abort(403, 'You do not have access to the selected location.');
+            }
+
+            $locationId = BranchScope::locationId($user);
+            if ($locationId === null) {
+                return response()->json([
+                    'success' => true,
+                    'units' => [],
+                ]);
+            }
+        } else {
+            $locationId = $requestedLocationId;
+        }
+
         $term = $request->string('search')->toString();
         $unitIds = array_values(array_filter(array_map('intval', (array) $request->input('unit_ids', []))));
 
@@ -353,7 +373,9 @@ class SalesOrderController extends Controller
             ->limit(max(count($unitIds), $term === '' ? 30 : 20))
             ->get();
 
-        $quantities = StockService::scopedQuantitiesFor($units, $request->user());
+        $quantities = $locationId !== null
+            ? self::resolveLocationStocksBatch($units, $locationId)
+            : StockService::scopedQuantitiesFor($units, $user);
 
         return response()->json([
             'success' => true,
@@ -361,13 +383,66 @@ class SalesOrderController extends Controller
                 'id' => (int) $unit->id,
                 'display_name' => $unit->displayName(),
                 'unit' => $unit->unit,
-                'quantity' => $locationId !== null
-                    ? self::resolveLocationStock($unit, $locationId)
-                    : (float) ($quantities[$unit->id] ?? 0),
+                'quantity' => (float) ($quantities[$unit->id] ?? 0),
                 'sale_price' => (float) ($unit->product?->sale_price ?? 0),
                 'barcode' => $unit->product?->barcode,
             ])->values()->all(),
         ]);
+    }
+
+    /**
+     * Batched equivalent of {@see resolveLocationStock()} to avoid per-unit N+1 queries.
+     *
+     * @param  Collection<int, Unit>  $units
+     * @return array<int, int>
+     */
+    private static function resolveLocationStocksBatch($units, int $locationId): array
+    {
+        $ids = $units->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if ($ids === []) {
+            return [];
+        }
+
+        $holdsCentralPool = StockService::holdsCentralPool($locationId);
+
+        $unitsWithLocationMovements = StockMovement::query()
+            ->whereIn('unit_id', $ids)
+            ->whereNotNull('location_id')
+            ->distinct()
+            ->pluck('unit_id')
+            ->map(fn ($id) => (int) $id)
+            ->flip()
+            ->all();
+
+        $locationTotals = StockMovement::query()
+            ->selectRaw('unit_id, SUM(quantity) as qty')
+            ->whereIn('unit_id', $ids)
+            ->when($holdsCentralPool, function (Builder $query) use ($locationId) {
+                $query->where(function (Builder $q) use ($locationId) {
+                    $q->where('location_id', $locationId)
+                        ->orWhereNull('location_id');
+                });
+            }, function (Builder $query) use ($locationId) {
+                $query->where('location_id', $locationId);
+            })
+            ->groupBy('unit_id')
+            ->pluck('qty', 'unit_id')
+            ->all();
+
+        $resolved = [];
+        foreach ($units as $unit) {
+            $uid = (int) $unit->id;
+
+            if (! isset($unitsWithLocationMovements[$uid])) {
+                $resolved[$uid] = (int) $unit->quantity;
+            } elseif (! array_key_exists($uid, $locationTotals)) {
+                $resolved[$uid] = $holdsCentralPool ? (int) $unit->quantity : 0;
+            } else {
+                $resolved[$uid] = max(0, (int) $locationTotals[$uid]);
+            }
+        }
+
+        return $resolved;
     }
 
     /**

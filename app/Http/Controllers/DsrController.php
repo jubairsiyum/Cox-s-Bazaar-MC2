@@ -42,35 +42,76 @@ class DsrController extends Controller
     public function index(Request $request): View
     {
         $this->authorize('viewAny', DsrProfile::class);
-        $profileQuery = DsrProfile::query()
-            ->when(! $request->user()->isSuperAdmin() && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'), fn ($query) => $query->where('user_id', $request->user()->id))
+        $baseProfileQuery = DsrProfile::query()
+            ->when(
+                ! $request->user()->isSuperAdmin() && ! $request->user()->can('dsr.manage') && ! $request->user()->can('dsr-settlements.manage'),
+                fn ($query) => $query->where('user_id', $request->user()->id)
+            );
+
+        $profiles = (clone $baseProfileQuery)
             ->with('user')
             ->withCount('retailers')
             ->withSum(['salesInvoices as posted_sales_total' => fn ($invoices) => $invoices->where('status', SalesInvoiceStatus::Posted)], 'grand_total')
             ->withSum('collections', 'amount')
             ->withSum(['stockMovements as received_stock_quantity' => fn ($movements) => $movements->where('type', 'issue')], 'quantity')
             ->withSum(['stockMovements as sold_stock_quantity' => fn ($movements) => $movements->where('type', 'sale')], 'quantity')
-            ->withSum('stockMovements as remaining_stock_quantity', 'quantity');
-
-        $profiles = (clone $profileQuery)
+            ->withSum('stockMovements as remaining_stock_quantity', 'quantity')
             ->orderBy('dsr_no')
             ->paginate(25);
-        $profileIds = (clone $profileQuery)->pluck('id');
+
+        $profileMeta = (clone $baseProfileQuery)->get(['id', 'dsr_no', 'representative_type', 'status']);
+        $profileIds = $profileMeta->pluck('id');
         $today = now()->toDateString();
-        $representativeAccounts = DsrProfile::query()->whereIn('id', $profileIds)->pluck('dsr_no')->map(fn (string $number): string => "Representative Cash Custody — {$number}");
+        $tomorrow = now()->addDay()->toDateString();
+        $monthStart = now()->startOfMonth()->toDateString();
+        $nextMonthStart = now()->startOfMonth()->addMonth()->toDateString();
+
+        $representativeAccounts = $profileMeta
+            ->pluck('dsr_no')
+            ->map(fn (string $number): string => "Representative Cash Custody — {$number}");
+
+        $salesTotals = $profileIds->isEmpty()
+            ? null
+            : SalesInvoice::query()
+                ->whereIn('dsr_profile_id', $profileIds)
+                ->where('status', SalesInvoiceStatus::Posted)
+                ->selectRaw(
+                    'COALESCE(SUM(CASE WHEN invoice_date >= ? AND invoice_date < ? THEN grand_total ELSE 0 END), 0) as sales_today, '.
+                    'COALESCE(SUM(CASE WHEN invoice_date >= ? AND invoice_date < ? THEN grand_total ELSE 0 END), 0) as sales_month, '.
+                    'COALESCE(SUM(due_amount), 0) as retailer_due',
+                    [$today, $tomorrow, $monthStart, $nextMonthStart]
+                )
+                ->first();
+
         $metrics = [
-            'sales_today' => SalesInvoice::query()->whereIn('dsr_profile_id', $profileIds)->where('status', SalesInvoiceStatus::Posted)->whereDate('invoice_date', $today)->sum('grand_total'),
-            'sales_month' => SalesInvoice::query()->whereIn('dsr_profile_id', $profileIds)->where('status', SalesInvoiceStatus::Posted)->whereBetween('invoice_date', [now()->startOfMonth(), now()->endOfMonth()])->sum('grand_total'),
-            'collections_today' => CustomerCollection::query()->whereIn('dsr_profile_id', $profileIds)->whereDate('collection_date', $today)->sum('amount'),
-            'pending_deposits' => DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'pending')->sum('amount'),
-            'stock_value' => $profileIds->isEmpty() ? 0 : DsrStockMovement::query()->whereIn('dsr_profile_id', $profileIds)->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')->value('value'),
-            'retailer_due' => SalesInvoice::query()->whereIn('dsr_profile_id', $profileIds)->where('status', SalesInvoiceStatus::Posted)->sum('due_amount'),
-            'cash_held' => Account::query()->whereIn('name', $representativeAccounts)->sum('current_balance'),
-            'pending_settlements' => DsrSettlement::query()->whereIn('dsr_profile_id', $profileIds)->whereIn('status', ['submitted', 'under_review'])->count(),
-            'pending_stock_transfers' => StockTransfer::query()->whereIn('to_dsr_profile_id', $profileIds)->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])->count(),
-            'total_dsrs' => DsrProfile::query()->whereIn('id', $profileIds)->where('representative_type', 'dsr')->count(),
-            'total_srs' => DsrProfile::query()->whereIn('id', $profileIds)->where('representative_type', 'sr')->count(),
-            'active_representatives' => DsrProfile::query()->whereIn('id', $profileIds)->where('status', 'active')->count(),
+            'sales_today' => (float) ($salesTotals?->sales_today ?? 0),
+            'sales_month' => (float) ($salesTotals?->sales_month ?? 0),
+            'collections_today' => $profileIds->isEmpty()
+                ? 0
+                : CustomerCollection::query()
+                    ->whereIn('dsr_profile_id', $profileIds)
+                    ->where('collection_date', '>=', $today)
+                    ->where('collection_date', '<', $tomorrow)
+                    ->sum('amount'),
+            'pending_deposits' => $profileIds->isEmpty()
+                ? 0
+                : DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'pending')->sum('amount'),
+            'stock_value' => $profileIds->isEmpty()
+                ? 0
+                : DsrStockMovement::query()->whereIn('dsr_profile_id', $profileIds)->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')->value('value'),
+            'retailer_due' => (float) ($salesTotals?->retailer_due ?? 0),
+            'cash_held' => $representativeAccounts->isEmpty()
+                ? 0
+                : Account::query()->whereIn('name', $representativeAccounts)->sum('current_balance'),
+            'pending_settlements' => $profileIds->isEmpty()
+                ? 0
+                : DsrSettlement::query()->whereIn('dsr_profile_id', $profileIds)->whereIn('status', ['submitted', 'under_review'])->count(),
+            'pending_stock_transfers' => $profileIds->isEmpty()
+                ? 0
+                : StockTransfer::query()->whereIn('to_dsr_profile_id', $profileIds)->whereIn('status', [StockTransferStatus::Draft, StockTransferStatus::InTransit])->count(),
+            'total_dsrs' => $profileMeta->where('representative_type', 'dsr')->count(),
+            'total_srs' => $profileMeta->where('representative_type', 'sr')->count(),
+            'active_representatives' => $profileMeta->where('status', 'active')->count(),
         ];
 
         $retailerBalances = collect();

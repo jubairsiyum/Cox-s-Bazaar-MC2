@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -227,7 +228,8 @@ class SupplierDueController extends Controller
             ->whereHas('purchaseOrder', fn (Builder $orders) => $orders
                 ->where('supplier_id', $supplierId)
                 ->where('purchase_status', 'received')
-                ->whereDate('order_date', $date));
+                ->where('order_date', '>=', $date)
+                ->where('order_date', '<', Carbon::parse($date)->addDay()->toDateString()));
 
         return BranchScope::scopeQueryHas($query, $user, 'purchaseOrder')
             ->orderBy('id')
@@ -243,8 +245,8 @@ class SupplierDueController extends Controller
             ->when($request->filled('search'), fn (Builder $q) => $q->search($request->string('search')->toString()))
             ->when($request->filled('supplier_id'), fn (Builder $q) => $q->where('supplier_id', (int) $request->input('supplier_id')))
             ->when($request->filled('payment_status'), fn (Builder $q) => $q->where('payment_status', $request->string('payment_status')->toString()))
-            ->when($request->filled('date_from'), fn (Builder $q) => $q->whereDate('invoice_date', '>=', $request->input('date_from')))
-            ->when($request->filled('date_to'), fn (Builder $q) => $q->whereDate('invoice_date', '<=', $request->input('date_to')))
+            ->when($request->filled('date_from'), fn (Builder $q) => $q->where('invoice_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn (Builder $q) => $q->where('invoice_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()))
             ->when(
                 $request->filled('location_id') && BranchScope::isUnrestricted($request->user()),
                 fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))

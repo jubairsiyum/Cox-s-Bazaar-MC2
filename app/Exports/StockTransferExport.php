@@ -9,12 +9,12 @@ use App\Models\StockTransfer;
 use App\Models\User;
 use App\Services\BranchScope;
 use App\Support\SpreadsheetSanitizer;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Illuminate\Database\Eloquent\Builder;
+use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
-class StockTransferExport implements FromCollection, WithHeadings, WithMapping
+class StockTransferExport implements FromQuery, WithHeadings, WithMapping
 {
     /**
      * @var array<string, string>
@@ -50,7 +50,7 @@ class StockTransferExport implements FromCollection, WithHeadings, WithMapping
         }
     }
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         $query = StockTransfer::query()
             ->with(['fromLocation', 'toLocation', 'toDsrProfile.user'])
@@ -61,9 +61,7 @@ class StockTransferExport implements FromCollection, WithHeadings, WithMapping
             $query = BranchScope::scopeQueryAny($query, $this->user, 'from_location_id', 'to_location_id');
         }
 
-        return $query
-            ->orderBy('transfer_date', 'desc')
-            ->get();
+        return $query->orderBy('transfer_date', 'desc');
     }
 
     public function headings(): array

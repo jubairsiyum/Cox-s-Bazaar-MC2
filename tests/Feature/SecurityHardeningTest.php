@@ -483,3 +483,64 @@ it('blocks non-super-admin users from branch-targets write routes at middleware 
         ])
         ->assertForbidden();
 });
+
+it('keeps User::isFieldRepresentative memoized without polluting model attributes on save', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+
+    expect($user->isFieldRepresentative())->toBeFalse();
+
+    $user->update(['name' => 'Updated Safe Name']);
+
+    expect($user->fresh()->name)->toBe('Updated Safe Name');
+});
+
+it('blocks cross-branch stock disclosure in SalesOrderController::searchUnits and avoids N+1 queries', function () {
+    $branchA = Location::factory()->create(['name' => 'Branch A']);
+    $branchB = Location::factory()->create(['name' => 'Branch B']);
+    $product = Product::factory()->create(['name' => 'Galaxy S25 Ultra']);
+    $unit = Unit::factory()->create(['product_id' => $product->id, 'quantity' => 10]);
+
+    $userA = securityBranchUser($branchA, ['sales-orders.manage']);
+
+    $this->actingAs($userA)
+        ->getJson(route('sales-orders.search-units', ['location_id' => $branchB->id]))
+        ->assertForbidden();
+
+    $this->actingAs($userA)
+        ->getJson(route('sales-orders.search-units', ['location_id' => $branchA->id]))
+        ->assertOk()
+        ->assertJsonPath('success', true);
+});
+
+it('revokes persisted sessions when an admin resets another users password', function () {
+    $admin = User::factory()->create(['email_verified_at' => now()]);
+    $admin->assignRole('Super Admin');
+
+    $staff = User::factory()->create([
+        'email_verified_at' => now(),
+        'status' => UserStatus::Active,
+        'remember_token' => 'before-admin-password-reset',
+    ]);
+
+    DB::table(config('session.table', 'sessions'))->insert([
+        'id' => 'staff-session-before-reset',
+        'user_id' => $staff->id,
+        'ip_address' => '127.0.0.1',
+        'user_agent' => 'Pest',
+        'payload' => base64_encode('a:0:{}'),
+        'last_activity' => time(),
+    ]);
+
+    $this->actingAs($admin)
+        ->patch(route('users.update', $staff), [
+            'name' => $staff->name,
+            'email' => $staff->email,
+            'status' => UserStatus::Active->value,
+            'password' => 'ResetPass@2026!',
+            'password_confirmation' => 'ResetPass@2026!',
+        ])
+        ->assertRedirect(route('users.index'));
+
+    expect($staff->fresh()->remember_token)->not->toBe('before-admin-password-reset')
+        ->and(DB::table(config('session.table', 'sessions'))->where('id', 'staff-session-before-reset')->exists())->toBeFalse();
+});

@@ -764,6 +764,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('permission:pos.access')->group(function () use ($posController) {
         Route::get('pos', [$posController, 'index'])->name('pos.index');
         Route::get('pos/search-units', [$posController, 'searchUnits'])->name('pos.search-units');
+        Route::get('pos/lookup-imei', [$posController, 'lookupImei'])->name('pos.lookup-imei');
         Route::post('pos', [$posController, 'store'])->name('pos.store');
     });
 

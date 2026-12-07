@@ -21,6 +21,7 @@ use App\Services\DayClosingService;
 use App\Services\RemittanceNotifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -66,8 +67,8 @@ class AccountTransferController extends Controller
                 $accountId = (int) $request->input('account_id');
                 $q->where(fn ($qq) => $qq->where('from_account_id', $accountId)->orWhere('to_account_id', $accountId));
             })
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('transfer_date', '>=', $request->input('date_from')))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('transfer_date', '<=', $request->input('date_to')))
+            ->when($request->filled('date_from'), fn ($q) => $q->where('transfer_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn ($q) => $q->where('transfer_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()))
             ->orderByDesc('transfer_date')
             ->orderByDesc('id')
             ->paginate($perPage)
