@@ -427,6 +427,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified'])->group(function () {
         Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');
+        Route::get('notifications/dropdown', [NotificationController::class, 'dropdown'])->name('notifications.dropdown');
         Route::patch('notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
         Route::patch('notifications/{id}/read', [NotificationController::class, 'read'])->name('notifications.read');
     });

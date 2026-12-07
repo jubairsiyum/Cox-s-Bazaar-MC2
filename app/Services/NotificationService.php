@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\GenericDatabaseNotification;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Thin wrapper over database notifications so every module sends
@@ -64,6 +65,8 @@ class NotificationService
         }
     }
 
+    private const UNREAD_CACHE_TTL_SECONDS = 60;
+
     /**
      * Strict branch isolation on read: branch-tagged notification entries
      * only surface for users of the matching branch; personal entries
@@ -83,18 +86,18 @@ class NotificationService
         }
 
         if ($user->isFieldRepresentative()) {
-            return $query->whereNull('data->location_id');
+            return $query->whereNull('location_id');
         }
 
         return $query->where(function ($q) use ($user): void {
-            $q->whereNull('data->location_id')
-                ->orWhere('data->location_id', BranchScope::locationId($user));
+            $q->whereNull('location_id')
+                ->orWhere('location_id', BranchScope::locationId($user));
         });
     }
 
     /**
-     * Return the scoped unread notification count, memoized on the active HTTP request
-     * so shared shell components (sidebar + topbar bell) do not execute duplicate COUNT(*) queries.
+     * Return the scoped unread notification count, memoized per request
+     * and cached for 60s (invalidated on notification mutations).
      */
     public static function unreadCountFor(?User $user): int
     {
@@ -110,13 +113,52 @@ class NotificationService
             }
         }
 
-        $count = (int) self::scopeFor($user->unreadNotifications(), $user)->count();
+        $scopeKey = self::unreadScopeKey($user);
+        $cacheKey = self::unreadCacheKey($user->id);
+        $cached = Cache::get($cacheKey);
+
+        if (is_array($cached) && ($cached['scope'] ?? null) === $scopeKey && isset($cached['count'])) {
+            $count = (int) $cached['count'];
+        } else {
+            $count = (int) self::scopeFor($user->unreadNotifications(), $user)->count();
+            Cache::put($cacheKey, ['scope' => $scopeKey, 'count' => $count], self::UNREAD_CACHE_TTL_SECONDS);
+        }
 
         if (app()->bound('request')) {
             request()->attributes->set($attrKey, $count);
         }
 
         return $count;
+    }
+
+    /**
+     * Invalidate cached unread notification count for a user.
+     */
+    public static function forgetUnreadCache(int $userId): void
+    {
+        Cache::forget(self::unreadCacheKey($userId));
+
+        if (app()->bound('request')) {
+            request()->attributes->remove('_unread_notifications_count_'.$userId);
+        }
+    }
+
+    private static function unreadCacheKey(int $userId): string
+    {
+        return 'notifications:unread:user:'.$userId;
+    }
+
+    private static function unreadScopeKey(User $user): string
+    {
+        if (BranchScope::isUnrestricted($user)) {
+            return 'all';
+        }
+
+        if ($user->isFieldRepresentative()) {
+            return 'rep';
+        }
+
+        return 'loc:'.(BranchScope::locationId($user) ?? 'none');
     }
 
     /**

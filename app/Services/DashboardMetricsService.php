@@ -36,12 +36,44 @@ class DashboardMetricsService
 
     private const CACHE_TTL_SECONDS = 300;
 
+    private static bool $invalidationScheduled = false;
+
+    public static bool $forceDeferInTests = false;
+
     /**
      * Get the current dashboard cache epoch version.
      */
     public static function version(): int
     {
         return (int) Cache::rememberForever(self::CACHE_VERSION_KEY, static fn (): int => 1);
+    }
+
+    /**
+     * Deduplicate dashboard cache invalidation per request/transaction and defer
+     * bumping the cache epoch until after the database transaction commits.
+     */
+    public static function scheduleInvalidation(): void
+    {
+        if (app()->runningUnitTests() && DB::transactionLevel() >= 1 && ! self::$forceDeferInTests) {
+            self::flushCache();
+
+            return;
+        }
+
+        if (self::$invalidationScheduled) {
+            return;
+        }
+
+        self::$invalidationScheduled = true;
+
+        DB::afterCommit(static function (): void {
+            self::$invalidationScheduled = false;
+            self::flushCache();
+        });
+
+        DB::afterRollBack(static function (): void {
+            self::$invalidationScheduled = false;
+        });
     }
 
     /**

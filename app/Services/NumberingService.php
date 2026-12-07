@@ -27,18 +27,7 @@ class NumberingService
         return DB::transaction(function () use ($settingKey, $default, $padLength) {
             $prefix = Setting::get($settingKey, $default);
             $yearMonth = now()->format('Ym');
-            $counterKey = "numbering_counter_{$settingKey}_{$yearMonth}";
-
-            $counter = (int) Setting::lockForUpdate()
-                ->where('key', $counterKey)
-                ->value('value');
-
-            $counter++;
-
-            Setting::updateOrCreate(
-                ['key' => $counterKey],
-                ['value' => $counter, 'group' => 'numbering']
-            );
+            $counter = self::incrementCounter("numbering_counter_{$settingKey}_{$yearMonth}");
 
             return "{$prefix}-{$yearMonth}-".str_pad((string) $counter, $padLength, '0', STR_PAD_LEFT);
         });
@@ -59,20 +48,42 @@ class NumberingService
     ): string {
         return DB::transaction(function () use ($settingKey, $default, $padLength) {
             $prefix = Setting::get($settingKey, $default);
-            $counterKey = "numbering_counter_{$settingKey}";
-
-            $counter = (int) Setting::lockForUpdate()
-                ->where('key', $counterKey)
-                ->value('value');
-
-            $counter++;
-
-            Setting::updateOrCreate(
-                ['key' => $counterKey],
-                ['value' => $counter, 'group' => 'numbering']
-            );
+            $counter = self::incrementCounter("numbering_counter_{$settingKey}");
 
             return "{$prefix}".str_pad((string) $counter, $padLength, '0', STR_PAD_LEFT);
         });
+    }
+
+    /**
+     * Seed the counter row if missing, lock it for update, and increment directly
+     * without firing Setting model events or cache invalidation per document.
+     */
+    private static function incrementCounter(string $counterKey): int
+    {
+        $now = now();
+
+        DB::table('settings')->insertOrIgnore([
+            'key' => $counterKey,
+            'value' => '0',
+            'group' => 'numbering',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $counter = (int) DB::table('settings')
+            ->where('key', $counterKey)
+            ->lockForUpdate()
+            ->value('value');
+
+        $counter++;
+
+        DB::table('settings')
+            ->where('key', $counterKey)
+            ->update([
+                'value' => (string) $counter,
+                'updated_at' => $now,
+            ]);
+
+        return $counter;
     }
 }

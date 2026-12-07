@@ -17,6 +17,7 @@ use App\Models\Location;
 use App\Models\SalesInvoice;
 use App\Models\User;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -109,7 +110,7 @@ class DayClosingService
     }
 
     /**
-     * Close the business day for a branch.
+     * Close the business day for a branch atomically inside a locked transaction.
      */
     public static function closeDay(
         int $locationId,
@@ -118,54 +119,73 @@ class DayClosingService
         User $user,
         ?string $note = null
     ): DayClosing {
-        $dateString = is_string($date) ? $date : $date->toDateString();
+        $dateString = is_string($date) ? Carbon::parse($date)->toDateString() : $date->toDateString();
+        $nextDateString = Carbon::parse($dateString)->addDay()->toDateString();
         $counted = MoneyMath::clean((string) $countedCash);
-
-        $summary = self::calculateSummary($locationId, $dateString);
-        $systemCash = $summary['system_cash'];
-
-        $variance = MoneyMath::sub($counted, $systemCash);
-        $absVariance = (float) abs((float) $variance);
-
-        $varianceStatus = match (true) {
-            $absVariance == 0.0 => 'exact',
-            $absVariance <= 100.0 => 'minor',
-            default => 'significant',
-        };
 
         $closing = DB::transaction(function () use (
             $locationId,
             $dateString,
-            $summary,
+            $nextDateString,
             $counted,
-            $variance,
-            $varianceStatus,
             $user,
             $note
         ) {
-            return DayClosing::updateOrCreate(
-                [
-                    'location_id' => $locationId,
-                    'closing_date' => $dateString,
-                ],
-                [
-                    'opening_balance' => $summary['opening_balance'],
-                    'cash_sales' => $summary['cash_sales'],
-                    'cash_collections' => $summary['cash_collections'],
-                    'cash_expenses' => $summary['cash_expenses'],
-                    'cash_remittances' => $summary['cash_remittances'],
-                    'system_cash' => $summary['system_cash'],
-                    'counted_cash' => $counted,
-                    'variance' => $variance,
-                    'variance_status' => $varianceStatus,
-                    'status' => 'closed',
-                    'note' => $note,
-                    'closed_by' => $user->id,
-                    'reopened_by' => null,
-                    'reopened_at' => null,
-                    'reopen_reason' => null,
-                ]
-            );
+            // Serialize concurrent day-close attempts for the same branch and date.
+            Location::query()->whereKey($locationId)->lockForUpdate()->firstOrFail();
+
+            $existing = DayClosing::query()
+                ->where('location_id', $locationId)
+                ->where('closing_date', '>=', $dateString)
+                ->where('closing_date', '<', $nextDateString)
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing !== null && $existing->status === 'closed') {
+                throw new DayClosedException("Transactions on {$dateString} are already closed and locked. Contact Super Admin to reopen.");
+            }
+
+            $summary = self::calculateSummary($locationId, $dateString);
+            $systemCash = $summary['system_cash'];
+
+            $variance = MoneyMath::sub($counted, $systemCash);
+            $absVariance = (float) abs((float) $variance);
+
+            $varianceStatus = match (true) {
+                $absVariance == 0.0 => 'exact',
+                $absVariance <= 100.0 => 'minor',
+                default => 'significant',
+            };
+
+            $payload = [
+                'opening_balance' => $summary['opening_balance'],
+                'cash_sales' => $summary['cash_sales'],
+                'cash_collections' => $summary['cash_collections'],
+                'cash_expenses' => $summary['cash_expenses'],
+                'cash_remittances' => $summary['cash_remittances'],
+                'system_cash' => $summary['system_cash'],
+                'counted_cash' => $counted,
+                'variance' => $variance,
+                'variance_status' => $varianceStatus,
+                'status' => 'closed',
+                'note' => $note,
+                'closed_by' => $user->id,
+                'reopened_by' => null,
+                'reopened_at' => null,
+                'reopen_reason' => null,
+            ];
+
+            if ($existing !== null) {
+                $existing->update($payload);
+
+                return $existing->fresh();
+            }
+
+            return DayClosing::create([
+                'location_id' => $locationId,
+                'closing_date' => $dateString,
+                ...$payload,
+            ]);
         });
 
         DayClosingNotifier::closed($closing);
@@ -676,6 +696,48 @@ class DayClosingService
         }
 
         $branches = $query->get();
+        $branchIds = $branches->pluck('id')->all();
+
+        $dayStart = Carbon::parse($date)->toDateString();
+        $nextDay = Carbon::parse($dayStart)->addDay()->toDateString();
+
+        $closingsByLocation = collect();
+        $salesByLocation = collect();
+        $remittancesByLocation = collect();
+
+        if ($branchIds !== []) {
+            $closingsByLocation = DayClosing::query()
+                ->with(['closedBy'])
+                ->whereIn('location_id', $branchIds)
+                ->where('closing_date', '>=', $dayStart)
+                ->where('closing_date', '<', $nextDay)
+                ->where('status', 'closed')
+                ->get()
+                ->keyBy('location_id');
+
+            $salesByLocation = SalesInvoice::query()
+                ->selectRaw('location_id, COALESCE(SUM(grand_total), 0) as total_sales, COALESCE(SUM(paid_amount), 0) as total_paid')
+                ->whereIn('location_id', $branchIds)
+                ->where('status', SalesInvoiceStatus::Posted)
+                ->where('invoice_date', '>=', $dayStart)
+                ->where('invoice_date', '<', $nextDay)
+                ->groupBy('location_id')
+                ->get()
+                ->keyBy('location_id');
+
+            $remittancesByLocation = AccountTransfer::query()
+                ->selectRaw('location_id, COALESCE(SUM(amount), 0) as total_remitted')
+                ->whereIn('location_id', $branchIds)
+                ->where('status', AccountEntryStatus::Completed)
+                ->where('transfer_date', '>=', $dayStart)
+                ->where('transfer_date', '<', $nextDay)
+                ->whereHas('toAccount', function ($tq): void {
+                    $tq->whereNull('location_id')
+                        ->orWhereHas('location', fn ($l) => $l->where('type', LocationType::Warehouse));
+                })
+                ->groupBy('location_id')
+                ->pluck('total_remitted', 'location_id');
+        }
 
         $records = [];
         $closedCount = 0;
@@ -684,42 +746,17 @@ class DayClosingService
         $totalRemitted = 0.0;
 
         foreach ($branches as $branch) {
-            $closing = DayClosing::query()
-                ->with(['closedBy'])
-                ->where('location_id', $branch->id)
-                ->whereDate('closing_date', $date)
-                ->where('status', 'closed')
-                ->first();
+            $closing = $closingsByLocation->get($branch->id);
 
             $isClosed = $closing !== null;
             if ($isClosed) {
                 $closedCount++;
             }
 
-            // Today's posted sales at this branch
-            $todaySales = (float) SalesInvoice::query()
-                ->where('location_id', $branch->id)
-                ->whereDate('invoice_date', $date)
-                ->where('status', SalesInvoiceStatus::Posted)
-                ->sum('grand_total');
-
-            // Today's cash collected on sales
-            $todayPaid = (float) SalesInvoice::query()
-                ->where('location_id', $branch->id)
-                ->whereDate('invoice_date', $date)
-                ->where('status', SalesInvoiceStatus::Posted)
-                ->sum('paid_amount');
-
-            // Completed remittances from this branch to HQ
-            $remitted = (float) AccountTransfer::query()
-                ->where('location_id', $branch->id)
-                ->whereDate('transfer_date', $date)
-                ->where('status', AccountEntryStatus::Completed)
-                ->whereHas('toAccount', function ($tq) {
-                    $tq->whereNull('location_id')
-                        ->orWhereHas('location', fn ($l) => $l->where('type', LocationType::Warehouse));
-                })
-                ->sum('amount');
+            $salesRow = $salesByLocation->get($branch->id);
+            $todaySales = (float) ($salesRow->total_sales ?? 0);
+            $todayPaid = (float) ($salesRow->total_paid ?? 0);
+            $remitted = (float) ($remittancesByLocation->get($branch->id) ?? 0);
 
             $countedCash = $isClosed ? (float) $closing->counted_cash : 0.0;
             $variance = $isClosed ? (float) $closing->variance : 0.0;

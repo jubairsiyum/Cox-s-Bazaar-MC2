@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\DayClosedException;
 use App\Models\DayClosing;
 use App\Models\Location;
 use App\Services\BranchScope;
@@ -154,23 +155,18 @@ class DayClosingController extends Controller
             return back()->withInput()->with('error', 'You can only close the day for your own branch.');
         }
 
-        $existing = DayClosing::query()
-            ->where('location_id', $validated['location_id'])
-            ->whereDate('closing_date', $validated['closing_date'])
-            ->first();
-
-        if ($existing && $existing->status === 'closed') {
+        try {
+            $closing = DayClosingService::closeDay(
+                (int) $validated['location_id'],
+                $validated['closing_date'],
+                $validated['counted_cash'],
+                $user,
+                $validated['note'] ?? null
+            );
+        } catch (DayClosedException $exception) {
             return redirect()->route('day-closings.index')
-                ->with('error', "Transactions on {$validated['closing_date']} are already closed and locked. Contact Super Admin to reopen.");
+                ->with('error', $exception->getMessage());
         }
-
-        $closing = DayClosingService::closeDay(
-            (int) $validated['location_id'],
-            $validated['closing_date'],
-            $validated['counted_cash'],
-            $user,
-            $validated['note'] ?? null
-        );
 
         $varianceText = (float) $closing->variance != 0.0
             ? ' with variance: ৳'.number_format((float) $closing->variance, 2)

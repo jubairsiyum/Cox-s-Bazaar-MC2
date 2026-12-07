@@ -14,6 +14,8 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Aggregates the inventory-related request types visible to the user:
@@ -48,6 +50,12 @@ class InventoryRequestService
         return $user->isSuperAdmin();
     }
 
+    private const BADGE_CACHE_VERSION_KEY = 'inventory_requests_badge_version';
+
+    private const BADGE_CACHE_TTL_SECONDS = 60;
+
+    private static bool $badgeInvalidationScheduled = false;
+
     /**
      * Count active inventory requests/deliveries for the sidebar badge.
      */
@@ -57,33 +65,103 @@ class InventoryRequestService
             return 0;
         }
 
-        $count = 0;
+        $canStock = self::canViewStockRequests($user);
+        $canProduct = self::canViewProductRequests($user);
 
-        if (self::canViewStockRequests($user)) {
-            $count += self::stockBaseQuery($user)
-                ->where(function (Builder $q): void {
-                    $q->whereIn('status', [
-                        StockTransferStatus::Requested->value,
-                        StockTransferStatus::InTransit->value,
-                    ])->orWhereHas('dispatches', fn (Builder $d) => $d->where('status', StockTransferStatus::InTransit));
-                })
-                ->count();
+        if (! $canStock && ! $canProduct) {
+            return 0;
         }
 
-        if (self::canViewProductRequests($user)) {
-            $count += ProductRequest::query()
-                ->visibleTo($user)
-                ->where(function (Builder $q): void {
-                    $q->where('status', ProductRequestStatus::Pending->value)
-                        ->orWhere(function (Builder $transit): void {
-                            $transit->where('status', ProductRequestStatus::Approved->value)
-                                ->where('delivery_status', ProductRequestDeliveryStatus::InTransit->value);
-                        });
-                })
-                ->count();
+        $attrKey = '_open_inventory_requests_badge_'.$user->id;
+        if (app()->bound('request')) {
+            $req = request();
+            if ($req->attributes->has($attrKey)) {
+                return (int) $req->attributes->get($attrKey);
+            }
+        }
+
+        $version = (int) Cache::rememberForever(self::BADGE_CACHE_VERSION_KEY, static fn (): int => 1);
+        $branchScope = BranchScope::isUnrestricted($user)
+            ? 'all'
+            : ('loc:'.(BranchScope::locationId($user) ?? 'none'));
+        $cacheKey = "inventory_requests:badge:v{$version}:u{$user->id}:{$branchScope}:s".($canStock ? '1' : '0').':p'.($canProduct ? '1' : '0');
+
+        $count = (int) Cache::remember($cacheKey, self::BADGE_CACHE_TTL_SECONDS, static function () use ($user, $canStock, $canProduct): int {
+            $total = 0;
+
+            if ($canStock) {
+                $total += self::stockBaseQuery($user)
+                    ->where(function (Builder $q): void {
+                        $q->whereIn('status', [
+                            StockTransferStatus::Requested->value,
+                            StockTransferStatus::InTransit->value,
+                        ])->orWhereHas('dispatches', fn (Builder $d) => $d->where('status', StockTransferStatus::InTransit));
+                    })
+                    ->count();
+            }
+
+            if ($canProduct) {
+                $total += ProductRequest::query()
+                    ->visibleTo($user)
+                    ->where(function (Builder $q): void {
+                        $q->where('status', ProductRequestStatus::Pending->value)
+                            ->orWhere(function (Builder $transit): void {
+                                $transit->where('status', ProductRequestStatus::Approved->value)
+                                    ->where('delivery_status', ProductRequestDeliveryStatus::InTransit->value);
+                            });
+                    })
+                    ->count();
+            }
+
+            return $total;
+        });
+
+        if (app()->bound('request')) {
+            request()->attributes->set($attrKey, $count);
         }
 
         return $count;
+    }
+
+    /**
+     * Bump the inventory request sidebar badge cache epoch safely after commit.
+     */
+    public static function scheduleBadgeCacheInvalidation(): void
+    {
+        if (app()->bound('request')) {
+            foreach (array_keys(request()->attributes->all()) as $key) {
+                if (str_starts_with($key, '_open_inventory_requests_badge_')) {
+                    request()->attributes->remove($key);
+                }
+            }
+        }
+
+        if (app()->runningUnitTests() && DB::transactionLevel() >= 1) {
+            self::flushBadgeCache();
+
+            return;
+        }
+
+        if (self::$badgeInvalidationScheduled) {
+            return;
+        }
+
+        self::$badgeInvalidationScheduled = true;
+
+        DB::afterCommit(static function (): void {
+            self::$badgeInvalidationScheduled = false;
+            self::flushBadgeCache();
+        });
+
+        DB::afterRollBack(static function (): void {
+            self::$badgeInvalidationScheduled = false;
+        });
+    }
+
+    public static function flushBadgeCache(): void
+    {
+        Cache::add(self::BADGE_CACHE_VERSION_KEY, 1);
+        Cache::increment(self::BADGE_CACHE_VERSION_KEY);
     }
 
     public static function canViewStockRequests(User $user): bool

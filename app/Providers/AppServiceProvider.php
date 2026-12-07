@@ -14,13 +14,19 @@ use App\Models\DayClosing;
 use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductRequest;
 use App\Models\SalesInvoice;
 use App\Models\StockMovement;
 use App\Models\StockTransfer;
 use App\Models\Unit;
+use App\Models\User;
+use App\Policies\DsrProfilePolicy;
 use App\Policies\RolePolicy;
 use App\Services\DashboardMetricsService;
+use App\Services\InventoryRequestService;
+use App\Services\NotificationService;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -51,6 +57,7 @@ class AppServiceProvider extends ServiceProvider
         $this->registerSuperAdminGateBypass();
         $this->registerPasswordDefaults();
         $this->registerPolicies();
+        $this->registerNotificationHooks();
         $this->registerDashboardCacheInvalidation();
         $this->enforceHttpsInProduction();
         Blade::directive('bdt', fn (string $expression): string => "<?php echo \App\Helpers\Money::format({$expression}); ?>");
@@ -98,7 +105,7 @@ class AppServiceProvider extends ServiceProvider
     private function registerPolicies(): void
     {
         Gate::policy(Role::class, RolePolicy::class);
-        Gate::policy(DsrProfile::class, \App\Policies\DsrProfilePolicy::class);
+        Gate::policy(DsrProfile::class, DsrProfilePolicy::class);
     }
 
     /**
@@ -122,12 +129,42 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
+     * Keep indexed notifications.location_id in sync and bust cached unread counts.
+     */
+    private function registerNotificationHooks(): void
+    {
+        DatabaseNotification::creating(function (DatabaseNotification $notification): void {
+            if ($notification->getAttribute('location_id') !== null) {
+                return;
+            }
+
+            $data = $notification->data;
+            if (is_array($data) && isset($data['location_id']) && is_numeric($data['location_id'])) {
+                $notification->setAttribute('location_id', (int) $data['location_id']);
+            }
+        });
+
+        $forget = static function (DatabaseNotification $notification): void {
+            if ($notification->notifiable_type === User::class && $notification->notifiable_id !== null) {
+                NotificationService::forgetUnreadCache((int) $notification->notifiable_id);
+            }
+        };
+
+        DatabaseNotification::saved($forget);
+        DatabaseNotification::deleted($forget);
+    }
+
+    /**
      * Invalidate cached dashboard snapshots whenever metrics-backing models mutate.
      */
     private function registerDashboardCacheInvalidation(): void
     {
         $flush = static function (): void {
-            DashboardMetricsService::flushCache();
+            DashboardMetricsService::scheduleInvalidation();
+        };
+
+        $flushInventoryBadges = static function (): void {
+            InventoryRequestService::scheduleBadgeCacheInvalidation();
         };
 
         foreach ([
@@ -150,6 +187,15 @@ class AppServiceProvider extends ServiceProvider
 
             if (in_array(SoftDeletes::class, class_uses_recursive($modelClass), true)) {
                 $modelClass::restored($flush);
+            }
+        }
+
+        foreach ([StockTransfer::class, ProductRequest::class] as $requestModel) {
+            $requestModel::saved($flushInventoryBadges);
+            $requestModel::deleted($flushInventoryBadges);
+
+            if (in_array(SoftDeletes::class, class_uses_recursive($requestModel), true)) {
+                $requestModel::restored($flushInventoryBadges);
             }
         }
     }

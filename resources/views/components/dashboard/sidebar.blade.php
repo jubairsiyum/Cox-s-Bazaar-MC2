@@ -3,11 +3,7 @@ use App\Helpers\MenuHelper;
 $sidebarUnreadCount = \App\Services\NotificationService::unreadCountFor(auth()->user());
 $menuGroups = MenuHelper::getMenuGroups();
 $authenticatedUser = auth()->user();
-$isFieldRepresentative = $authenticatedUser && ! $authenticatedUser->isSuperAdmin() && (
-  $authenticatedUser->hasRole('DSR')
-  || $authenticatedUser->hasRole('SR')
-  || $authenticatedUser->dsrProfile()->exists()
-);
+$isFieldRepresentative = $authenticatedUser && $authenticatedUser->isFieldRepresentative();
 $fieldProfile = $isFieldRepresentative ? $authenticatedUser->dsrProfile : null;
 $fieldWorkspacePath = $fieldProfile ? route('dsrs.ledger', $fieldProfile, false) : route('dsrs.index', [], false);
 $fieldSettlementPath = $fieldProfile ? route('dsrs.settlement', $fieldProfile, false) : null;

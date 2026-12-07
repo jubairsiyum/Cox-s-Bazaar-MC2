@@ -9,6 +9,8 @@ use App\Models\Account;
 use App\Models\AccountTransaction;
 use App\Models\AccountTransfer;
 use App\Models\Setting;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * All writes to `accounts.current_balance` go through this service so money
@@ -52,24 +54,45 @@ class AccountBalanceService
 
     /**
      * Move a completed transfer's amount from its source to its destination.
+     * Pre-locks both accounts in ascending ID order to avoid AB-BA deadlocks.
      */
     public function applyTransfer(AccountTransfer $transfer): void
     {
-        $amount = round((float) $transfer->amount, 2);
+        $amount = abs(round((float) $transfer->amount, 2));
 
-        $this->debit($transfer->from_account_id, $amount);
-        $this->credit($transfer->to_account_id, $amount);
+        DB::transaction(function () use ($transfer, $amount): void {
+            [$fromAccount, $toAccount] = $this->lockPair(
+                (int) $transfer->from_account_id,
+                (int) $transfer->to_account_id
+            );
+
+            $available = (float) $fromAccount->current_balance;
+            if ($available - $amount < 0 && ! $this->negativeBalancesAllowed()) {
+                throw InsufficientAccountBalanceException::for($fromAccount->name, $available, $amount);
+            }
+
+            $this->saveBalance($fromAccount, -$amount);
+            $this->saveBalance($toAccount, $amount);
+        });
     }
 
     /**
-     * Undo a previously applied transfer: money flows back from → to.
+     * Undo a previously applied transfer: money flows back from destination → source.
+     * Pre-locks both accounts in ascending ID order to avoid AB-BA deadlocks.
      */
     public function reverseTransfer(AccountTransfer $transfer): void
     {
-        $amount = round((float) $transfer->amount, 2);
+        $amount = abs(round((float) $transfer->amount, 2));
 
-        $this->adjust($transfer->to_account_id, -$amount);
-        $this->credit($transfer->from_account_id, $amount);
+        DB::transaction(function () use ($transfer, $amount): void {
+            [$fromAccount, $toAccount] = $this->lockPair(
+                (int) $transfer->from_account_id,
+                (int) $transfer->to_account_id
+            );
+
+            $this->saveBalance($toAccount, -$amount);
+            $this->saveBalance($fromAccount, $amount);
+        });
     }
 
     /**
@@ -111,6 +134,37 @@ class AccountBalanceService
     public function negativeBalancesAllowed(): bool
     {
         return (string) Setting::get('allow_negative_balance', '0') === '1';
+    }
+
+    /**
+     * Lock two accounts in deterministic ascending ID order so concurrent
+     * applyTransfer() and reverseTransfer() calls cannot deadlock.
+     *
+     * @return array{0: Account, 1: Account}
+     */
+    private function lockPair(int $fromAccountId, int $toAccountId): array
+    {
+        $ids = array_values(array_unique([$fromAccountId, $toAccountId]));
+        sort($ids);
+
+        $accounts = Account::query()
+            ->whereIn('id', $ids)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        $fromAccount = $accounts->get($fromAccountId);
+        $toAccount = $accounts->get($toAccountId);
+
+        if ($fromAccount === null || $toAccount === null) {
+            throw (new ModelNotFoundException)->setModel(
+                Account::class,
+                array_values(array_diff($ids, $accounts->keys()->all()))
+            );
+        }
+
+        return [$fromAccount, $toAccount];
     }
 
     /**

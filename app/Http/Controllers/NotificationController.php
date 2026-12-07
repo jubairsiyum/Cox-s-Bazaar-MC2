@@ -8,6 +8,7 @@ use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 /**
@@ -45,9 +46,43 @@ class NotificationController extends Controller
 
         return view('notifications.index', [
             'notifications' => $notifications,
-            'unreadCount' => NotificationService::scopeFor($request->user()->unreadNotifications(), $request->user())->count(),
+            'unreadCount' => NotificationService::unreadCountFor($request->user()),
             'filter' => $filter,
             'perPage' => $perPage,
+        ]);
+    }
+
+    /**
+     * Lazy-load the latest 12 notifications for the header bell dropdown.
+     */
+    public function dropdown(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $notifications = NotificationService::scopeFor($user->notifications(), $user)
+            ->latest()
+            ->limit(12)
+            ->get();
+
+        return response()->json([
+            'unread_count' => NotificationService::unreadCountFor($user),
+            'items' => $notifications->map(function ($notification): array {
+                $data = is_array($notification->data) ? $notification->data : [];
+                $type = (string) ($data['type'] ?? 'info');
+                if (! in_array($type, ['warning', 'success', 'error', 'info'], true)) {
+                    $type = 'info';
+                }
+
+                return [
+                    'id' => (string) $notification->id,
+                    'title' => (string) ($data['title'] ?? 'Notification'),
+                    'body' => Str::limit((string) ($data['body'] ?? ''), 115),
+                    'url' => (string) ($data['url'] ?? route('notifications.index', [], false)),
+                    'read_url' => route('notifications.read', $notification->id, false),
+                    'type' => $type,
+                    'read' => $notification->read_at !== null,
+                    'created_at_human' => $notification->created_at?->diffForHumans() ?? '',
+                ];
+            })->values()->all(),
         ]);
     }
 
@@ -58,6 +93,7 @@ class NotificationController extends Controller
     {
         $notification = $request->user()->notifications()->findOrFail($id);
         $notification->markAsRead();
+        NotificationService::forgetUnreadCache($request->user()->id);
 
         if ($request->expectsJson()) {
             return response()->json(['success' => true]);
@@ -72,9 +108,9 @@ class NotificationController extends Controller
     public function readAll(Request $request): JsonResponse|RedirectResponse
     {
         NotificationService::scopeFor($request->user()->unreadNotifications(), $request->user())
-            ->get()
-            ->each
-            ->markAsRead();
+            ->update(['read_at' => now()]);
+
+        NotificationService::forgetUnreadCache($request->user()->id);
 
         if ($request->expectsJson()) {
             return response()->json(['success' => true]);

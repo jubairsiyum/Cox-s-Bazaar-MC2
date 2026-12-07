@@ -18,6 +18,8 @@ class User extends Authenticatable implements MustVerifyEmail
 {
     use HasFactory, HasRoles, Notifiable, SoftDeletes;
 
+    private ?bool $isFieldRepresentativeCache = null;
+
     protected $fillable = [
         'name',
         'email',
@@ -103,7 +105,22 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function isFieldRepresentative(): bool
     {
-        return ! $this->isSuperAdmin()
-            && ($this->hasRole(['DSR', 'SR']) || $this->dsrProfile()->exists());
+        if ($this->isFieldRepresentativeCache !== null) {
+            return $this->isFieldRepresentativeCache;
+        }
+
+        if ($this->isSuperAdmin()) {
+            return $this->isFieldRepresentativeCache = false;
+        }
+
+        if ($this->hasRole(['DSR', 'SR'])) {
+            return $this->isFieldRepresentativeCache = true;
+        }
+
+        $exists = $this->relationLoaded('dsrProfile')
+            ? $this->dsrProfile !== null
+            : $this->dsrProfile()->exists();
+
+        return $this->isFieldRepresentativeCache = $exists;
     }
 }
