@@ -32,6 +32,7 @@ class UpdateBrandRequest extends FormRequest
             ],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'note' => ['nullable', 'string', 'max:500'],
+            'status' => ['nullable', 'in:active,inactive'],
         ];
     }
 
@@ -44,6 +45,7 @@ class UpdateBrandRequest extends FormRequest
             'name' => 'Brand name',
             'logo' => 'Logo',
             'note' => 'Short description',
+            'status' => 'Status',
         ];
     }
 }

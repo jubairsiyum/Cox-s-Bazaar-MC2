@@ -25,6 +25,7 @@ class StoreBrandRequest extends FormRequest
             'name' => ['required', 'string', 'max:255', Rule::unique('brands', 'name')->whereNull('deleted_at')],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'note' => ['nullable', 'string', 'max:500'],
+            'status' => ['nullable', 'in:active,inactive'],
         ];
     }
 
@@ -37,6 +38,7 @@ class StoreBrandRequest extends FormRequest
             'name' => 'Brand name',
             'logo' => 'Logo',
             'note' => 'Short description',
+            'status' => 'Status',
         ];
     }
 }

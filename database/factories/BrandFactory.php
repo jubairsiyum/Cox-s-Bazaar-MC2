@@ -19,6 +19,12 @@ class BrandFactory extends Factory
         return [
             'name' => fake()->unique()->company(),
             'note' => fake()->sentence(),
+            'status' => 'active',
         ];
+    }
+
+    public function inactive(): static
+    {
+        return $this->state(fn (): array => ['status' => 'inactive']);
     }
 }

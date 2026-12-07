@@ -211,6 +211,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:brands.manage'])->group(function () {
         Route::post('brands', [BrandController::class, 'store'])->name('brands.store');
         Route::patch('brands/{brand}', [BrandController::class, 'update'])->name('brands.update');
+        Route::patch('brands/{brand}/toggle-status', [BrandController::class, 'toggleStatus'])->name('brands.toggle-status');
         Route::delete('brands/{brand}', [BrandController::class, 'destroy'])->name('brands.destroy');
     });
 

@@ -33,4 +33,9 @@ class BrandPolicy
     {
         return $user->can('brands.manage');
     }
+
+    public function toggleStatus(User $user, Brand $brand): bool
+    {
+        return $user->can('brands.manage');
+    }
 }
