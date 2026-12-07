@@ -128,6 +128,40 @@ it('renders expanded active sidebar group and immediate dashboard KPIs in SSR HT
         ->toContain('rv mv-blur');
 });
 
+it('highlights only the active sidebar section, collapses inactive sections, and does not restore stale expanded groups', function () {
+    $admin = User::factory()->create(['status' => 'active', 'email_verified_at' => now()]);
+    $admin->assignRole('Super Admin');
+
+    $brandsAside = Str::between(
+        $this->actingAs($admin)->get(route('brands.index'))->assertOk()->getContent(),
+        '<aside',
+        '</aside>'
+    );
+
+    // Only one parent section (Master Data) is highlighted and expanded on /brands
+    expect(preg_match_all('/cursor-pointer bg-brand-500\/10 text-brand-500 font-semibold/', $brandsAside))
+        ->toBe(1)
+        ->and($brandsAside)
+        ->toContain('isParentActive(')
+        ->not->toContain("sessionStorage.getItem('cmc2_sidebar_state')");
+
+    // All non-active submenu containers start collapsed (display: none)
+    $totalSubmenus = preg_match_all('/data-submenu-key="/', $brandsAside);
+    $collapsedSubmenus = preg_match_all('/data-submenu-key="[^"]+"[^>]*style="display: none;"/', str_replace(["\n", "\r"], ' ', $brandsAside));
+    expect($totalSubmenus)->toBeGreaterThan(1)
+        ->and($collapsedSubmenus)->toBe($totalSubmenus - 1);
+
+    // Switching to another route (/sales-invoices) collapses Master Data and keeps only one parent submenu open
+    $salesAside = Str::between(
+        $this->actingAs($admin)->get(route('sales-invoices.index'))->assertOk()->getContent(),
+        '<aside',
+        '</aside>'
+    );
+    $totalSalesSubmenus = preg_match_all('/data-submenu-key="/', $salesAside);
+    $collapsedSalesSubmenus = preg_match_all('/data-submenu-key="[^"]+"[^>]*style="display: none;"/', str_replace(["\n", "\r"], ' ', $salesAside));
+    expect($collapsedSalesSubmenus)->toBe($totalSalesSubmenus - 1);
+});
+
 it('excludes voided sales from branch today sales, today collection, warehouse collection, and trend chart', function () {
     $admin = User::factory()->create(['status' => 'active', 'email_verified_at' => now()]);
     $admin->assignRole('Super Admin');
