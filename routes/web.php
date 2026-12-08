@@ -174,7 +174,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:settings.manage'])->group(function () {
         Route::get('settings', [SettingsController::class, 'index'])->name('settings.index');
         Route::patch('settings', [SettingsController::class, 'update'])->name('settings.update');
+    });
 
+    Route::middleware(['verified', 'permission:settings.manage|branches.manage'])->group(function () {
         Route::get('admin/invoices/preview/{template}', InvoicePreviewController::class)
             ->where('template', '[a-z0-9_-]+')
             ->name('admin.invoices.preview');

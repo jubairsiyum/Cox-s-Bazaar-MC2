@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Helpers\Money;
+use App\Models\Location;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
 use App\Support\ShopBranding;
@@ -170,26 +171,33 @@ class InvoicePdfService
 
     // ── Preview (dummy data) ────────────────────────────────────────────────
 
-    public function previewHtml(string $template): string
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    public function previewHtml(string $template, array $overrides = []): string
     {
         if ($template === 'delivery-challan') {
             return view(config('invoice.challan.view'), $this->dummyChallanData())->render();
         }
 
-        return view($this->viewName($template), $this->dummyInvoiceData($template))->render();
-    }
-
-    public function previewPdf(string $template): string
-    {
-        return $template === 'delivery-challan'
-            ? $this->toPdf($this->previewHtml($template), $this->challanPaper())
-            : $this->toPdf($this->previewHtml($template), $this->paperFor($template));
+        return view($this->viewName($template), $this->dummyInvoiceData($template, $overrides))->render();
     }
 
     /**
+     * @param  array<string, mixed>  $overrides
+     */
+    public function previewPdf(string $template, array $overrides = []): string
+    {
+        return $template === 'delivery-challan'
+            ? $this->toPdf($this->previewHtml($template, $overrides), $this->challanPaper())
+            : $this->toPdf($this->previewHtml($template, $overrides), $this->paperFor($template));
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
      */
-    public function dummyInvoiceData(string $template): array
+    public function dummyInvoiceData(string $template, array $overrides = []): array
     {
         $lines = [
             ['sl' => 1, 'description' => 'Realme C67 4G (8GB/128GB) Sunny Oasis', 'imei' => '867530912345678', 'qty' => 1, 'rate' => 17990.0, 'amount' => 17990.0],
@@ -200,10 +208,15 @@ class InvoicePdfService
 
         $subtotal = 19640.0;
         $discount = 140.0;
-        $prefix = collect(ShopBranding::definitions())->firstWhere('invoice_template', $template)['invoice_prefix'] ?? 'INV';
+        $defaultPrefix = collect(ShopBranding::definitions())->firstWhere('invoice_template', $template)['invoice_prefix'] ?? 'INV';
+        $prefix = filled($overrides['invoice_prefix'] ?? null)
+            ? strtoupper(trim((string) $overrides['invoice_prefix']))
+            : $defaultPrefix;
+
+        $snapshot = $this->applyPreviewOverrides(ShopBranding::previewSnapshot($template), $overrides);
 
         return $this->compose(
-            snapshot: ShopBranding::previewSnapshot($template),
+            snapshot: $snapshot,
             number: $prefix.'-000001',
             date: now(),
             customer: [
@@ -223,6 +236,54 @@ class InvoicePdfService
             ],
             note: 'Preview document generated with dummy data.',
         );
+    }
+
+    /**
+     * Merge live branch form values onto a preview snapshot so users see
+     * their exact shop name, address, phone, colors, and terms immediately.
+     *
+     * @param  array<string, mixed>  $snapshot
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function applyPreviewOverrides(array $snapshot, array $overrides): array
+    {
+        $settings = is_array($snapshot['settings'] ?? null) ? $snapshot['settings'] : [];
+
+        if (! empty($overrides['location_id'])) {
+            $location = Location::query()->find((int) $overrides['location_id']);
+            if ($location !== null && filled($location->logo)) {
+                $snapshot['logo'] = $location->logo;
+            }
+        }
+
+        foreach (['name', 'address', 'phone', 'email', 'vat_no', 'footer_note', 'terms', 'bank_info'] as $field) {
+            if (filled($overrides[$field] ?? null)) {
+                $snapshot[$field] = trim((string) $overrides[$field]);
+            }
+        }
+
+        foreach (['primary_color', 'secondary_color'] as $colorField) {
+            $color = trim((string) ($overrides[$colorField] ?? ''));
+            if (preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1) {
+                $snapshot[$colorField] = $color;
+            }
+        }
+
+        if (filled($overrides['name'] ?? null)) {
+            $settings['display_name'] = trim((string) $overrides['name']);
+            unset($settings['wordmark'], $settings['partner']);
+        }
+
+        foreach (['tagline', 'sr_mobiles'] as $settingKey) {
+            if (array_key_exists($settingKey, $overrides) && trim((string) $overrides[$settingKey]) !== '') {
+                $settings[$settingKey] = trim((string) $overrides[$settingKey]);
+            }
+        }
+
+        $snapshot['settings'] = $settings;
+
+        return $snapshot;
     }
 
     // ── Delivery challan (warehouse -> shop) ────────────────────────────────

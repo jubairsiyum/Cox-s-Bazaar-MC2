@@ -8,7 +8,7 @@
     }
     $fmt = fn ($value) => \App\Helpers\Money::format($value, false);
     $settings = $shop['settings'] ?? [];
-    $wordmark = $settings['wordmark'] ?? 'oppo';
+    $wordmark = trim((string) ($settings['wordmark'] ?? ''));
     $primaryImei = collect($lines)->pluck('imei')->filter()->first();
     $stubDescription = collect($lines)->pluck('description')->implode(', ');
 @endphp
@@ -93,7 +93,7 @@
         <div class="perf"></div>
 
         {{-- Memo header --}}
-        <div class="brand"><span class="wm">{{ $wordmark }}</span><span class="bs">{{ strtoupper($shop['display_name']) }}</span></div>
+        <div class="brand">@if ($wordmark !== '')<span class="wm">{{ $wordmark }}</span>@endif<span class="bs">{{ strtoupper($shop['display_name']) }}</span></div>
         <div class="contact">
             <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#0b6e3a"/><path d="M8 3.2a3.2 3.2 0 0 0-3.2 3.2c0 2.4 3.2 6.2 3.2 6.2s3.2-3.8 3.2-6.2A3.2 3.2 0 0 0 8 3.2z" fill="#fff"/><circle cx="8" cy="6.4" r="1.2" fill="#0b6e3a"/></svg>
             {{ $shop['address'] }}
@@ -150,7 +150,7 @@
         </div>
 
         <div class="sig">Customer Signature</div>
-        <div class="for">For- <span class="wm">{{ $wordmark }}</span><span class="bs">{{ strtoupper($shop['display_name']) }}</span></div>
+        <div class="for">For- @if ($wordmark !== '')<span class="wm">{{ $wordmark }}</span>@endif<span class="bs">{{ strtoupper($shop['display_name']) }}</span></div>
     </div>
 @endforeach
 @endsection

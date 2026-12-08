@@ -203,6 +203,10 @@ class BranchController extends Controller
             'sr_mobiles' => $validated['invoice_sr_mobiles'] ?? ($currentSettings['sr_mobiles'] ?? ''),
         ]);
 
+        if ($existing !== null && $validated['name'] !== $existing->name) {
+            unset($settings['display_name'], $settings['wordmark']);
+        }
+
         $payload = [
             'name' => $validated['name'],
             'code' => $validated['code'] ?? null,

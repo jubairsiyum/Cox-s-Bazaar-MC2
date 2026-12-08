@@ -196,6 +196,73 @@ it('serves admin invoice previews for all templates and rejects unknown template
     $this->get('/admin/invoices/preview/unknown-template')->assertNotFound();
 });
 
+it('shows all invoice templates on branch creation and auto-replaces shop details on live preview and created invoices', function () {
+    actingAsSuperAdmin();
+
+    $this->get(route('branches.create'))
+        ->assertOk()
+        ->assertSee('Select Invoice Template')
+        ->assertSee('Live Template Preview')
+        ->assertSee('data-template-card="classic"', false)
+        ->assertSee('data-template-card="cmc"', false)
+        ->assertSee('data-template-card="realme"', false)
+        ->assertSee('data-template-card="tecno"', false)
+        ->assertSee('data-template-card="oppo"', false);
+
+    // Live preview overrides replace shop name, address, phone, and prefix across templates.
+    foreach (['classic', 'cmc', 'realme', 'tecno', 'oppo'] as $template) {
+        $response = $this->get(route('admin.invoices.preview', [
+            'template' => $template,
+            'name' => 'Coxs Gadget Point',
+            'address' => 'Kolatoli Marine Drive, Coxs Bazar',
+            'phone' => '01799-887766',
+            'invoice_prefix' => 'CGP',
+        ]))
+            ->assertOk()
+            ->assertSee('Kolatoli Marine Drive, Coxs Bazar')
+            ->assertSee('01799-887766')
+            ->assertSee('CGP-000001');
+
+        expect(stripos($response->getContent(), 'Coxs Gadget Point'))->not->toBeFalse();
+    }
+
+    // Creating a new branch with an assigned template persists branding and auto-populates invoices.
+    $this->post(route('branches.store'), [
+        'name' => 'Marine Gadget House',
+        'code' => 'MGH01',
+        'type' => 'brand_shop',
+        'status' => 'active',
+        'address' => 'Sugandha Point, Coxs Bazar',
+        'phone' => '01855-443322',
+        'email' => 'marine@example.com',
+        'vat_no' => 'BIN-88776655',
+        'invoice_prefix' => 'MGH',
+        'invoice_template' => 'realme',
+        'primary_color' => '#1e3a8a',
+        'secondary_color' => '#b45309',
+        'invoice_tagline' => 'Authorized Mobile Hub',
+    ])->assertRedirect(route('branches.index'));
+
+    $branch = Location::where('code', 'MGH01')->firstOrFail();
+    expect($branch->invoice_template)->toBe('realme')
+        ->and($branch->invoice_prefix)->toBe('MGH');
+
+    $invoice = SalesInvoice::factory()->create([
+        'location_id' => $branch->id,
+        'grand_total' => 25000,
+    ]);
+
+    expect($invoice->invoice_no)->toBe('MGH-000001');
+
+    $this->get(route('sales-invoices.print', $invoice))
+        ->assertOk()
+        ->assertSee('Marine Gadget House')
+        ->assertSee('Sugandha Point, Coxs Bazar')
+        ->assertSee('01855-443322')
+        ->assertSee('Authorized Mobile Hub')
+        ->assertSee('MGH-000001');
+});
+
 it('renders the delivery challan for warehouse to shop transfers with IMEIs and total quantity', function () {
     $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
     $realme = Location::where('name', 'Realme Store')->firstOrFail();
