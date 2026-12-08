@@ -47,9 +47,9 @@ class ShopBranding
                 'name' => 'Realme Store',
                 'code' => 'BS01',
                 'type' => 'brand_shop',
-                'logo' => 'images/branding/realme.svg',
-                'primary_color' => '#F2A900',
-                'secondary_color' => '#2B4FA8',
+                'logo' => 'images/brands/realme.svg',
+                'primary_color' => '#18181B',
+                'secondary_color' => '#FFC915',
                 'address' => $mrahman,
                 'phone' => '01861-66 55 66',
                 'email' => 'realme@coxsbazarmobilecenter.example',
@@ -69,9 +69,9 @@ class ShopBranding
                 'name' => 'Tecno Store',
                 'code' => 'BS02',
                 'type' => 'brand_shop',
-                'logo' => 'images/branding/tecno.svg',
-                'primary_color' => '#1F4FA3',
-                'secondary_color' => '#E8A81C',
+                'logo' => 'images/brands/tecno.svg',
+                'primary_color' => '#0064FE',
+                'secondary_color' => '#111827',
                 'address' => $mrahman,
                 'phone' => '01861-66 55 66',
                 'email' => 'tecno@coxsbazarmobilecenter.example',
@@ -91,9 +91,9 @@ class ShopBranding
                 'name' => 'OPPO Store',
                 'code' => 'BS03',
                 'type' => 'brand_shop',
-                'logo' => 'images/branding/oppo.svg',
-                'primary_color' => '#0B8A4B',
-                'secondary_color' => '#D9EEE1',
+                'logo' => 'images/brands/oppo.svg',
+                'primary_color' => '#008853',
+                'secondary_color' => '#111827',
                 'address' => "Laldhigir Par, Main Road, Cox's Bazar.",
                 'phone' => '01521-219522',
                 'email' => 'oppo@coxsbazarmobilecenter.example',
@@ -161,6 +161,28 @@ class ShopBranding
      */
     public static function previewSnapshot(string $template): array
     {
+        if ($template === 'walton') {
+            return [
+                'id' => 0,
+                'name' => 'Walton Plaza',
+                'address' => "Main Road, Cox's Bazar.",
+                'phone' => '01861-665566',
+                'email' => 'walton@coxsbazarmobilecenter.example',
+                'logo' => 'images/brands/walton.svg',
+                'vat_no' => 'BIN-000000007',
+                'template' => 'walton',
+                'primary_color' => '#253289',
+                'secondary_color' => '#E01A27',
+                'footer_note' => 'Thank you for choosing Walton.',
+                'terms' => 'Official Walton warranty applies as per warranty card. Keep this invoice for service.',
+                'bank_info' => null,
+                'settings' => [
+                    'display_name' => 'Walton Plaza',
+                    'tagline' => 'Authorized Distributor & Showroom',
+                ],
+            ];
+        }
+
         $definition = collect(self::definitions())
             ->firstWhere('invoice_template', $template)
             ?? collect(self::definitions())->firstWhere('invoice_template', 'classic');

@@ -23,42 +23,44 @@
         'classic' => [
             'label' => 'Classic (BD Standard)',
             'paper' => 'A4',
-            'desc' => 'Bilingual A4 invoice with full branding, VAT/BIN & bank details',
-            'header' => '#7a1f2b',
-            'accent' => '#c9a24d',
-            'surface' => '#ffffff',
+            'desc' => 'Minimalist bilingual A4 invoice with full shop branding',
+            'accent' => '#111827',
+            'logo' => null,
         ],
         'cmc' => [
-            'label' => "CMC-2 Cash Memo",
+            'label' => 'CMC-2 Cash Memo',
             'paper' => 'A5',
-            'desc' => 'Navy bordered cash memo with watermark & SR mobile line',
-            'header' => '#2b3a93',
-            'accent' => '#1b2663',
-            'surface' => '#eef1fa',
+            'desc' => 'Clean A5 navy cash memo with CMC-2 & Walton distributor mark',
+            'accent' => '#1e3a8a',
+            'logo' => asset('cmc2-logo.jpeg'),
+        ],
+        'walton' => [
+            'label' => 'Walton Store',
+            'paper' => 'A4',
+            'desc' => 'Minimalist A4 invoice with official Walton logo & navy/red rule',
+            'accent' => '#253289',
+            'logo' => asset('images/brands/walton.svg'),
         ],
         'realme' => [
             'label' => 'Realme Store',
-            'paper' => 'A5',
-            'desc' => 'Amber gold & royal blue cash memo with mobile digit boxes',
-            'header' => '#f4b01e',
-            'accent' => '#2c56b8',
-            'surface' => '#fbf7e6',
+            'paper' => 'A4',
+            'desc' => 'Minimalist A4 cash memo with official Realme logo',
+            'accent' => '#FFC915',
+            'logo' => asset('images/brands/realme.svg'),
         ],
         'tecno' => [
             'label' => 'Tecno Store',
-            'paper' => 'A5',
-            'desc' => 'Royal blue & amber cash memo with 18-row itemized grid',
-            'header' => '#1d4fae',
-            'accent' => '#e9a91b',
-            'surface' => '#f4f9e8',
+            'paper' => 'A4',
+            'desc' => 'Minimalist A4 cash memo with official Tecno logo',
+            'accent' => '#0064FE',
+            'logo' => asset('images/brands/tecno.svg'),
         ],
         'oppo' => [
             'label' => 'OPPO Brandshop',
-            'paper' => 'Memo',
-            'desc' => 'Emerald green memo with tear-off stub & 15-digit IMEI boxes',
-            'header' => '#0b8a47',
-            'accent' => '#0b6e3a',
-            'surface' => '#eef7f1',
+            'paper' => 'A4',
+            'desc' => 'Minimalist A4 cash memo with official OPPO logo & IMEI boxes',
+            'accent' => '#008853',
+            'logo' => asset('images/brands/oppo.svg'),
         ],
     ];
     $previewBaseUrl = '/admin/invoices/preview';
@@ -86,7 +88,7 @@
         <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-2.5">
             Select Invoice Template
         </label>
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" role="radiogroup" aria-label="Invoice Template">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" role="radiogroup" aria-label="Invoice Template">
             @foreach($templateCards as $key => $card)
                 @php $isSelected = $selectedTemplate === $key; @endphp
                 <label class="group relative flex flex-col rounded-2xl border-2 p-2.5 cursor-pointer transition-all bg-surface hover:border-brand-500/60 {{ $isSelected ? 'border-brand-500 ring-2 ring-brand-500/20 shadow-sm' : 'border-line' }}"
@@ -98,35 +100,38 @@
                            @checked($isSelected)
                            data-template-radio>
 
-                    {{-- Miniature Template Thumbnail --}}
-                    <div class="relative w-full aspect-[3/4] rounded-xl border border-line/80 overflow-hidden mb-2.5 flex flex-col"
-                         style="background: {{ $card['surface'] }};">
-                        <div class="h-5 w-full flex items-center justify-between px-2"
-                             style="background: {{ $card['header'] }};">
-                            <span class="h-1.5 w-10 rounded-full bg-white/90"></span>
-                            <span class="h-2.5 w-6 rounded-sm" style="background: {{ $card['accent'] }};"></span>
-                        </div>
-                        <div class="p-2 space-y-1.5 flex-1">
-                            <div class="h-1.5 w-3/4 rounded bg-slate-400/50"></div>
-                            <div class="h-1 w-1/2 rounded bg-slate-300/70"></div>
-                            <div class="mt-2 rounded border border-slate-300/80 overflow-hidden">
-                                <div class="h-2 w-full" style="background: {{ $card['header'] }}; opacity: .85;"></div>
-                                <div class="space-y-1 p-1 bg-white/90">
+                    {{-- Minimalist Paper Thumbnail with Actual Brand Logo --}}
+                    <div class="relative w-full aspect-[3/4] rounded-xl border border-line/80 overflow-hidden mb-2.5 flex flex-col bg-white">
+                        <div class="h-1.5 w-full" style="background: {{ $card['accent'] }};"></div>
+                        <div class="p-2 flex-1 flex flex-col">
+                            <div class="h-6 flex items-center justify-between gap-1 pb-1.5 border-b border-slate-200">
+                                @if(! empty($card['logo']))
+                                    <img src="{{ $card['logo'] }}" alt="{{ $card['label'] }}" class="max-h-4 max-w-[70%] object-contain">
+                                @else
+                                    <span class="text-[8px] font-bold tracking-wider uppercase text-slate-700">INVOICE</span>
+                                @endif
+                                <span class="h-1.5 w-4 rounded bg-slate-300"></span>
+                            </div>
+                            <div class="mt-2 space-y-1">
+                                <div class="h-1 w-2/3 rounded bg-slate-200"></div>
+                                <div class="h-1 w-1/2 rounded bg-slate-200"></div>
+                            </div>
+                            <div class="mt-2.5 pt-1.5 border-t" style="border-color: {{ $card['accent'] }};">
+                                <div class="space-y-1">
                                     <div class="h-1 w-full rounded bg-slate-200"></div>
                                     <div class="h-1 w-full rounded bg-slate-200"></div>
                                     <div class="h-1 w-4/5 rounded bg-slate-200"></div>
-                                    <div class="h-1 w-full rounded bg-slate-200"></div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="px-2 pb-1.5 flex items-center justify-between">
-                            <span class="h-1 w-7 rounded bg-slate-400/60"></span>
-                            <span class="h-2 w-9 rounded-sm" style="background: {{ $card['header'] }};"></span>
+                            <div class="mt-auto pt-2 flex justify-between items-center border-t border-slate-200">
+                                <span class="h-1 w-6 rounded bg-slate-300"></span>
+                                <span class="h-1.5 w-8 rounded bg-slate-700"></span>
+                            </div>
                         </div>
 
                         {{-- Selected checkmark pill --}}
                         <span data-selected-badge
-                              class="absolute top-1.5 right-1.5 inline-flex items-center justify-center size-5 rounded-full bg-brand-500 text-white text-[10px] font-bold shadow-xs {{ $isSelected ? '' : 'hidden' }}">
+                              class="absolute top-2 right-1.5 inline-flex items-center justify-center size-5 rounded-full bg-brand-500 text-white text-[10px] font-bold shadow-xs {{ $isSelected ? '' : 'hidden' }}">
                             ✓
                         </span>
                     </div>

@@ -208,7 +208,10 @@ class InvoicePdfService
 
         $subtotal = 19640.0;
         $discount = 140.0;
-        $defaultPrefix = collect(ShopBranding::definitions())->firstWhere('invoice_template', $template)['invoice_prefix'] ?? 'INV';
+        $defaultPrefix = match ($template) {
+            'walton' => 'WLT',
+            default => collect(ShopBranding::definitions())->firstWhere('invoice_template', $template)['invoice_prefix'] ?? 'INV',
+        };
         $prefix = filled($overrides['invoice_prefix'] ?? null)
             ? strtoupper(trim((string) $overrides['invoice_prefix']))
             : $defaultPrefix;
@@ -463,6 +466,7 @@ class InvoicePdfService
     {
         return [
             'fonts' => $this->fonts(),
+            'brand_logos' => $this->brandLogos(),
             'shop' => $this->shopForView($snapshot),
             'invoice_no' => $number,
             'date' => $date ?? now(),
@@ -508,6 +512,22 @@ class InvoicePdfService
         return $snapshot + ['settings' => []] + [
             'display_name' => $settings['display_name'] ?? ($snapshot['name'] ?? ''),
             'logo_uri' => $this->logoUri($snapshot['logo'] ?? null),
+        ];
+    }
+
+    /**
+     * Embedded data URIs for actual brand SVG/JPEG logos stored in public/.
+     *
+     * @return array<string, ?string>
+     */
+    private function brandLogos(): array
+    {
+        return [
+            'realme' => $this->logoUri('images/brands/realme.svg'),
+            'tecno' => $this->logoUri('images/brands/tecno.svg'),
+            'walton' => $this->logoUri('images/brands/walton.svg'),
+            'oppo' => $this->logoUri('images/brands/oppo.svg'),
+            'cmc' => $this->logoUri('cmc2-logo.jpeg'),
         ];
     }
 

@@ -100,7 +100,7 @@ it('prints the order reference with every branch template', function (string $te
     $response->assertOk()
         ->assertSee('Generated from Sales Order')
         ->assertSee($order->order_no);
-})->with(['classic', 'cmc', 'tecno', 'realme', 'oppo']);
+})->with(['classic', 'cmc', 'walton', 'tecno', 'realme', 'oppo']);
 
 it('shows the order reference in its own card on the invoice page', function () {
     actingAsSuperAdmin();

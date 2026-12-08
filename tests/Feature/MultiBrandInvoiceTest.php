@@ -187,7 +187,7 @@ it('serves admin invoice previews for all templates and rejects unknown template
 
     actingAsSuperAdmin();
 
-    foreach (['cmc', 'realme', 'tecno', 'oppo', 'classic', 'delivery-challan'] as $template) {
+    foreach (['cmc', 'walton', 'realme', 'tecno', 'oppo', 'classic', 'delivery-challan'] as $template) {
         $this->get("/admin/invoices/preview/{$template}")
             ->assertOk()
             ->assertSee('Noto Sans Bengali');
@@ -205,12 +205,13 @@ it('shows all invoice templates on branch creation and auto-replaces shop detail
         ->assertSee('Live Template Preview')
         ->assertSee('data-template-card="classic"', false)
         ->assertSee('data-template-card="cmc"', false)
+        ->assertSee('data-template-card="walton"', false)
         ->assertSee('data-template-card="realme"', false)
         ->assertSee('data-template-card="tecno"', false)
         ->assertSee('data-template-card="oppo"', false);
 
     // Live preview overrides replace shop name, address, phone, and prefix across templates.
-    foreach (['classic', 'cmc', 'realme', 'tecno', 'oppo'] as $template) {
+    foreach (['classic', 'cmc', 'walton', 'realme', 'tecno', 'oppo'] as $template) {
         $response = $this->get(route('admin.invoices.preview', [
             'template' => $template,
             'name' => 'Coxs Gadget Point',

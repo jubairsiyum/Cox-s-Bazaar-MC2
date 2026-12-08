@@ -15,11 +15,12 @@ return [
     'default_template' => 'classic',
 
     'templates' => [
-        'classic' => ['label' => 'Classic', 'paper' => [210, 297]],
+        'classic' => ['label' => 'Classic (BD Standard)', 'paper' => [210, 297]],
         'cmc' => ['label' => "Cox's Bazar Mobile Center-2", 'paper' => [148, 210]],
-        'realme' => ['label' => 'Realme Store', 'paper' => [148, 210]],
-        'tecno' => ['label' => 'Tecno Store', 'paper' => [148, 210]],
-        'oppo' => ['label' => 'OPPO Brandshop', 'paper' => [200, 222]],
+        'walton' => ['label' => 'Walton Store', 'paper' => [210, 297]],
+        'realme' => ['label' => 'Realme Store', 'paper' => [210, 297]],
+        'tecno' => ['label' => 'Tecno Store', 'paper' => [210, 297]],
+        'oppo' => ['label' => 'OPPO Brandshop', 'paper' => [210, 297]],
     ],
 
     'challan' => ['view' => 'invoices.delivery-challan', 'paper' => [210, 297]],
