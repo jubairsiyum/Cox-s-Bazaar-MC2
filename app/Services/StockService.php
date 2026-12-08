@@ -257,6 +257,21 @@ class StockService
     }
 
     /**
+     * Quantity of one unit usable for selling at a location — the single-unit
+     * form of {@see saleableQuantitiesAt()}. This is the figure stock
+     * transfers, product pages and branch add-product screens check against.
+     */
+    public static function availableForLocation(Unit|int $unit, int $locationId): int
+    {
+        $unitId = $unit instanceof Unit ? (int) $unit->id : $unit;
+
+        $query = StockMovement::query()->where('unit_id', $unitId);
+        self::scopeToLocationWithCentral($query, $locationId);
+
+        return max(0, (int) $query->sum('quantity'));
+    }
+
+    /**
      * Limit a movement query to a location, including the unassigned central
      * pool only when that location is the Main Warehouse.
      */

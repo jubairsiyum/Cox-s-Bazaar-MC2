@@ -27,6 +27,7 @@ use App\Models\StockTransfer;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\StockService;
 use App\Support\SpreadsheetSanitizer;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
@@ -497,19 +498,31 @@ it('keeps User::isFieldRepresentative memoized without polluting model attribute
 it('blocks cross-branch stock disclosure in SalesOrderController::searchUnits and avoids N+1 queries', function () {
     $branchA = Location::factory()->create(['name' => 'Branch A']);
     $branchB = Location::factory()->create(['name' => 'Branch B']);
-    $product = Product::factory()->create(['name' => 'Galaxy S25 Ultra']);
-    $unit = Unit::factory()->create(['product_id' => $product->id, 'quantity' => 10]);
 
     $userA = securityBranchUser($branchA, ['sales-orders.manage']);
 
+    // Creating stock while authenticated as Branch A's user stamps it at
+    // Branch A; the second unit is then transferred over to Branch B.
+    $this->actingAs($userA);
+    $mine = Unit::factory()->create(['product_id' => Product::factory()->create(['name' => 'Galaxy S25 Ultra'])->id, 'quantity' => 10]);
+    $theirs = Unit::factory()->create(['product_id' => Product::factory()->create(['name' => 'Pixel Pro Fold'])->id, 'quantity' => 10]);
+    StockService::transferBetweenLocations($theirs, 10, $branchA->id, $branchB->id);
+
+    // A caller cannot ask for another branch's stock: the location is always
+    // the caller's own branch, whatever the request says.
     $this->actingAs($userA)
         ->getJson(route('sales-orders.search-units', ['location_id' => $branchB->id]))
-        ->assertForbidden();
+        ->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $mine->id);
 
     $this->actingAs($userA)
-        ->getJson(route('sales-orders.search-units', ['location_id' => $branchA->id]))
+        ->getJson(route('sales-orders.search-units'))
         ->assertOk()
-        ->assertJsonPath('success', true);
+        ->assertJsonPath('success', true)
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $mine->id);
 });
 
 it('revokes persisted sessions when an admin resets another users password', function () {

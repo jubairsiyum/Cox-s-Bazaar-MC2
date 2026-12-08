@@ -152,7 +152,7 @@ class LowStockSuggestionService
         $branchId = $productRequest->location_id !== null ? (int) $productRequest->location_id : null;
         $warehouseId = Location::mainWarehouse()?->id;
         $quantitiesByUnit = $branchId !== null ? StockService::quantitiesByUnitAt($branchId) : [];
-        $warehouseQuantities = $warehouseId !== null ? StockService::quantitiesByUnitAt($warehouseId) : [];
+        $warehouseQuantities = $warehouseId !== null ? StockService::availableQuantitiesByUnitAt($warehouseId) : [];
 
         $positiveQuantities = array_filter($quantitiesByUnit, fn (int $qty): bool => $qty > 0);
         $lowStockCount = count(array_filter($quantitiesByUnit, fn (int $qty): bool => $qty <= $threshold));
@@ -194,7 +194,7 @@ class LowStockSuggestionService
 
             $createdProductStock = [
                 'unit_id' => (int) $createdUnit->id,
-                'branch_stock' => $branchId !== null ? StockService::quantityAt($createdUnit, $branchId) : 0,
+                'branch_stock' => $branchId !== null ? StockService::availableForLocation($createdUnit, $branchId) : 0,
                 'warehouse_stock' => $warehouseId !== null ? (int) ($warehouseQuantities[$createdUnit->id] ?? 0) : (int) $createdUnit->quantity,
                 'global_stock' => (int) $createdUnit->quantity,
                 'unit' => (string) $createdUnit->unit,

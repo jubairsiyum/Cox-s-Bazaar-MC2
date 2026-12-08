@@ -12,15 +12,19 @@ use Illuminate\Database\Seeder;
 class ShopSeeder extends Seeder
 {
     /**
-     * Seed the main warehouse + five brand shops with placeholder branding,
-     * invoice prefix and invoice template. Idempotent: re-running only refreshes branding.
+     * Seed or refresh branding, invoice prefix, and invoice template for the
+     * main warehouse and five brand shops. Idempotent by code or name.
      */
     public function run(): void
     {
         foreach (ShopBranding::definitions() as $definition) {
-            $location = Location::withTrashed()->firstOrNew(['name' => $definition['name']]);
+            $location = Location::withTrashed()
+                ->where('code', $definition['code'])
+                ->orWhere('name', $definition['name'])
+                ->first() ?? new Location;
 
             if (! $location->exists) {
+                $location->name = $definition['name'];
                 $location->code = $definition['code'];
                 $location->type = LocationType::from($definition['type']);
                 $location->status = 'active';

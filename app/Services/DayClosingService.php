@@ -711,7 +711,11 @@ class DayClosingService
         // (including newly added outlets/warehouses) appear in daily closing.
         $mainWarehouseId = Location::query()
             ->where('type', LocationType::Warehouse)
-            ->where('name', 'Main Warehouse')
+            ->where(function ($query): void {
+                $query->whereIn('name', [Location::MAIN_WAREHOUSE_NAME, 'Main Warehouse'])
+                    ->orWhere('code', 'WH01');
+            })
+            ->orderBy('id')
             ->value('id');
 
         $query = Location::query()

@@ -108,7 +108,7 @@ class NotificationService
         DB::table('notifications')->insert($rows);
 
         foreach ($recipients as $user) {
-            self::forgetUnreadCountFor($user);
+            self::forgetUnreadCache((int) $user->id);
         }
     }
 

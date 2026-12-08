@@ -122,6 +122,9 @@
                     @if (! empty($expected_date))
                         · Expected: {{ $expected_date->format('d/m/Y') }}
                     @endif
+                    @if (! empty($order_reference))
+                        · {{ $order_reference }}
+                    @endif
                 </div>
             </div>
         </div>

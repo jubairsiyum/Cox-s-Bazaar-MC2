@@ -268,7 +268,7 @@ class DashboardMetricsService
 
         $isWarehouseOrAllBranches = ! $targetLocationId
             || ($activeScopeLocation && (
-                $activeScopeLocation->name === 'Main Warehouse'
+                in_array($activeScopeLocation->name, [Location::MAIN_WAREHOUSE_NAME, 'Main Warehouse'], true)
                 || ($activeScopeLocation->type?->value ?? $activeScopeLocation->type) === 'warehouse'
                 || $activeScopeLocation->type === LocationType::Warehouse
                 || ($activeScopeLocation->code ?? '') === 'WH01'
@@ -564,7 +564,7 @@ class DashboardMetricsService
                 ?? Location::where('status', 'active')
                     ->where('type', LocationType::Warehouse->value)
                     ->value('name')
-                ?? 'Main Warehouse';
+                ?? Location::MAIN_WAREHOUSE_NAME;
             $stockScopeCaption = 'All branches included';
         } else {
             $cleanBranchQuantities = array_map(static fn (int $q): int => max(0, $q), $branchQuantities);

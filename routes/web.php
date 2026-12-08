@@ -689,6 +689,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('sales-orders.search-units')
         ->middleware('permission:sales-orders.manage|sales-invoices.manage');
 
+    Route::get('sales-orders/available-products', [$salesOrderController, 'availableProducts'])
+        ->name('sales-orders.available-products')
+        ->middleware('permission:sales-orders.manage|sales-invoices.manage');
+
     Route::get('sales-orders/search-customers', [$salesOrderController, 'searchCustomers'])
         ->name('sales-orders.search-customers')
         ->middleware('permission:sales-orders.manage|sales-invoices.manage');

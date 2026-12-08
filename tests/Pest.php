@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Location;
 use App\Models\Product;
 use App\Models\Unit;
 use App\Models\User;
@@ -67,6 +68,20 @@ function actingAsSuperAdmin(): User
 }
 
 /**
+ * Super Admin authenticated *and* assigned to a branch, which is required for
+ * work that is always booked against the user's own branch (sales orders).
+ */
+function actingAsBranchAdmin(?Location $location = null): User
+{
+    $admin = actingAsSuperAdmin();
+    $admin->forceFill(['branch_id' => ($location ?? Location::factory()->create())->id])->save();
+
+    test()->actingAs($admin);
+
+    return $admin;
+}
+
+/**
  * Create a stock row for a named product variant (the product is created on the fly).
  *
  * @param  array<string, mixed>  $attributes
@@ -89,7 +104,15 @@ function stockRowFor(string $productName, array $attributes = []): Unit
  */
 function stockAtLocation(Unit $unit, int $quantity, int $locationId): void
 {
-    $quantity = min($quantity, StockService::availableAt($unit, null));
+    $pool = StockService::availableAt($unit, null);
+
+    // A freshly seeded unit has no ledger yet; its stock is still the global
+    // opening quantity, which the first location movement has to take with it.
+    if (! $unit->stockMovements()->exists()) {
+        $pool = (int) $unit->quantity;
+    }
+
+    $quantity = min($quantity, $pool);
 
     if ($quantity < 1) {
         return;
@@ -97,6 +120,16 @@ function stockAtLocation(Unit $unit, int $quantity, int $locationId): void
 
     StockService::transferOut($unit, $quantity, null, 'Test stock moved to branch.', null);
     StockService::transferIn($unit, $quantity, null, 'Test stock moved to branch.', $locationId);
+}
+
+/**
+ * Hold stock at a branch the way a real branch does: the stock is moved out of
+ * the central pool and transferred in at the branch, so the branch — and not
+ * any other one — can sell it.
+ */
+function holdStockAtBranch(Unit $unit, int $quantity, int $locationId): void
+{
+    stockAtLocation($unit, $quantity, $locationId);
 }
 
 /**

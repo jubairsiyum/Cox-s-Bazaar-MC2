@@ -185,3 +185,67 @@ it('lets a branch user see and transfer only the stock of their own branch', fun
         ->and(StockService::availableAt($unit, $other->id))->toBe(3)
         ->and(StockTransfer::count())->toBe(1);
 });
+
+it('allows Main Warehouse transfers to draw from unassigned central-pool stock without false out-of-stock errors', function () {
+    actingAsSuperAdmin();
+
+    $warehouse = Location::factory()->warehouse()->create([
+        'name' => Location::MAIN_WAREHOUSE_NAME,
+        'code' => 'WH01',
+    ]);
+    $branch = Location::factory()->brandShop()->create(['name' => 'Realme Store', 'code' => 'BS01']);
+
+    $unit = Unit::factory()->create(['quantity' => 0]);
+    // Stock resides in the unassigned central pool (location_id = null), as with legacy/superadmin-added stock.
+    StockService::restock($unit, 10, null, 'Opening central pool', null);
+
+    $this->getJson(route('stock-transfers.product-units.search', [
+        'from_location_id' => $warehouse->id,
+        'q' => $unit->product->name,
+    ]))
+        ->assertOk()
+        ->assertJsonPath('groups.0.stock_quantity', 10);
+
+    // First transfer of 4 units (in-transit) succeeds and leaves 6 available at Main Warehouse.
+    $this->post(route('stock-transfers.store'), availabilityTransferPayload($warehouse, $branch, [[$unit, 4]], 'in-transit'))
+        ->assertRedirect(route('stock-transfers.index'))
+        ->assertSessionHasNoErrors();
+
+    expect(StockService::availableForLocation($unit, $warehouse->id))->toBe(6);
+
+    // Second transfer of 3 more units also succeeds (previously failed because raw WH01 sum was -4).
+    $this->post(route('stock-transfers.store'), availabilityTransferPayload($warehouse, $branch, [[$unit, 3]], 'in-transit'))
+        ->assertRedirect(route('stock-transfers.index'))
+        ->assertSessionHasNoErrors();
+
+    expect(StockService::availableForLocation($unit, $warehouse->id))->toBe(3);
+
+    // Exceeding the remaining 3 units is blocked with the exact remaining quantity.
+    $this->post(route('stock-transfers.store'), availabilityTransferPayload($warehouse, $branch, [[$unit, 5]], 'in-transit'))
+        ->assertSessionHasErrors(['items.0.quantity' => "Only 3 available at {$warehouse->name}."]);
+
+    // A non-warehouse branch does NOT inherit the central pool.
+    expect(StockService::availableForLocation($unit, $branch->id))->toBe(0);
+    $this->post(route('stock-transfers.store'), availabilityTransferPayload($branch, $warehouse, [[$unit, 1]], 'in-transit'))
+        ->assertSessionHasErrors(['items.0.quantity' => "No stock available at {$branch->name}."]);
+});
+
+it('notifies multiple receiving branch managers without crashing on unread notification cache invalidation', function () {
+    actingAsSuperAdmin();
+
+    $warehouse = Location::factory()->warehouse()->create(['name' => Location::MAIN_WAREHOUSE_NAME, 'code' => 'WH01']);
+    $branch = Location::factory()->brandShop()->create(['name' => 'Realme Store', 'code' => 'BS01']);
+
+    $managerA = availabilityManagerAt($branch);
+    $managerB = availabilityManagerAt($branch);
+
+    $unit = Unit::factory()->create(['quantity' => 0]);
+    StockService::restock($unit, 5, null, 'Opening central pool', null);
+
+    $this->post(route('stock-transfers.store'), availabilityTransferPayload($warehouse, $branch, [[$unit, 2]], 'in-transit'))
+        ->assertRedirect(route('stock-transfers.index'))
+        ->assertSessionHasNoErrors();
+
+    expect($managerA->fresh()->notifications()->count())->toBe(1)
+        ->and($managerB->fresh()->notifications()->count())->toBe(1);
+});

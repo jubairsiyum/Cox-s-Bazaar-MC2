@@ -27,12 +27,10 @@ class UpdateSalesOrderRequest extends FormRequest
     {
         return [
             'order_date' => ['required', 'date'],
-            'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'customer_name' => ['required_without:customer_id', 'nullable', 'string', 'max:255'],
             'mobile_no' => ['required', 'string', 'max:50'],
             'customer_email' => ['nullable', 'email', 'max:255'],
-            'location_id' => ['required', 'integer', 'exists:locations,id'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'note' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
@@ -81,12 +79,10 @@ class UpdateSalesOrderRequest extends FormRequest
     {
         return [
             'order_date' => 'Order Date',
-            'expected_date' => 'Expected Date',
             'customer_id' => 'Customer',
             'customer_name' => 'Customer Name',
             'mobile_no' => 'Mobile No',
             'customer_email' => 'Email',
-            'location_id' => 'Business Location',
             'tax_rate' => 'Tax Rate',
             'items' => 'Products',
             'items.*.unit_id' => 'Product',

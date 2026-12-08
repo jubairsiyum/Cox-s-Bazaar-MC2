@@ -108,9 +108,12 @@ class DayClosingController extends Controller
         $locationId = BranchScope::locationId($user);
 
         if ($locationId === null && BranchScope::isUnrestricted($user)) {
+            $mainWarehouseId = Location::mainWarehouse()?->id;
+
             $defaultLocationId = Location::query()
                 ->active()
-                ->where('name', '!=', 'Main Warehouse')
+                ->when($mainWarehouseId !== null, fn ($q) => $q->where('id', '!=', $mainWarehouseId))
+                ->whereNotIn('name', [Location::MAIN_WAREHOUSE_NAME, 'Main Warehouse'])
                 ->orderBy('name')
                 ->value('id')
                 ?? Location::query()->active()->value('id')

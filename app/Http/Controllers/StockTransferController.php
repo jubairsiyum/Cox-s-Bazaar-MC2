@@ -691,7 +691,7 @@ class StockTransferController extends Controller
                         continue;
                     }
 
-                    $available = max(0, StockService::availableAt((int) $item->unit_id, $fromLocationId));
+                    $available = max(0, StockService::availableForLocation((int) $item->unit_id, $fromLocationId));
                     $desired = is_array($requestedQuantities) && array_key_exists((string) $item->unit_id, $requestedQuantities)
                         ? min($remainingBefore, max(0, (int) $requestedQuantities[(string) $item->unit_id]))
                         : $remainingBefore;
@@ -1146,10 +1146,10 @@ class StockTransferController extends Controller
         if ($request->user()?->isSuperAdmin()) {
             $threshold = (int) Setting::get('low_stock_threshold', 5);
             $fromStocks = $stockTransfer->from_location_id !== null
-                ? StockService::quantitiesByUnitAt((int) $stockTransfer->from_location_id)
+                ? StockService::availableQuantitiesByUnitAt((int) $stockTransfer->from_location_id)
                 : [];
             $toStocks = $stockTransfer->to_location_id !== null
-                ? StockService::quantitiesByUnitAt((int) $stockTransfer->to_location_id)
+                ? StockService::availableQuantitiesByUnitAt((int) $stockTransfer->to_location_id)
                 : [];
 
             $itemStocks = [];

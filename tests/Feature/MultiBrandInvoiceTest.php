@@ -26,7 +26,7 @@ beforeEach(function () {
 
 it('seeds 1 main warehouse and 5 brand shops idempotently with branding and templates', function () {
     $expected = [
-        'Main Warehouse' => ['prefix' => 'CMC', 'template' => 'cmc'],
+        Location::MAIN_WAREHOUSE_NAME => ['prefix' => 'CMC', 'template' => 'cmc'],
         'Realme Store' => ['prefix' => 'RLM', 'template' => 'realme'],
         'Tecno Store' => ['prefix' => 'TCN', 'template' => 'tecno'],
         'OPPO Store' => ['prefix' => 'OPP', 'template' => 'oppo'],
@@ -130,7 +130,7 @@ it('selects the configured template per shop and falls back to classic for unkno
     $pdfService = app(InvoicePdfService::class);
 
     $cases = [
-        'Main Warehouse' => ['view' => 'invoices.cmc', 'marker' => 'Bazar Mobile Center-2'],
+        Location::MAIN_WAREHOUSE_NAME => ['view' => 'invoices.cmc', 'marker' => 'Bazar Mobile Center-2'],
         'Realme Store' => ['view' => 'invoices.realme', 'marker' => 'REALME STORE'],
         'Tecno Store' => ['view' => 'invoices.tecno', 'marker' => 'TECNO STORE'],
         'OPPO Store' => ['view' => 'invoices.oppo', 'marker' => 'BRANDSHOP'],
@@ -197,7 +197,7 @@ it('serves admin invoice previews for all templates and rejects unknown template
 });
 
 it('renders the delivery challan for warehouse to shop transfers with IMEIs and total quantity', function () {
-    $warehouse = Location::where('name', 'Main Warehouse')->firstOrFail();
+    $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
     $realme = Location::where('name', 'Realme Store')->firstOrFail();
     $product = Product::factory()->create(['name' => 'Realme C67 4G']);
     $unit = Unit::factory()->create(['product_id' => $product->id, 'quantity' => 10]);

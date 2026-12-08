@@ -7,12 +7,14 @@ namespace App\Http\Controllers;
 use App\Http\Requests\Location\StoreLocationRequest;
 use App\Http\Requests\Location\UpdateLocationRequest;
 use App\Models\Location;
+use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BranchProfileData;
 use App\Services\BranchScope;
 use App\Services\DuplicateCheckService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class BranchController extends Controller
@@ -47,11 +49,15 @@ class BranchController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
+        $currentBranch = $this->resolveCurrentBranch($request->user());
+
         return view('branches.index', [
             'locations' => $locations,
             'perPage' => $perPage,
             'sort' => $sort,
             'direction' => $direction,
+            'currentBranch' => $currentBranch,
+            'currentBranchId' => $currentBranch?->id,
         ]);
     }
 
@@ -70,7 +76,7 @@ class BranchController extends Controller
      */
     public function store(StoreLocationRequest $request): RedirectResponse
     {
-        $validated = $request->validated();
+        $validated = $this->prepareLocationPayload($request, $request->validated());
         $validated['created_by'] = $request->user()->id;
 
         // Re-using the code of an archived location restores that record
@@ -108,9 +114,12 @@ class BranchController extends Controller
         // it, so enforce strict own-branch isolation here for non-Super-Admins.
         abort_unless(BranchScope::canAccess($request->user(), $location->id), 403);
 
+        $currentBranch = $this->resolveCurrentBranch($request->user());
+
         return view('branches.show', [
             'location' => $location,
             'data' => BranchProfileData::for($location, $request->user()),
+            'currentBranchId' => $currentBranch?->id,
         ]);
     }
 
@@ -133,7 +142,7 @@ class BranchController extends Controller
         abort_unless(BranchScope::canAccess($request->user(), $location->id), 403);
 
         $original = $location->getOriginal();
-        $validated = $request->validated();
+        $validated = $this->prepareLocationPayload($request, $request->validated(), $location);
 
         DuplicateCheckService::purgeTrashConflicts(Location::class, $validated, $location->id);
 
@@ -159,5 +168,75 @@ class BranchController extends Controller
 
         return redirect()->route('branches.index')
             ->with('success', "Location '{$location->name}' deleted successfully.");
+    }
+
+    /**
+     * Resolve the branch the authenticated user currently operates in
+     * (assigned branch for outlet users; primary Main Warehouse for Super Admin).
+     */
+    private function resolveCurrentBranch(?User $user): ?Location
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        $branchId = BranchScope::locationId($user);
+        if ($branchId !== null) {
+            return $user->branch ?? Location::query()->find($branchId);
+        }
+
+        return $user->isSuperAdmin() ? Location::mainWarehouse() : null;
+    }
+
+    /**
+     * Normalize invoice branding fields and handle optional branch logo uploads.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function prepareLocationPayload(Request $request, array $validated, ?Location $existing = null): array
+    {
+        $currentSettings = is_array($existing?->settings) ? $existing->settings : [];
+
+        $settings = array_merge($currentSettings, [
+            'tagline' => $validated['invoice_tagline'] ?? ($currentSettings['tagline'] ?? ''),
+            'sr_mobiles' => $validated['invoice_sr_mobiles'] ?? ($currentSettings['sr_mobiles'] ?? ''),
+        ]);
+
+        $payload = [
+            'name' => $validated['name'],
+            'code' => $validated['code'] ?? null,
+            'type' => $validated['type'],
+            'status' => $validated['status'] ?? ($existing?->status ?? 'active'),
+            'address' => $validated['address'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? ($existing?->email),
+            'vat_no' => $validated['vat_no'] ?? ($existing?->vat_no),
+            'invoice_prefix' => $validated['invoice_prefix'] ?? ($existing?->invoice_prefix),
+            'note' => $validated['note'] ?? null,
+            'invoice_template' => $validated['invoice_template'] ?? ($existing?->invoice_template ?? config('invoice.default_template', 'classic')),
+            'primary_color' => $validated['primary_color'] ?? ($existing?->primary_color),
+            'secondary_color' => $validated['secondary_color'] ?? ($existing?->secondary_color),
+            'footer_note' => $validated['footer_note'] ?? ($existing?->footer_note),
+            'terms' => $validated['terms'] ?? ($existing?->terms),
+            'bank_info' => $validated['bank_info'] ?? ($existing?->bank_info),
+            'settings' => $settings,
+        ];
+
+        if ($request->boolean('remove_invoice_logo') && $existing?->logo) {
+            if (Storage::disk('public')->exists($existing->logo)) {
+                Storage::disk('public')->delete($existing->logo);
+            }
+            $payload['logo'] = null;
+        }
+
+        if ($request->hasFile('invoice_logo')) {
+            if ($existing?->logo && Storage::disk('public')->exists($existing->logo)) {
+                Storage::disk('public')->delete($existing->logo);
+            }
+            $payload['logo'] = $request->file('invoice_logo')->store('branch-logos', 'public');
+        }
+
+        return $payload;
     }
 }

@@ -321,45 +321,35 @@ foreach ($menuGroups as $gIdx => $g) {
           || $store.sidebar.isMobileOpen
           || (typeof sidebar !== 'undefined' && sidebar);
       },
-      persistState() {
-        try {
-          var nav = this.$refs.sidebarNav;
-          sessionStorage.setItem('cmc2_sidebar_state', JSON.stringify({
-            open: this.openSubmenus,
-            child: this.openChildSubmenus,
-            scroll: nav ? nav.scrollTop : 0
-          }));
-        } catch (e) {}
-      },
       init() {
         try {
-          var raw = sessionStorage.getItem('cmc2_sidebar_state');
-          if (raw) {
-            var parsed = JSON.parse(raw);
-            if (parsed && parsed.open && typeof parsed.open === 'object') {
-              this.openSubmenus = Object.assign({}, parsed.open, this.serverOpenSubmenus);
-            }
-            if (parsed && parsed.child && typeof parsed.child === 'object') {
-              this.openChildSubmenus = Object.assign({}, parsed.child, this.serverOpenChildSubmenus);
-            }
-          }
+          sessionStorage.removeItem('cmc2_sidebar_state');
         } catch (e) {}
       },
       toggleSub(g, i) {
         const k = g + '-' + i;
-        this.openSubmenus[k] = !this.openSubmenus[k];
-        this.persistState();
+        const willOpen = !this.openSubmenus[k];
+        this.openSubmenus = willOpen ? { [k]: true } : {};
+        if (!willOpen) {
+          this.openChildSubmenus = {};
+        }
       },
       isSubOpen(g, i) {
         return !!this.openSubmenus[g + '-' + i];
       },
+      isParentActive(g, i) {
+        return !!this.serverOpenSubmenus[g + '-' + i];
+      },
       toggleChildSub(g, i, s) {
         const k = g + '-' + i + '-' + s;
-        this.openChildSubmenus[k] = !this.openChildSubmenus[k];
-        this.persistState();
+        const willOpen = !this.openChildSubmenus[k];
+        this.openChildSubmenus = willOpen ? { [k]: true } : {};
       },
       isChildSubOpen(g, i, s) {
         return !!this.openChildSubmenus[g + '-' + i + '-' + s];
+      },
+      isChildActive(g, i, s) {
+        return !!this.serverOpenChildSubmenus[g + '-' + i + '-' + s];
       },
       isActive(path) {
         if (!path) return false;
@@ -459,7 +449,9 @@ foreach ($menuGroups as $gIdx => $g) {
               @click="toggleSub({{ $groupIndex }}, {{ $itemIndex }})"
               :title="!isRailVisible() ? {{ \Illuminate\Support\Js::from(__($item['name'])) }} : ''"
               :class="[
-                isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) ? 'bg-brand-500/10 text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink',
+                isParentActive({{ $groupIndex }}, {{ $itemIndex }})
+                  ? 'bg-brand-500/10 text-brand-500 font-semibold'
+                  : (isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) ? 'bg-soft/60 text-ink font-medium' : 'text-muted hover:bg-soft/60 hover:text-ink'),
                 isRailVisible() ? 'w-full justify-between gap-3 rounded-full px-3 py-2.5' : 'w-full lg:size-11 lg:mx-auto lg:justify-center lg:px-0 lg:rounded-2xl'
               ]"
               class="erp-sidebar-item flex w-full items-center justify-between gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors duration-150 cursor-pointer {{ $isParentOpen ? 'bg-brand-500/10 text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}">
@@ -470,7 +462,7 @@ foreach ($menuGroups as $gIdx => $g) {
                 <span class="erp-sidebar-label truncate whitespace-nowrap">{{ __($item['name']) }}</span>
               </span>
               <x-icon name="chevron" class="erp-sidebar-label size-3.5 shrink-0 transition-transform duration-150 {{ $isParentOpen ? 'rotate-180 text-brand-500' : '' }}"
-                ::class="isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) && 'rotate-180 text-brand-500'" />
+                ::class="[isSubOpen({{ $groupIndex }}, {{ $itemIndex }}) ? 'rotate-180' : '', isParentActive({{ $groupIndex }}, {{ $itemIndex }}) ? 'text-brand-500' : '']" />
             </button>
 
             {{-- Submenu level 1 --}}
@@ -500,10 +492,10 @@ foreach ($menuGroups as $gIdx => $g) {
                   <button type="button"
                     @click="toggleChildSub({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }})"
                     class="flex w-full items-center justify-between gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition cursor-pointer {{ $isChildOpen ? 'text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink' }}"
-                    :class="isChildSubOpen({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) ? 'text-brand-500 font-semibold' : 'text-muted hover:bg-soft/60 hover:text-ink'">
+                    :class="isChildActive({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) ? 'text-brand-500 font-semibold' : (isChildSubOpen({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) ? 'text-ink font-medium' : 'text-muted hover:bg-soft/60 hover:text-ink')">
                     <span class="truncate">{{ __($subItem['name']) }}</span>
                     <x-icon name="chevron" class="size-3 shrink-0 transition-transform {{ $isChildOpen ? 'rotate-180 text-brand-500' : '' }}"
-                      ::class="isChildSubOpen({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) && 'rotate-180 text-brand-500'" />
+                      ::class="[isChildSubOpen({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) ? 'rotate-180' : '', isChildActive({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }}) ? 'text-brand-500' : '']" />
                   </button>
                   <div data-child-submenu-key="{{ $childKey }}"
                     x-show="isChildSubOpen({{ $groupIndex }}, {{ $itemIndex }}, {{ $subIndex }})"
@@ -614,42 +606,20 @@ foreach ($menuGroups as $gIdx => $g) {
   </div>
   </aside>
 
-  {{-- Restore saved open groups & sidebar scroll synchronously before first paint --}}
+  {{-- Restore sidebar scroll position without re-expanding inactive sections --}}
   <script>
     (function () {
       try {
-        var raw = sessionStorage.getItem('cmc2_sidebar_state');
-        if (raw) {
-          var state = JSON.parse(raw);
-          if (state && state.open && typeof state.open === 'object') {
-            document.querySelectorAll('#erp-sidebar-aside [data-submenu-key]').forEach(function (el) {
-              var k = el.getAttribute('data-submenu-key');
-              if (el.style.display === 'none' && state.open[k] === true) {
-                el.style.display = '';
-              }
-            });
-          }
-          if (state && state.child && typeof state.child === 'object') {
-            document.querySelectorAll('#erp-sidebar-aside [data-child-submenu-key]').forEach(function (el) {
-              var k = el.getAttribute('data-child-submenu-key');
-              if (el.style.display === 'none' && state.child[k] === true) {
-                el.style.display = '';
-              }
-            });
-          }
-          var nav = document.getElementById('erp-sidebar-nav');
-          if (nav && typeof state.scroll === 'number' && state.scroll > 0) {
-            nav.scrollTop = state.scroll;
-          }
-        }
+        sessionStorage.removeItem('cmc2_sidebar_state');
         var navEl = document.getElementById('erp-sidebar-nav');
         if (navEl) {
+          var savedScroll = Number(sessionStorage.getItem('cmc2_sidebar_scroll') || 0);
+          if (savedScroll > 0) {
+            navEl.scrollTop = savedScroll;
+          }
           var saveScroll = function () {
             try {
-              var cur = {};
-              try { cur = JSON.parse(sessionStorage.getItem('cmc2_sidebar_state') || '{}') || {}; } catch (e) {}
-              cur.scroll = navEl.scrollTop;
-              sessionStorage.setItem('cmc2_sidebar_state', JSON.stringify(cur));
+              sessionStorage.setItem('cmc2_sidebar_scroll', String(navEl.scrollTop));
             } catch (e) {}
           };
           navEl.addEventListener('scroll', saveScroll, { passive: true });

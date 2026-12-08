@@ -23,8 +23,21 @@ class DemoUsersSeeder extends Seeder
     ];
 
     /**
+     * Outlet manager accounts mapped by brand shop location code.
+     *
+     * @var array<string, array{name: string, email: string}>
+     */
+    private const OUTLET_MANAGERS = [
+        'BS01' => ['name' => 'Outlet Manager - Realme Store', 'email' => 'outletmanager1@cberp.local'],
+        'BS02' => ['name' => 'Outlet Manager - Tecno Store', 'email' => 'outletmanager2@cberp.local'],
+        'BS03' => ['name' => 'Outlet Manager - OPPO Store', 'email' => 'outletmanager4@cberp.local'],
+        'BS04' => ['name' => 'Outlet Manager - S.A Mobile World', 'email' => 'outletmanager3@cberp.local'],
+        'BS05' => ['name' => 'Outlet Manager - Bismillah Telecom', 'email' => 'outletmanager5@cberp.local'],
+    ];
+
+    /**
      * Demo-account assignment choice: all four demo accounts join the flagship
-     * 'Brand Shop - Cox's Bazar' outlet (code BS01) — one outlet team, so every
+     * 'Realme Store' outlet (code BS01) — one outlet team, so every
      * demo login lands on a branch with stock, sales and finance activity.
      * Strict branch isolation shows unassigned users nothing operational, so
      * a branch assignment is what keeps the demo logins usable. When BS01 is
@@ -56,6 +69,37 @@ class DemoUsersSeeder extends Seeder
             $user->syncRoles([$role]);
         }
 
+        foreach (self::OUTLET_MANAGERS as $locationCode => $details) {
+            $location = Location::query()->active()->where('code', $locationCode)->first();
+            if ($location === null) {
+                continue;
+            }
+
+            $user = User::firstOrCreate(
+                ['email' => $details['email']],
+                [
+                    'name' => $details['name'],
+                    'email' => $details['email'],
+                    'password' => 'Password@123',
+                    'status' => 'active',
+                    'email_verified_at' => now(),
+                    'branch_id' => $location->id,
+                ]
+            );
+
+            if (! $user->hasVerifiedEmail()) {
+                $user->markEmailAsVerified();
+            }
+
+            if ($user->branch_id === null) {
+                $user->update(['branch_id' => $location->id]);
+            }
+
+            if (! $user->hasRole('Outlet Manager')) {
+                $user->assignRole('Outlet Manager');
+            }
+        }
+
         $this->command->info('Demo users seeded (password: Password@123).');
     }
 
@@ -66,6 +110,7 @@ class DemoUsersSeeder extends Seeder
     private function demoBranchId(): ?int
     {
         $location = Location::query()->active()->where('code', 'BS01')->first()
+            ?? Location::query()->active()->where('name', 'Realme Store')->first()
             ?? Location::query()->active()->where('name', 'Brand Shop - Cox\'s Bazar')->first()
             ?? Location::query()->active()->orderBy('id')->first();
 

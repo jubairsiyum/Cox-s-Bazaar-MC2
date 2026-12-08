@@ -28,7 +28,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -40,6 +39,11 @@ class SalesOrderController extends Controller
      * @var array<string>
      */
     protected const SORTABLE = ['order_date', 'order_no', 'status', 'grand_total', 'expected_date'];
+
+    /**
+     * How many available products the order form lists under its search bar.
+     */
+    protected const PICKER_LIMIT = 60;
 
     /**
      * Display the sales order register.
@@ -77,16 +81,24 @@ class SalesOrderController extends Controller
 
     /**
      * Show the sales order creation form.
+     *
+     * The order always belongs to the branch the user is logged into (their
+     * assigned business location): the form neither offers a location picker
+     * nor a delivery date, and the product picker only lists what that branch
+     * has in stock.
      */
     public function create(Request $request): View
     {
         $this->authorize('create', SalesOrder::class);
 
+        $branchLocation = $this->branchLocation($request);
+
         return view('sales-orders.create', [
             'customers' => Customer::query()->active()->orderBy('name')->get(),
-            'locations' => Location::query()->active()->orderBy('name')->get(['id', 'name']),
-            'rows' => $this->oldItems(),
-            'defaultLocationId' => old('location_id') ?: Auth::user()?->branch_id,
+            'branchLocation' => $branchLocation,
+            'branchName' => self::branchName($branchLocation),
+            'rows' => $this->oldItems(null, $branchLocation?->id),
+            'defaultLocationId' => $branchLocation?->id,
         ]);
     }
 
@@ -102,40 +114,64 @@ class SalesOrderController extends Controller
     public function store(StoreSalesOrderRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $locationId = $this->branchLocation($request)?->id;
+        $confirmAndInvoice = $request->boolean('confirm_and_invoice');
 
-        if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
-            return back()->withInput()->with('error', 'You can only create orders for your own branch/location.');
+        if ($locationId === null || ! SalesScope::canAccess($request->user(), $locationId)) {
+            return back()->withInput()->with('error', 'You are not assigned to a branch, so you cannot create sales orders.');
         }
 
-        $order = DB::transaction(function () use ($request, $validated) {
-            $customer = CustomerResolver::resolveOrCreate(
-                self::customerId($validated),
-                $validated['customer_name'] ?? null,
-                $validated['mobile_no'] ?? null,
-                $validated['customer_email'] ?? null,
-                $request->user()?->id
-            );
+        try {
+            [$order, $invoice] = DB::transaction(function () use ($request, $validated, $locationId, $confirmAndInvoice): array {
+                $customer = CustomerResolver::resolveOrCreate(
+                    self::customerId($validated),
+                    $validated['customer_name'] ?? null,
+                    $validated['mobile_no'] ?? null,
+                    $validated['customer_email'] ?? null,
+                    $request->user()?->id
+                );
 
-            $order = SalesOrder::create([
-                'order_date' => $validated['order_date'],
-                'expected_date' => $validated['expected_date'] ?? null,
-                'customer_id' => $customer->id,
-                'location_id' => $validated['location_id'],
-                // The creator's branch: the branch of their assigned outlet.
-                'branch_id' => $request->user()?->branch?->branch_id,
-                'status' => SalesOrderStatus::Draft,
-                'tax_rate' => (float) ($validated['tax_rate'] ?? 0),
-                'note' => $validated['note'] ?? null,
-                'created_by' => $request->user()?->id,
-            ]);
+                $order = SalesOrder::create([
+                    'order_date' => $validated['order_date'],
+                    'customer_id' => $customer->id,
+                    'location_id' => $locationId,
+                    // The creator's branch: the branch of their assigned outlet.
+                    'branch_id' => $request->user()?->branch?->branch_id,
+                    'status' => SalesOrderStatus::Draft,
+                    'tax_rate' => (float) ($validated['tax_rate'] ?? 0),
+                    'note' => $validated['note'] ?? null,
+                    'created_by' => $request->user()?->id,
+                ]);
 
-            $this->saveItems($order, $validated['items']);
-            $this->recalculate($order, (float) ($validated['tax_rate'] ?? 0));
+                $this->saveItems($order, $validated['items']);
+                $this->recalculate($order, (float) ($validated['tax_rate'] ?? 0));
 
-            return $order;
-        });
+                $invoice = null;
+                if ($confirmAndInvoice) {
+                    $invoice = SalesInvoiceService::generateFromOrder($order, $request->user()?->id);
+
+                    $order->update([
+                        'payment_method' => $validated['payment_method'],
+                        'paid_at' => now(),
+                    ]);
+                }
+
+                return [$order, $invoice];
+            });
+        } catch (InsufficientStockException|DayClosedException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
 
         AuditService::created($order, "Sales order '{$order->order_no}' created.");
+
+        if ($invoice !== null) {
+            AuditService::updated($order, ['status' => SalesOrderStatus::Draft->value], "Payment confirmed for sales order '{$order->order_no}'.");
+            AuditService::created($invoice, "Sales invoice '{$invoice->invoice_no}' generated from sales order '{$order->order_no}'.");
+            AuditService::posted($invoice, "Sales invoice '{$invoice->invoice_no}' posted. Stock issued.");
+
+            return redirect()->route('sales-invoices.show', $invoice)
+                ->with('success', "Sale completed! Invoice '{$invoice->invoice_no}' generated and paid in full.");
+        }
 
         return redirect()->route('sales-orders.show', $order)
             ->with('success', "Sales order '{$order->order_no}' created. Confirm the payment to generate the invoice.");
@@ -172,8 +208,10 @@ class SalesOrderController extends Controller
         return view('sales-orders.edit', [
             'order' => $salesOrder,
             'customers' => Customer::query()->active()->orderBy('name')->get(),
-            'locations' => Location::query()->active()->orderBy('name')->get(['id', 'name']),
-            'rows' => $this->oldItems($salesOrder),
+            'branchLocation' => $salesOrder->location,
+            'branchName' => self::branchName($salesOrder->location),
+            'rows' => $this->oldItems($salesOrder, (int) $salesOrder->location_id),
+            'defaultLocationId' => (int) $salesOrder->location_id,
         ]);
     }
 
@@ -190,10 +228,6 @@ class SalesOrderController extends Controller
         $original = $salesOrder->getOriginal();
         $validated = $request->validated();
 
-        if (! SalesScope::canAccess($request->user(), $validated['location_id'])) {
-            return back()->withInput()->with('error', 'You can only keep orders on your own branch/location.');
-        }
-
         DB::transaction(function () use ($salesOrder, $validated, $request) {
             $customer = CustomerResolver::resolveOrCreate(
                 self::customerId($validated),
@@ -208,9 +242,7 @@ class SalesOrderController extends Controller
 
             $salesOrder->update([
                 'order_date' => $validated['order_date'],
-                'expected_date' => $validated['expected_date'] ?? null,
                 'customer_id' => $customer->id,
-                'location_id' => $validated['location_id'],
                 'tax_rate' => (float) ($validated['tax_rate'] ?? 0),
                 'note' => $validated['note'] ?? null,
             ]);
@@ -328,66 +360,149 @@ class SalesOrderController extends Controller
     /**
      * Product search for the order item picker: matches product name,
      * product code, model and barcode (same search as the purchase form),
-     * scoped to the stock available at the selected business location.
+     * scoped to the stock available at the logged-in branch.
      */
     public function searchUnits(Request $request): JsonResponse
     {
         $this->authorize('viewAny', SalesOrder::class);
 
-        $user = $request->user();
-        $requestedLocationId = $request->filled('location_id') ? (int) $request->input('location_id') : null;
-
-        if (SalesScope::isRestricted($user)) {
-            if ($requestedLocationId !== null && ! SalesScope::canAccess($user, $requestedLocationId)) {
-                abort(403, 'You do not have access to the selected location.');
-            }
-
-            $locationId = BranchScope::locationId($user);
-            if ($locationId === null) {
-                return response()->json([
-                    'success' => true,
-                    'units' => [],
-                ]);
-            }
-        } else {
-            $locationId = $requestedLocationId;
+        $location = $this->branchLocation($request);
+        if ($location === null) {
+            return response()->json([
+                'success' => true,
+                'units' => [],
+            ]);
         }
 
         $term = $request->string('search')->toString();
         $unitIds = array_values(array_filter(array_map('intval', (array) $request->input('unit_ids', []))));
 
-        // The picker offers only products stocked at the selected business
-        // location. Until any location-specific movement is posted, stock is
-        // still the global opening stock, so nothing is split by location yet.
-        $location = $locationId !== null ? Location::query()->find($locationId) : null;
-
-        $units = Unit::query()
-            ->with('product')
-            ->search($term)
-            ->when($unitIds !== [], fn (Builder $query) => $query->whereIn('units.id', $unitIds))
-            ->when(
-                $location !== null && self::hasAnyLocationMovements(),
-                fn (Builder $query) => $query->whereIn('units.id', self::stockedUnitIdsQuery($location))
-            )
-            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
+        $units = self::unitsForLocation($location, $term, $unitIds)
             ->limit(max(count($unitIds), $term === '' ? 30 : 20))
             ->get();
 
-        $quantities = $locationId !== null
-            ? self::resolveLocationStocksBatch($units, $locationId)
-            : StockService::scopedQuantitiesFor($units, $user);
+        $quantities = self::resolveLocationStocksBatch($units, $location->id);
 
         return response()->json([
             'success' => true,
-            'units' => $units->map(fn (Unit $unit) => [
-                'id' => (int) $unit->id,
-                'display_name' => $unit->displayName(),
-                'unit' => $unit->unit,
-                'quantity' => (float) ($quantities[$unit->id] ?? 0),
-                'sale_price' => (float) ($unit->product?->sale_price ?? 0),
-                'barcode' => $unit->product?->barcode,
-            ])->values()->all(),
+            'units' => self::unitPayload($units, $quantities),
         ]);
+    }
+
+    /**
+     * The products this branch can sell, listed under the form's search bar.
+     * The same list is filtered client-side while the user types, and a
+     * barcode scan narrows it down by `search` — so the catalogue stays
+     * visible instead of disappearing into a dropdown.
+     */
+    public function availableProducts(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', SalesOrder::class);
+
+        $location = $this->branchLocation($request);
+        if ($location === null) {
+            return response()->json([
+                'success' => true,
+                'location' => null,
+                'units' => [],
+            ]);
+        }
+
+        $units = self::unitsForLocation($location, $request->string('search')->toString(), [])
+            ->limit(self::PICKER_LIMIT)
+            ->get();
+
+        $quantities = self::resolveLocationStocksBatch($units, $location->id);
+
+        return response()->json([
+            'success' => true,
+            'location' => [
+                'id' => (int) $location->id,
+                'name' => $location->name,
+            ],
+            'units' => self::unitPayload($units, $quantities),
+        ]);
+    }
+
+    /**
+     * Units a branch can sell, ordered by product name and filtered by term.
+     *
+     * A unit is offered at the branch when it holds a positive balance there
+     * (location rows, plus the unassigned central-pool rows for the Main
+     * Warehouse) or its stock has not been assigned to any branch yet.
+     *
+     * @param  array<int, int>  $unitIds
+     * @return Builder<Unit>
+     */
+    private static function unitsForLocation(Location $location, string $term, array $unitIds): Builder
+    {
+        return Unit::query()
+            ->with('product')
+            ->search($term)
+            ->when($unitIds !== [], fn (Builder $query) => $query->whereIn('units.id', $unitIds))
+            ->whereIn('units.id', self::offeredUnitIdsQuery($location))
+            ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
+            ->orderBy('units.id');
+    }
+
+    /**
+     * Ids of the units offered at the branch: it holds a positive balance
+     * there, or its stock has never been attributed to a location.
+     *
+     * Only the Main Warehouse also counts the unassigned central pool; every
+     * other branch sees only the stock stamped with its own location.
+     *
+     * @return Builder<Unit>
+     */
+    private static function offeredUnitIdsQuery(Location $location): Builder
+    {
+        return Unit::query()
+            ->select('units.id')
+            ->where('units.quantity', '>', 0)
+            ->whereIn('units.id', self::stockedUnitIdsQuery($location));
+    }
+
+    /**
+     * Shape the units for the picker payload.
+     *
+     * @param  Collection<int, Unit>  $units
+     * @param  array<int, int|float>  $quantities
+     * @return array<int, array<string, mixed>>
+     */
+    private static function unitPayload($units, array $quantities): array
+    {
+        return $units->map(fn (Unit $unit) => [
+            'id' => (int) $unit->id,
+            'display_name' => $unit->displayName(),
+            'unit' => $unit->unit,
+            'quantity' => (float) ($quantities[$unit->id] ?? 0),
+            'sale_price' => (float) ($unit->product?->sale_price ?? 0),
+            'barcode' => $unit->product?->barcode,
+        ])->values()->all();
+    }
+
+    /**
+     * The business location the logged-in user works in: their assigned
+     * branch. Users always sell from — and read stock at — their own branch.
+     */
+    private function branchLocation(Request $request): ?Location
+    {
+        $branchLocation = $request->user()?->branch;
+        if ($branchLocation instanceof Location) {
+            return $branchLocation;
+        }
+
+        $locationId = BranchScope::locationId($request->user());
+
+        return $locationId !== null ? Location::query()->find($locationId) : null;
+    }
+
+    /**
+     * Human readable branch name for the form header.
+     */
+    private static function branchName(?Location $location): string
+    {
+        return $location?->name ?? 'No branch assigned';
     }
 
     /**
@@ -404,15 +519,6 @@ class SalesOrderController extends Controller
         }
 
         $holdsCentralPool = StockService::holdsCentralPool($locationId);
-
-        $unitsWithLocationMovements = StockMovement::query()
-            ->whereIn('unit_id', $ids)
-            ->whereNotNull('location_id')
-            ->distinct()
-            ->pluck('unit_id')
-            ->map(fn ($id) => (int) $id)
-            ->flip()
-            ->all();
 
         $locationTotals = StockMovement::query()
             ->selectRaw('unit_id, SUM(quantity) as qty')
@@ -432,34 +538,19 @@ class SalesOrderController extends Controller
         $resolved = [];
         foreach ($units as $unit) {
             $uid = (int) $unit->id;
-
-            if (! isset($unitsWithLocationMovements[$uid])) {
-                $resolved[$uid] = (int) $unit->quantity;
-            } elseif (! array_key_exists($uid, $locationTotals)) {
-                $resolved[$uid] = $holdsCentralPool ? (int) $unit->quantity : 0;
-            } else {
-                $resolved[$uid] = max(0, (int) $locationTotals[$uid]);
-            }
+            $atLocation = max(0, (int) ($locationTotals[$uid] ?? 0));
+            $resolved[$uid] = min(max(0, (int) $unit->quantity), $atLocation);
         }
 
         return $resolved;
     }
 
     /**
-     * Whether the system tracks stock per location at all. Until the first
-     * location-specific movement is posted, quantities are read from the
-     * unit's global opening stock (see {@see resolveLocationStock()}), so the
-     * picker must not hide products that have no per-location ledger yet.
-     */
-    private static function hasAnyLocationMovements(): bool
-    {
-        return StockMovement::query()->whereNotNull('location_id')->exists();
-    }
-
-    /**
-     * Unit ids holding stock rows at the location, read the same way
+     * Unit ids holding a positive balance at the location, read the same way
      * resolveLocationStock() reads them: only the Main Warehouse also holds
-     * the unassigned opening movements.
+     * the unassigned central-pool movements.
+     *
+     * @return Builder<StockMovement>
      */
     private static function stockedUnitIdsQuery(Location $location): Builder
     {
@@ -471,7 +562,9 @@ class SalesOrderController extends Controller
                         StockService::holdsCentralPool($location->id),
                         fn (Builder $inner) => $inner->orWhereNull('location_id')
                     );
-            });
+            })
+            ->groupBy('unit_id')
+            ->havingRaw('SUM(quantity) > 0');
     }
 
     /**
@@ -480,55 +573,13 @@ class SalesOrderController extends Controller
     public static function resolveLocationStock(Unit $unit, ?int $locationId): int
     {
         if ($locationId === null) {
-            return (int) $unit->quantity;
+            return max(0, (int) $unit->quantity);
         }
 
-        $holdsCentralPool = StockService::holdsCentralPool($locationId);
-
-        // Check whether any location-specific movements exist for this unit across the system
-        $hasAnyLocationMovements = StockMovement::query()
-            ->where('unit_id', $unit->id)
-            ->whereNotNull('location_id')
-            ->exists();
-
-        // If no location-specific transfers/movements have been posted yet across the system,
-        // fallback to the global opening stock on the unit.
-        if (! $hasAnyLocationMovements) {
-            return (int) $unit->quantity;
-        }
-
-        // Location-specific movements exist:
-        // For the Main Warehouse, sum warehouse movements plus unassigned opening movements.
-        // For other branches/locations, sum movements for this specific location only.
-        $hasLocationMovements = StockMovement::query()
-            ->where('unit_id', $unit->id)
-            ->when($holdsCentralPool, function ($query) use ($locationId) {
-                $query->where(function ($q) use ($locationId) {
-                    $q->where('location_id', $locationId)
-                        ->orWhereNull('location_id');
-                });
-            }, function ($query) use ($locationId) {
-                $query->where('location_id', $locationId);
-            })
-            ->exists();
-
-        if (! $hasLocationMovements) {
-            return $holdsCentralPool ? (int) $unit->quantity : 0;
-        }
-
-        $stock = (int) StockMovement::query()
-            ->where('unit_id', $unit->id)
-            ->when($holdsCentralPool, function ($query) use ($locationId) {
-                $query->where(function ($q) use ($locationId) {
-                    $q->where('location_id', $locationId)
-                        ->orWhereNull('location_id');
-                });
-            }, function ($query) use ($locationId) {
-                $query->where('location_id', $locationId);
-            })
-            ->sum('quantity');
-
-        return max(0, $stock);
+        return min(
+            max(0, (int) $unit->quantity),
+            StockService::availableForLocation($unit, $locationId)
+        );
     }
 
     /**
@@ -681,13 +732,11 @@ class SalesOrderController extends Controller
      *
      * @return array<int, array<string, mixed>>
      */
-    private function oldItems(?SalesOrder $order = null): array
+    private function oldItems(?SalesOrder $order = null, ?int $locationId = null): array
     {
         $items = old('items');
 
         if (is_array($items) && $items !== []) {
-            $locationId = old('location_id') ? (int) old('location_id') : null;
-
             return array_values(array_map(function (array $row) use ($locationId) {
                 $unit = Unit::query()->find((int) ($row['unit_id'] ?? 0));
 

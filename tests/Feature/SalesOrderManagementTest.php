@@ -10,9 +10,9 @@ use App\Models\Location;
 use App\Models\Product;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
-use App\Models\StockMovement;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\StockService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 
@@ -67,13 +67,15 @@ function salesOrderPayload(Unit $unit, array $overrides = []): array
 
     stockAtLocation($unit, 3, $location->id);
 
+    // Orders are always booked against the logged-in user's branch, so the
+    // account that submits this payload must be assigned to this branch.
+    actingAsBranchAdmin($location);
+
     return array_merge([
         'order_date' => now()->format('Y-m-d\TH:i'),
-        'expected_date' => now()->addDays(3)->toDateString(),
         'customer_id' => $customer->id,
         'customer_name' => $customer->name,
         'mobile_no' => $customer->mobile,
-        'location_id' => $location->id,
         'tax_rate' => 0,
         'note' => null,
         'items' => [
@@ -350,7 +352,7 @@ it('scopes the order register to the assigned location', function () {
 });
 
 it('searches units by product name for the order item picker', function () {
-    actingAsSuperAdmin();
+    actingAsBranchAdmin();
 
     $unit = Unit::factory()->create([
         'quantity' => 50,
@@ -371,7 +373,7 @@ it('searches units by product name for the order item picker', function () {
 });
 
 it('searches units by barcode for the order item picker', function () {
-    actingAsSuperAdmin();
+    actingAsBranchAdmin();
 
     $unit = Unit::factory()->create([
         'quantity' => 25,
@@ -393,7 +395,7 @@ it('searches units by barcode for the order item picker', function () {
 });
 
 it('searches units by product code and model for the order item picker', function () {
-    actingAsSuperAdmin();
+    actingAsBranchAdmin();
 
     $unit = Unit::factory()->create([
         'quantity' => 25,
@@ -417,53 +419,104 @@ it('searches units by product code and model for the order item picker', functio
         ->assertJsonPath('units.0.id', (int) $unit->id);
 });
 
-it('lists products in the picker when no search term is given', function () {
-    actingAsSuperAdmin();
+it('lists the in-stock products in the picker when no search term is given', function () {
+    actingAsBranchAdmin();
 
     Unit::factory()->count(3)->create(['quantity' => 10]);
     Unit::factory()->create(['quantity' => 0]);
 
+    // An out-of-stock product cannot be sold, so it is never offered.
     $this->get(route('sales-orders.search-units'))
         ->assertOk()
         ->assertJsonPath('success', true)
-        ->assertJsonCount(4, 'units');
+        ->assertJsonCount(3, 'units');
 });
 
-it('restricts the order item picker to products stocked at the selected branch', function () {
-    actingAsSuperAdmin();
-
+it('restricts the order item picker to products stocked at the logged-in branch', function () {
     $branchA = Location::factory()->brandShop()->create(['name' => 'Branch A']);
     $branchB = Location::factory()->brandShop()->create(['name' => 'Branch B']);
+    $admin = actingAsBranchAdmin($branchA);
 
+    // A new stock row opens at the acting user's branch, so the headphone is
+    // Branch A's. The power bank is moved over to Branch B.
     $stockedHere = Unit::factory()->create([
-        'quantity' => 50,
+        'quantity' => 5,
         'product_id' => Product::factory()->create(['name' => 'Zephyr Headphones', 'storage' => null, 'color' => null])->id,
     ]);
     $stockedElsewhere = Unit::factory()->create([
-        'quantity' => 50,
+        'quantity' => 7,
         'product_id' => Product::factory()->create(['name' => 'Volt Power Bank', 'storage' => null, 'color' => null])->id,
     ]);
 
-    stockAtLocation($stockedHere, 5, $branchA->id);
-    stockAtLocation($stockedElsewhere, 7, $branchB->id);
+    StockService::transferBetweenLocations($stockedElsewhere, 7, $branchA->id, $branchB->id);
 
-    $this->get(route('sales-orders.search-units', ['search' => 'Zephyr', 'location_id' => $branchA->id]))
+    $this->actingAs($admin)->get(route('sales-orders.search-units', ['search' => 'Zephyr']))
         ->assertOk()
         ->assertJsonCount(1, 'units')
         ->assertJsonPath('units.0.id', (int) $stockedHere->id)
         ->assertJsonPath('units.0.quantity', 5);
 
     // A product only present at another branch is not offered at all.
-    $this->get(route('sales-orders.search-units', ['search' => 'Volt', 'location_id' => $branchA->id]))
+    $this->actingAs($admin)->get(route('sales-orders.search-units', ['search' => 'Volt']))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+});
+
+it('offers no products when the logged-in user has no branch', function () {
+    actingAsSuperAdmin();
+
+    Unit::factory()->create(['quantity' => 10]);
+
+    $this->get(route('sales-orders.search-units'))
         ->assertOk()
         ->assertJsonCount(0, 'units');
 
-    // A branch that holds no stock at all offers nothing.
-    $emptyBranch = Location::factory()->brandShop()->create(['name' => 'Branch C']);
-
-    $this->get(route('sales-orders.search-units', ['location_id' => $emptyBranch->id]))
+    $this->get(route('sales-orders.available-products'))
         ->assertOk()
+        ->assertJsonPath('location', null)
         ->assertJsonCount(0, 'units');
+
+    $this->get(route('sales-orders.create'))
+        ->assertOk()
+        ->assertSee('No branch is assigned to your account.');
+});
+
+it('lists the branch available products under the order search bar', function () {
+    $branch = Location::factory()->brandShop()->create(['name' => 'Cox Bazaar Counter']);
+    actingAsBranchAdmin($branch);
+
+    // A stock row created by this branch's user opens at this branch.
+    $sellable = Unit::factory()->create([
+        'quantity' => 6,
+        'product_id' => Product::factory()->create(['name' => 'Available Phone', 'storage' => null, 'color' => null])->id,
+    ]);
+
+    $this->get(route('sales-orders.available-products'))
+        ->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('location.name', 'Cox Bazaar Counter')
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $sellable->id)
+        ->assertJsonPath('units.0.quantity', 6);
+});
+
+it('rejects creating an order when the user is not assigned to a branch', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+
+    $this->post(route('sales-orders.store'), [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'customer_name' => 'Walk-In Buyer',
+        'mobile_no' => '01711000111',
+        'tax_rate' => 0,
+        'note' => null,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 100, 'discount' => 0],
+        ],
+    ])->assertSessionHas('error');
+
+    expect(SalesOrder::query()->count())->toBe(0);
 });
 
 it('filters the sales order register by the outlet location', function () {
@@ -494,69 +547,75 @@ it('lists the outlet locations in the sales order branch filter', function () {
         ->assertSee('>Bandarban Outlet</option>', false);
 });
 
-it('offers unassigned opening stock in the warehouse picker', function () {
-    actingAsSuperAdmin();
-
+it('offers the stock a warehouse branch holds', function () {
     $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
-    $outlet = Location::factory()->brandShop()->create(['name' => 'Outlet']);
+    $admin = actingAsBranchAdmin($warehouse);
 
-    // Opening stock is posted to the central pool (no location), which a
-    // warehouse holds; the outlet-only unit has no unassigned stock at all.
-    $openingOnly = Unit::factory()->create([
+    $held = Unit::factory()->create([
         'quantity' => 4,
-        'product_id' => Product::factory()->create(['name' => 'Opening Stock Item', 'storage' => null, 'color' => null])->id,
+        'product_id' => Product::factory()->create(['name' => 'Held Stock Item', 'storage' => null, 'color' => null])->id,
     ]);
-    $outletOnly = Unit::factory()->create([
+
+    // Nothing is in stock, so nothing can be offered.
+    Unit::factory()->create([
         'quantity' => 0,
-        'product_id' => Product::factory()->create(['name' => 'Outlet Only Item', 'storage' => null, 'color' => null])->id,
+        'product_id' => Product::factory()->create(['name' => 'Empty Stock Item', 'storage' => null, 'color' => null])->id,
     ]);
 
-    StockMovement::factory()->create(['unit_id' => $outletOnly->id, 'location_id' => $outlet->id, 'quantity' => 3]);
-
-    $this->get(route('sales-orders.search-units', ['location_id' => $warehouse->id]))
+    $this->actingAs($admin)->get(route('sales-orders.search-units'))
         ->assertOk()
         ->assertJsonCount(1, 'units')
-        ->assertJsonPath('units.0.id', (int) $openingOnly->id)
+        ->assertJsonPath('units.0.id', (int) $held->id)
         ->assertJsonPath('units.0.quantity', 4);
 });
 
 it('does not expose central-pool opening stock to a secondary warehouse branch in sales orders', function () {
-    actingAsSuperAdmin();
-
     $mainWarehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
     $secondaryWarehouse = Location::factory()->warehouse()->create(['name' => 'Secondary Warehouse']);
     $otherBranch = Location::factory()->brandShop()->create(['name' => 'Other Outlet']);
+
+    // Both rows open as the Main Warehouse's own stock; one is then transferred
+    // to the other outlet, the other stays with the Main Warehouse.
+    $mainAdmin = actingAsBranchAdmin($mainWarehouse);
 
     $centralOnly = Unit::factory()->create([
         'quantity' => 8,
         'product_id' => Product::factory()->create(['name' => 'Central Only Item', 'storage' => null, 'color' => null])->id,
     ]);
-    StockMovement::factory()->create(['unit_id' => $centralOnly->id, 'location_id' => $mainWarehouse->id, 'quantity' => 2]);
 
     $seededAtOther = Unit::factory()->create(['quantity' => 5]);
-    StockMovement::factory()->create(['unit_id' => $seededAtOther->id, 'location_id' => $otherBranch->id, 'quantity' => 5]);
+    StockService::transferBetweenLocations($seededAtOther, 5, $mainWarehouse->id, $otherBranch->id);
 
-    $this->get(route('sales-orders.search-units', ['location_id' => $secondaryWarehouse->id]))
+    // The Main Warehouse holds its own stock, but never the outlet's.
+    $this->actingAs($mainAdmin)->get(route('sales-orders.search-units'))
+        ->assertOk()
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $centralOnly->id);
+
+    // A secondary warehouse holds neither.
+    $secondaryAdmin = actingAsBranchAdmin($secondaryWarehouse);
+
+    $this->actingAs($secondaryAdmin)->get(route('sales-orders.search-units'))
         ->assertOk()
         ->assertJsonCount(0, 'units');
 
-    expect(SalesOrderController::resolveLocationStock($centralOnly, $mainWarehouse->id))->toBe(10)
-        ->and(SalesOrderController::resolveLocationStock($centralOnly, $secondaryWarehouse->id))->toBe(0);
+    expect(SalesOrderController::resolveLocationStock($centralOnly, $mainWarehouse->id))->toBe(8)
+        ->and(SalesOrderController::resolveLocationStock($centralOnly, $secondaryWarehouse->id))->toBe(0)
+        ->and(SalesOrderController::resolveLocationStock($seededAtOther, $otherBranch->id))->toBe(5)
+        ->and(SalesOrderController::resolveLocationStock($seededAtOther, $mainWarehouse->id))->toBe(0);
 });
 
-it('returns the stock of the requested units at the selected location', function () {
-    actingAsSuperAdmin();
-
+it('returns the stock of the requested units at the logged-in branch', function () {
     $branch = Location::factory()->brandShop()->create(['name' => 'Branch X']);
     $other = Location::factory()->brandShop()->create(['name' => 'Branch Y']);
-    $stocked = Unit::factory()->create(['quantity' => 9]);
+    $admin = actingAsBranchAdmin($branch);
+
+    $stocked = Unit::factory()->create(['quantity' => 6]);
     $elsewhere = Unit::factory()->create(['quantity' => 9]);
 
-    stockAtLocation($stocked, 6, $branch->id);
-    stockAtLocation($elsewhere, 9, $other->id);
+    StockService::transferBetweenLocations($elsewhere, 9, $branch->id, $other->id);
 
-    $this->get(route('sales-orders.search-units', [
-        'location_id' => $branch->id,
+    $this->actingAs($admin)->get(route('sales-orders.search-units', [
         'unit_ids' => [$stocked->id, $elsewhere->id],
     ]))
         ->assertOk()
@@ -566,20 +625,22 @@ it('returns the stock of the requested units at the selected location', function
 });
 
 it('renders the product search field on the create and edit forms', function () {
-    actingAsSuperAdmin();
+    actingAsBranchAdmin();
 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $this->get(route('sales-orders.create'))
         ->assertOk()
         ->assertSee('Search product or scan barcode')
-        ->assertSee('searchUnits', false);
+        ->assertSee('Available Products')
+        ->assertSee('/search-units', false);
 
     $order = salesOrderWithItem($unit);
 
     $this->get(route('sales-orders.edit', $order))
         ->assertOk()
         ->assertSee('Search product or scan barcode')
-        ->assertSee('searchUnits', false);
+        ->assertSee('Available Products')
+        ->assertSee('/search-units', false);
 });
 
 it('filters sales orders by product name search, status, branch, and date range', function () {
@@ -649,4 +710,153 @@ it('credits branch cash till once on order confirmation and reverses the exact a
         ->assertOk()
         ->assertViewHas('totals', fn (array $totals): bool => $totals['cancelled'] === 1
             && $totals['grand_total'] === 0.0);
+});
+
+it('requires payment method and exact full amount when confirm_and_invoice is enabled on store', function () {
+    $branch = Location::factory()->brandShop()->create();
+    $manager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $branch->id]);
+    $manager->assignRole('Outlet Manager');
+    $manager->givePermissionTo('sales-orders.manage');
+
+    $customer = Customer::factory()->create();
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $branch->id);
+
+    $this->actingAs($manager);
+
+    $payload = [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'mobile_no' => $customer->mobile,
+        'tax_rate' => 0,
+        'note' => null,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 250, 'discount' => 0],
+        ],
+        'confirm_and_invoice' => '1',
+    ];
+
+    $this->post(route('sales-orders.store'), $payload)
+        ->assertSessionHasErrors('payment_method');
+
+    $this->post(route('sales-orders.store'), array_merge($payload, [
+        'payment_method' => 'cash',
+        'amount_received' => 100,
+    ]))->assertSessionHasErrors('amount_received');
+
+    expect(SalesOrder::count())->toBe(0)
+        ->and(SalesInvoice::count())->toBe(0);
+});
+
+it('creates a paid invoiced sales order and redirects straight to the posted invoice when confirm_and_invoice is confirmed', function () {
+    $branch = Location::factory()->brandShop()->create();
+    $manager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $branch->id]);
+    $manager->assignRole('Outlet Manager');
+    $manager->givePermissionTo('sales-orders.manage');
+
+    $customer = Customer::factory()->create();
+    $unit = Unit::factory()->create(['quantity' => 10]);
+    stockAtLocation($unit, 10, $branch->id);
+
+    $this->actingAs($manager);
+
+    $response = $this->post(route('sales-orders.store'), [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'mobile_no' => $customer->mobile,
+        'tax_rate' => 0,
+        'note' => null,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 250, 'discount' => 0],
+        ],
+        'confirm_and_invoice' => '1',
+        'payment_method' => 'cash',
+        'amount_received' => 500,
+    ]);
+
+    $order = SalesOrder::firstOrFail();
+    $invoice = SalesInvoice::firstOrFail();
+
+    $response->assertRedirect(route('sales-invoices.show', $invoice))
+        ->assertSessionHas('success');
+
+    expect($order->status->value)->toBe('invoiced')
+        ->and($order->payment_method)->toBe('cash')
+        ->and($order->paid_at)->not->toBeNull()
+        ->and((float) $order->grand_total)->toBe(500.0)
+        ->and($invoice->sales_order_id)->toBe($order->id)
+        ->and($invoice->location_id)->toBe($branch->id)
+        ->and($invoice->status->value)->toBe('posted')
+        ->and($invoice->payment_status->value)->toBe('paid')
+        ->and((float) $invoice->paid_amount)->toBe(500.0)
+        ->and(StockService::availableAt($unit, $branch->id))->toBe(8);
+});
+
+it('never offers central-pool opening stock to brand shops and lets every branch confirm orders for products listed as available there', function () {
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $realme = Location::factory()->brandShop()->create(['name' => 'Realme Store']);
+    $tecno = Location::factory()->brandShop()->create(['name' => 'Tecno Store']);
+
+    // Product added by Super Admin into the central pool (location_id = null).
+    actingAsSuperAdmin();
+    $centralOnly = Unit::factory()->create(['quantity' => 5]);
+
+    $realmeManager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $realme->id]);
+    $realmeManager->assignRole('Outlet Manager');
+    $realmeManager->givePermissionTo('sales-orders.manage');
+
+    $tecnoManager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $tecno->id]);
+    $tecnoManager->assignRole('Outlet Manager');
+    $tecnoManager->givePermissionTo('sales-orders.manage');
+
+    // Brand shops must see zero products before any transfer lands at their branch.
+    $this->actingAs($realmeManager)
+        ->getJson(route('sales-orders.available-products'))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    $this->actingAs($tecnoManager)
+        ->getJson(route('sales-orders.available-products'))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    expect(SalesOrderController::resolveLocationStock($centralOnly, $realme->id))->toBe(0)
+        ->and(SalesOrderController::resolveLocationStock($centralOnly, $warehouse->id))->toBe(5);
+
+    // Transfer 2 units to Realme Store.
+    StockService::transferBetweenLocations($centralOnly, 2, null, $realme->id);
+
+    // Now Realme Store sees 2 units available and Tecno Store still sees 0.
+    $this->actingAs($realmeManager)
+        ->getJson(route('sales-orders.available-products'))
+        ->assertOk()
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.id', (int) $centralOnly->id)
+        ->assertJsonPath('units.0.quantity', 2);
+
+    $this->actingAs($tecnoManager)
+        ->getJson(route('sales-orders.available-products'))
+        ->assertOk()
+        ->assertJsonCount(0, 'units');
+
+    // Confirming the listed quantity at Realme Store succeeds without insufficient stock.
+    $customer = Customer::factory()->create();
+    $this->actingAs($realmeManager)->post(route('sales-orders.store'), [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'mobile_no' => $customer->mobile,
+        'tax_rate' => 0,
+        'items' => [
+            ['unit_id' => $centralOnly->id, 'quantity' => 2, 'unit_price' => 300, 'discount' => 0],
+        ],
+        'confirm_and_invoice' => '1',
+        'payment_method' => 'cash',
+        'amount_received' => 600,
+    ])->assertRedirect();
+
+    expect(StockService::availableForLocation($centralOnly, $realme->id))->toBe(0)
+        ->and(StockService::availableForLocation($centralOnly, $warehouse->id))->toBe(3);
 });

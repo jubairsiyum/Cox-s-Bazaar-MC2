@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Models\Location;
+
 /**
  * Branding definitions for the warehouse and the five brand shops.
  * Used by ShopSeeder and as the fallback branding for template previews.
@@ -19,8 +21,8 @@ class ShopBranding
 
         return [
             [
-                'name' => 'Main Warehouse',
-                'code' => 'MAIN-WH',
+                'name' => Location::MAIN_WAREHOUSE_NAME,
+                'code' => 'WH01',
                 'type' => 'warehouse',
                 'logo' => 'cmc2-logo.jpeg',
                 'primary_color' => '#2B3A93',
@@ -43,7 +45,7 @@ class ShopBranding
             ],
             [
                 'name' => 'Realme Store',
-                'code' => 'REALME',
+                'code' => 'BS01',
                 'type' => 'brand_shop',
                 'logo' => 'images/branding/realme.svg',
                 'primary_color' => '#F2A900',
@@ -65,7 +67,7 @@ class ShopBranding
             ],
             [
                 'name' => 'Tecno Store',
-                'code' => 'TECNO',
+                'code' => 'BS02',
                 'type' => 'brand_shop',
                 'logo' => 'images/branding/tecno.svg',
                 'primary_color' => '#1F4FA3',
@@ -87,7 +89,7 @@ class ShopBranding
             ],
             [
                 'name' => 'OPPO Store',
-                'code' => 'OPPO',
+                'code' => 'BS03',
                 'type' => 'brand_shop',
                 'logo' => 'images/branding/oppo.svg',
                 'primary_color' => '#0B8A4B',
@@ -109,7 +111,7 @@ class ShopBranding
             ],
             [
                 'name' => 'S.A Mobile World',
-                'code' => 'SAMW',
+                'code' => 'BS04',
                 'type' => 'brand_shop',
                 'logo' => 'images/branding/sa-mobile-world.svg',
                 'primary_color' => '#7A1F2B',
@@ -130,7 +132,7 @@ class ShopBranding
             ],
             [
                 'name' => 'Bismillah Telecom',
-                'code' => 'BSMT',
+                'code' => 'BS05',
                 'type' => 'brand_shop',
                 'logo' => 'images/branding/bismillah-telecom.svg',
                 'primary_color' => '#0F766E',

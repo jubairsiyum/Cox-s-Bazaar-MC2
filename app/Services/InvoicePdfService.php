@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Helpers\NumberToWords;
+use App\Helpers\Money;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
 use App\Support\ShopBranding;
@@ -17,6 +17,31 @@ class InvoicePdfService
 {
     /** @var array<string, string> */
     private static array $fontCache = [];
+
+    /**
+     * Selectable invoice templates as key => label pairs (from config/invoice.php).
+     *
+     * @return array<string, string>
+     */
+    public static function templateOptions(): array
+    {
+        $options = [];
+
+        foreach (config('invoice.templates', []) as $key => $meta) {
+            $options[$key] = (string) ($meta['label'] ?? ucfirst($key));
+        }
+
+        return $options;
+    }
+
+    public static function templateLabel(?string $template): string
+    {
+        $options = self::templateOptions();
+        $default = (string) config('invoice.default_template', 'classic');
+        $key = (string) ($template ?: $default);
+
+        return $options[$key] ?? ($options[$default] ?? ucfirst($default));
+    }
 
     /**
      * Render an invoice to PDF bytes from its stored shop snapshot.
@@ -100,6 +125,24 @@ class InvoicePdfService
             ];
         }
 
+        $orderReference = null;
+        $rawNote = trim((string) ($invoice->note ?? ''));
+        $cleanNote = $rawNote;
+
+        if ($invoice->salesOrder !== null) {
+            $orderNo = (string) $invoice->salesOrder->order_no;
+            $autoLine = 'Generated from Sales Order '.$orderNo;
+            $orderReference = $autoLine;
+
+            if ($rawNote !== '') {
+                $filtered = array_filter(
+                    array_map('trim', preg_split('/\r\n|\r|\n/', $rawNote) ?: []),
+                    static fn (string $line): bool => $line !== '' && strcasecmp($line, $autoLine) !== 0
+                );
+                $cleanNote = implode("\n", $filtered);
+            }
+        }
+
         return $this->compose(
             snapshot: $this->snapshotOf($invoice),
             number: (string) $invoice->invoice_no,
@@ -119,8 +162,9 @@ class InvoicePdfService
                 'paid' => (float) $invoice->paid_amount,
                 'due' => (float) $invoice->due_amount,
             ],
-            note: $invoice->note,
+            note: $cleanNote !== '' ? $cleanNote : null,
             expectedDate: $invoice->salesOrder?->expected_date,
+            orderReference: $orderReference,
         );
     }
 
@@ -354,7 +398,7 @@ class InvoicePdfService
      * @param  array<string, float>  $totals
      * @return array<string, mixed>
      */
-    private function compose(array $snapshot, string $number, ?CarbonInterface $date, array $customer, array $lines, array $totals, ?string $note, ?CarbonInterface $expectedDate = null): array
+    private function compose(array $snapshot, string $number, ?CarbonInterface $date, array $customer, array $lines, array $totals, ?string $note, ?CarbonInterface $expectedDate = null, ?string $orderReference = null): array
     {
         return [
             'fonts' => $this->fonts(),
@@ -362,10 +406,11 @@ class InvoicePdfService
             'invoice_no' => $number,
             'date' => $date ?? now(),
             'expected_date' => $expectedDate,
+            'order_reference' => $orderReference,
             'customer' => $customer,
             'lines' => $lines,
             'totals' => $totals,
-            'in_words' => NumberToWords::taka($totals['total'] ?? 0),
+            'in_words' => Money::toWords($totals['total'] ?? 0),
             'note' => $note,
         ];
     }

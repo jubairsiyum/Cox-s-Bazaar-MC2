@@ -6,6 +6,7 @@ namespace App\Http\Requests\Location;
 
 use App\Enums\LocationType;
 use App\Models\Location;
+use App\Services\InvoicePdfService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -29,6 +30,18 @@ class StoreLocationRequest extends FormRequest
             'address' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:30'],
             'note' => ['nullable', 'string', 'max:1000'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'vat_no' => ['nullable', 'string', 'max:50'],
+            'invoice_prefix' => ['nullable', 'string', 'max:20', Rule::unique('locations', 'invoice_prefix')],
+            'invoice_template' => ['nullable', 'string', Rule::in(array_keys(InvoicePdfService::templateOptions()))],
+            'invoice_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+            'primary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'secondary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'invoice_tagline' => ['nullable', 'string', 'max:120'],
+            'invoice_sr_mobiles' => ['nullable', 'string', 'max:160'],
+            'footer_note' => ['nullable', 'string', 'max:500'],
+            'terms' => ['nullable', 'string', 'max:1000'],
+            'bank_info' => ['nullable', 'string', 'max:500'],
         ];
     }
 

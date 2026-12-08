@@ -62,6 +62,13 @@
                     <span class="size-1.5 rounded-full bg-brand-500"></span>
                     {{ number_format($totalLocations) }} {{ Str::plural('location', $totalLocations) }}
                 </span>
+                @if($currentBranch ?? null)
+                    <span class="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-surface px-3 py-1 text-xs font-semibold text-ink shadow-2xs">
+                        <span class="size-1.5 rounded-full bg-success animate-pulse"></span>
+                        <span class="text-muted">Active Branch:</span>
+                        <span class="text-brand-500 font-bold">{{ $currentBranch->name }}</span>
+                    </span>
+                @endif
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">Manage your branches (warehouses, brand shops, SR placements) used by stock transfers and outlet operations.</p>
         </div>
@@ -337,6 +344,7 @@
                         @php
                             $isWarehouse = $location->type === \App\Enums\LocationType::Warehouse;
                             $isBrandShop = $location->type === \App\Enums\LocationType::BrandShop;
+                            $isCurrentBranch = ($currentBranchId ?? null) !== null && (int) $location->id === (int) $currentBranchId;
                             $typeIcon = $isWarehouse ? 'warehouse' : ($isBrandShop ? 'store' : 'drivers');
                             $typeBadgeClass = $isWarehouse
                                 ? 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20'
@@ -347,7 +355,7 @@
 
                         <article x-show="matchesTypeFilter(@js($location->type->value), @js($location->status))"
                                  style="--item-i: {{ $loop->index }}"
-                                 class="group relative flex flex-col justify-between rounded-2xl border border-line bg-surface p-5 shadow-2xs transition-all duration-200 hover:border-brand-500/40 hover:shadow-card">
+                                 class="group relative flex flex-col justify-between rounded-2xl border p-5 transition-all duration-200 hover:border-brand-500/40 hover:shadow-card {{ $isCurrentBranch ? 'border-brand-500 bg-brand-500/5 ring-2 ring-brand-500/20 shadow-card' : 'border-line bg-surface shadow-2xs' }}">
 
                             <div>
                                 {{-- Card Top Row: Icon + Name + Code + Status --}}
@@ -361,11 +369,20 @@
                                                 <a href="{{ route('branches.show', $location) }}">{{ $location->name }}</a>
                                             </h3>
                                             <div class="flex items-center gap-2 mt-1 flex-wrap">
+                                                @if($isCurrentBranch)
+                                                    <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-2.5 py-0.5 text-[11px] font-bold text-on-brand shadow-2xs">
+                                                        <span class="size-1.5 rounded-full bg-on-brand animate-pulse"></span>
+                                                        <span>Current Branch</span>
+                                                    </span>
+                                                @endif
                                                 <span class="inline-flex items-center rounded-md bg-soft px-2 py-0.5 text-[11px] font-bold text-ink border border-line tabular-nums">
                                                     {{ $location->code ?: 'NO-CODE' }}
                                                 </span>
                                                 <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $typeBadgeClass }}">
                                                     {{ $location->type->label() }}
+                                                </span>
+                                                <span class="inline-flex items-center rounded-full bg-soft px-2 py-0.5 text-[10.5px] font-medium text-muted border border-line" title="Assigned Invoice Design">
+                                                    Invoice: {{ \App\Services\InvoicePdfService::templateLabel($location->invoice_template) }}
                                                 </span>
                                             </div>
                                         </div>
@@ -524,6 +541,7 @@
                         @php
                             $isWarehouse = $location->type === \App\Enums\LocationType::Warehouse;
                             $isBrandShop = $location->type === \App\Enums\LocationType::BrandShop;
+                            $isCurrentBranch = ($currentBranchId ?? null) !== null && (int) $location->id === (int) $currentBranchId;
                             $typeIcon = $isWarehouse ? 'warehouse' : ($isBrandShop ? 'store' : 'drivers');
                             $typeBadgeClass = $isWarehouse
                                 ? 'bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20'
@@ -531,14 +549,23 @@
                                     ? 'bg-warning/10 text-warning ring-1 ring-warning/20'
                                     : 'bg-success/10 text-success ring-1 ring-success/20');
                         @endphp
-                        <tr x-show="matchesTypeFilter(@js($location->type->value), @js($location->status))" class="hover:bg-soft/40 transition-colors duration-150 group">
+                        <tr x-show="matchesTypeFilter(@js($location->type->value), @js($location->status))"
+                            class="transition-colors duration-150 group {{ $isCurrentBranch ? 'bg-brand-500/5 hover:bg-brand-500/10' : 'hover:bg-soft/40' }}">
                             <td class="py-4 px-5 text-start">
                                 <div class="flex items-center gap-3">
                                     <div class="flex size-9 shrink-0 items-center justify-center rounded-xl {{ $typeBadgeClass }}">
                                         <x-icon :name="$typeIcon" class="size-4" />
                                     </div>
                                     <div>
-                                        <a href="{{ route('branches.show', $location) }}" class="block text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors">{{ $location->name }}</a>
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <a href="{{ route('branches.show', $location) }}" class="text-sm font-semibold text-ink group-hover:text-brand-500 transition-colors">{{ $location->name }}</a>
+                                            @if($isCurrentBranch)
+                                                <span class="inline-flex items-center gap-1 rounded-full bg-brand-500 px-2 py-0.5 text-[10px] font-bold text-on-brand">
+                                                    <span class="size-1.5 rounded-full bg-on-brand"></span>
+                                                    <span>Current Branch</span>
+                                                </span>
+                                            @endif
+                                        </div>
                                         @if($location->note)
                                             <span class="block text-xs text-muted max-w-xs truncate">{{ $location->note }}</span>
                                         @endif

@@ -31,15 +31,13 @@
                 <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">{{ $invoice->invoice_no }}</h1>
                 <x-status-badge :status="$invoice->status->value" :label="$invoice->status->label()" />
                 <x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" />
-                @if($invoice->salesOrder)
-                    <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
-                        From Order {{ $invoice->salesOrder->order_no }}
-                    </span>
-                @endif
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1">
                 {{ $invoice->invoice_date->format('d/m/Y h:i A') }} ({{ $invoice->invoice_date->diffForHumans() }}) · {{ $invoice->location?->name ?? '—' }} · Created by {{ $invoice->creator?->name ?? '—' }}
             </p>
+            @if($invoice->salesOrder)
+                <p class="text-xs text-muted mt-0.5">Generated from Sales Order {{ $invoice->salesOrder->order_no }}</p>
+            @endif
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
@@ -145,6 +143,19 @@
                 <div class="px-5 sm:px-6 py-4 border-t border-line">
                     <p class="text-xs font-semibold uppercase tracking-wider text-muted mb-1">Note</p>
                     <p class="text-sm text-ink">{{ $invoice->note }}</p>
+                </div>
+            @endif
+
+            @if($invoice->salesOrder)
+                <div class="px-5 sm:px-6 py-4 border-t border-line flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-muted mb-1">Source Order</p>
+                        <p class="text-sm text-ink">Generated from Sales Order <span class="font-bold tabular-nums">{{ $invoice->salesOrder->order_no }}</span></p>
+                    </div>
+                    @can('view', $invoice->salesOrder)
+                        <a href="{{ route('sales-orders.show', $invoice->salesOrder) }}"
+                           class="text-xs font-semibold text-brand-500 hover:underline">View Order</a>
+                    @endcan
                 </div>
             @endif
 
