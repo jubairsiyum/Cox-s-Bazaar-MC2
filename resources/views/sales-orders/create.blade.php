@@ -32,7 +32,7 @@
                 </span>
             </div>
             <p class="text-xs sm:text-sm text-muted mt-1.5 max-w-2xl leading-relaxed">
-                Capture the order with accurate business location stock. Payment confirmation will later issue stock and generate the settled sales invoice.
+                Capture the order against your branch stock. Payment confirmation will later issue stock and generate the settled sales invoice.
             </p>
         </div>
 
@@ -52,9 +52,9 @@
         @include('sales-orders._form', [
             'order' => $order ?? new \App\Models\SalesOrder,
             'customers' => $customers,
-            'locations' => $locations,
+            'branchLocation' => $branchLocation,
+            'branchName' => $branchName,
             'rows' => $rows,
-            'defaultLocationId' => $defaultLocationId ?? null,
             'cancelUrl' => route('sales-orders.index'),
         ])
     </form>

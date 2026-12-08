@@ -1,5 +1,7 @@
 import Alpine from "alpinejs";
 import persist from "@alpinejs/persist";
+import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
 import "./bootstrap";
 import initCharts from "./components/chart";
 import registerUi from "./ui";
@@ -12,6 +14,7 @@ import { initPageLoader } from "./page-loader";
 Alpine.plugin(persist);
 
 window.Alpine = Alpine;
+window.Swal = Swal;
 window.loadFlatpickr = async () => {
     const [{ default: flatpickr }] = await Promise.all([
         import("flatpickr"),

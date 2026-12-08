@@ -45,7 +45,16 @@
                     <x-icon :name="$typeIcon" class="size-3.5 mr-1" />
                     {{ $location->type->label() }}
                 </span>
+                @if(($currentBranchId ?? null) !== null && (int) $location->id === (int) $currentBranchId)
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-3 py-1 text-xs font-bold text-on-brand shadow-2xs">
+                        <span class="size-1.5 rounded-full bg-on-brand animate-pulse"></span>
+                        <span>Current Branch</span>
+                    </span>
+                @endif
                 <x-status-badge :status="$location->status" />
+                <span class="inline-flex items-center rounded-full bg-soft px-2.5 py-1 text-xs font-medium text-muted border border-line">
+                    Invoice: {{ \App\Services\InvoicePrintService::templateLabel($location->invoice_template) }}
+                </span>
             </div>
 
             <div class="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs sm:text-sm text-muted">

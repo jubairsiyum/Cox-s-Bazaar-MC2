@@ -24,12 +24,14 @@ beforeEach(function () {
  */
 function customerEntryPayload(Unit $unit, array $overrides = []): array
 {
+    // Orders are always booked against the logged-in user's branch, so the
+    // account that submits this payload must be assigned to a branch.
+    actingAsBranchAdmin();
+
     return array_merge([
         'order_date' => now()->format('Y-m-d\TH:i'),
-        'expected_date' => now()->addDays(3)->toDateString(),
         'customer_name' => 'New Walk-In Shop',
         'mobile_no' => '01711000555',
-        'location_id' => Location::factory()->create()->id,
         'tax_rate' => 0,
         'note' => null,
         'items' => [

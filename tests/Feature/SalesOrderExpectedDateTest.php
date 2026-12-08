@@ -17,7 +17,7 @@ beforeEach(function () {
 });
 
 it('saves a sales order without an expected date', function () {
-    actingAsSuperAdmin();
+    actingAsBranchAdmin();
 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $customer = Customer::factory()->create(['mobile' => '01711000777']);
@@ -28,7 +28,6 @@ it('saves a sales order without an expected date', function () {
         'customer_id' => $customer->id,
         'customer_name' => $customer->name,
         'mobile_no' => '01711000777',
-        'location_id' => Location::factory()->create()->id,
         'tax_rate' => 0,
         'note' => null,
         'items' => [
@@ -64,4 +63,80 @@ it('shows the expected date on the invoice print only when the order has one', f
     get(route('sales-invoices.print', $invoiceWithoutDate))
         ->assertOk()
         ->assertDontSee('Expected:');
+});
+
+it('prints the order reference in the document header instead of inside the product rows', function () {
+    actingAsSuperAdmin();
+
+    $location = Location::factory()->create();
+    $order = SalesOrder::factory()->create(['location_id' => $location->id]);
+    $invoice = SalesInvoice::factory()->create([
+        'sales_order_id' => $order->id,
+        'location_id' => $location->id,
+        'note' => 'Generated from Sales Order '.$order->order_no,
+    ]);
+
+    $response = get(route('sales-invoices.print', $invoice));
+
+    $response->assertOk()
+        ->assertSee('Generated from Sales Order')
+        ->assertSee($order->order_no);
+
+    // The order link is a confirmation line, not a description row: it must
+    // not be rendered as the order's note inside the item table.
+    expect($response->viewData('cleanNote'))->toBe('');
+});
+
+it('prints the order reference with every branch template', function (string $template) {
+    actingAsSuperAdmin();
+
+    $location = Location::factory()->create(['invoice_template' => $template]);
+    $order = SalesOrder::factory()->create(['location_id' => $location->id]);
+    $invoice = SalesInvoice::factory()->create([
+        'sales_order_id' => $order->id,
+        'location_id' => $location->id,
+        'note' => 'Generated from Sales Order '.$order->order_no,
+    ]);
+
+    $response = get(route('sales-invoices.print', $invoice));
+
+    $response->assertOk()
+        ->assertSee('Generated from Sales Order')
+        ->assertSee($order->order_no);
+
+    expect($response->viewData('cleanNote'))->toBe('');
+})->with(['custom', 'cmc2_warehouse', 'tecno_store', 'realme_store', 'oppo_brandshop', 'default']);
+
+it('shows the order reference in its own card on the invoice page', function () {
+    actingAsSuperAdmin();
+
+    $location = Location::factory()->create();
+    $order = SalesOrder::factory()->create(['location_id' => $location->id]);
+    $invoice = SalesInvoice::factory()->create([
+        'sales_order_id' => $order->id,
+        'location_id' => $location->id,
+        'note' => 'Generated from Sales Order '.$order->order_no,
+    ]);
+
+    get(route('sales-invoices.show', $invoice))
+        ->assertOk()
+        ->assertSee('Source Order')
+        ->assertSee('Generated from Sales Order')
+        ->assertSee($order->order_no);
+});
+
+it('keeps a real invoice note alongside the order reference', function () {
+    actingAsSuperAdmin();
+
+    $location = Location::factory()->create();
+    $order = SalesOrder::factory()->create(['location_id' => $location->id]);
+    $invoice = SalesInvoice::factory()->create([
+        'sales_order_id' => $order->id,
+        'location_id' => $location->id,
+        'note' => 'Generated from Sales Order '.$order->order_no."\nWarranty card handed over.",
+    ]);
+
+    $response = get(route('sales-invoices.print', $invoice))->assertOk();
+
+    expect($response->viewData('cleanNote'))->toBe('Warranty card handed over.');
 });

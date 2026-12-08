@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 use App\Models\Location;
 use App\Models\User;
+use App\Services\DayClosingService;
+use Database\Seeders\BranchSeeder;
+use Database\Seeders\DemoUsersSeeder;
+use Database\Seeders\LocationSeeder;
 use Database\Seeders\RolesAndPermissionsSeeder;
+use Database\Seeders\SettingsSeeder;
 
 beforeEach(function () {
     $this->seed(RolesAndPermissionsSeeder::class);
@@ -133,4 +138,84 @@ it('denies access without the branches.manage permission', function () {
     $user->assignRole('Sales Staff');
 
     $this->actingAs($user)->get(route('branches.index'))->assertForbidden();
+});
+
+it('seeds the six client branches and links outlet managers to updated branch names', function () {
+    $this->seed([
+        SettingsSeeder::class,
+        BranchSeeder::class,
+        LocationSeeder::class,
+        DemoUsersSeeder::class,
+    ]);
+
+    $expectedBranches = [
+        "Cox's Bazar Mobile Center -2 (Main Warehouse)",
+        'Realme Store',
+        'Tecno Store',
+        'OPPO Store',
+        'S.A Mobile World',
+        'Bismillah Telecom',
+    ];
+
+    expect(Location::query()->pluck('name')->all())->toEqualCanonicalizing($expectedBranches)
+        ->and(Location::mainWarehouse()?->name)->toBe("Cox's Bazar Mobile Center -2 (Main Warehouse)");
+
+    $compliance = DayClosingService::getTodayBranchCompliance();
+    expect($compliance['total_branches'])->toBe(5)
+        ->and(collect($compliance['branches'])->pluck('name')->all())->not->toContain("Cox's Bazar Mobile Center -2 (Main Warehouse)");
+
+    $outletExpectations = [
+        'outletmanager1@cberp.local' => 'Realme Store',
+        'outletmanager2@cberp.local' => 'Tecno Store',
+        'outletmanager4@cberp.local' => 'OPPO Store',
+        'outletmanager3@cberp.local' => 'S.A Mobile World',
+        'outletmanager5@cberp.local' => 'Bismillah Telecom',
+    ];
+
+    foreach ($outletExpectations as $email => $branchName) {
+        $outletManager = User::query()->where('email', $email)->firstOrFail();
+
+        expect($outletManager->branch?->name)->toBe($branchName);
+
+        $this->actingAs($outletManager)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee($branchName);
+
+        $this->actingAs($outletManager)
+            ->get(route('profile.edit'))
+            ->assertOk()
+            ->assertSee($branchName);
+
+        $this->actingAs($outletManager)
+            ->get(route('pos.index'))
+            ->assertOk()
+            ->assertSee($branchName);
+    }
+
+    $demoManager = User::query()->where('email', 'manager@cberp.local')->firstOrFail();
+    expect($demoManager->branch?->name)->toBe('Realme Store');
+
+    $this->actingAs($demoManager)
+        ->get(route('branches.show', $demoManager->branch))
+        ->assertOk()
+        ->assertSee('Realme Store')
+        ->assertSee('Current Branch');
+
+    actingAsSuperAdmin();
+
+    $this->get(route('branches.index'))
+        ->assertOk()
+        ->assertSee('Current Branch')
+        ->assertSee('Active Branch:');
+
+    foreach (['branches.index', 'stocks.index', 'sales-invoices.index', 'day-closings.index'] as $routeName) {
+        $response = $this->get(route($routeName))->assertOk();
+        foreach ($expectedBranches as $name) {
+            if ($routeName === 'day-closings.index' && $name === Location::MAIN_WAREHOUSE_NAME) {
+                continue;
+            }
+            $response->assertSee($name);
+        }
+    }
 });

@@ -117,7 +117,7 @@ class UpdateStockTransferRequest extends FormRequest
                 return;
             }
 
-            $available = StockService::availableAt($unitId, $location->id);
+            $available = StockService::availableForLocation($unitId, $location->id);
 
             if ((int) $value > $available) {
                 $fail(StockTransferService::availabilityMessage($available, $location->name));

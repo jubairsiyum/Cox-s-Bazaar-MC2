@@ -92,7 +92,7 @@ class StockTransferService
         $errors = [];
 
         foreach ($items as $index => $item) {
-            $available = StockService::availableAt((int) $item['unit_id'], $fromLocationId);
+            $available = StockService::availableForLocation((int) $item['unit_id'], $fromLocationId);
 
             if ((int) $item['quantity'] > $available) {
                 $errors["items.{$index}.quantity"] = self::availabilityMessage($available, $locationName);

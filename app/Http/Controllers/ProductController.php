@@ -93,7 +93,7 @@ class ProductController extends Controller
         }
 
         $branchId = BranchScope::locationId($user);
-        $quantitiesByUnit = $branchId === null ? [] : StockService::quantitiesByUnitAt($branchId);
+        $quantitiesByUnit = $branchId === null ? [] : StockService::availableQuantitiesByUnitAt($branchId);
 
         // Unassigned users see no operational data at all.
         $unitProductIds = $quantitiesByUnit === []
@@ -293,7 +293,7 @@ class ProductController extends Controller
         $stockQuantity = match (true) {
             ! $isBranchScoped => (int) ($stockRow?->quantity ?? 0),
             $branchId === null || $stockRow === null => 0,
-            default => StockService::quantityAt($stockRow, $branchId),
+            default => StockService::availableForLocation($stockRow, $branchId),
         };
 
         abort_if($isBranchScoped && $stockQuantity < 1, 403, 'This product is not in stock at your branch.');

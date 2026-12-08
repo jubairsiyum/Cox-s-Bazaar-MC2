@@ -28,6 +28,7 @@ use App\Services\AuditService;
 use App\Services\CustomerCollectionService;
 use App\Services\DsrNotifier;
 use App\Services\DsrOperationsService;
+use App\Services\InvoicePrintService;
 use App\Services\MoneyMath;
 use App\Services\NumberingService;
 use App\Services\SalesInvoiceService;
@@ -380,17 +381,20 @@ class DsrController extends Controller
         $this->authorizeRepresentativeInvoice($dsr, $salesInvoice);
 
         $salesInvoice->load([
-            'items.unit',
+            'items.unit.product',
             'customer',
             'location',
             'branch',
             'creator',
         ]);
 
-        return view('sales-invoices.print', [
-            'invoice' => $salesInvoice,
-            'backUrl' => route('dsrs.invoices.show', [$dsr, $salesInvoice]),
-        ]);
+        $resolved = InvoicePrintService::resolve(
+            $salesInvoice,
+            $request->string('paper')->toString(),
+            route('dsrs.invoices.show', [$dsr, $salesInvoice])
+        );
+
+        return view($resolved['view'], $resolved['data']);
     }
 
     private function authorizeRepresentativeInvoice(DsrProfile $dsr, SalesInvoice $salesInvoice): void

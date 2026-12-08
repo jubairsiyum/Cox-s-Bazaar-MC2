@@ -45,7 +45,8 @@
         @include('sales-orders._form', [
             'order' => $order,
             'customers' => $customers,
-            'locations' => $locations,
+            'branchLocation' => $branchLocation,
+            'branchName' => $branchName,
             'rows' => $rows,
             'cancelUrl' => route('sales-orders.show', $order),
         ])

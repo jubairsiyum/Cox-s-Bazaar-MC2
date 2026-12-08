@@ -94,7 +94,7 @@ class BranchProfileData
     private function stockRows(): Collection
     {
         $quantities = array_filter(
-            StockService::quantitiesByUnitAt($this->location->id),
+            StockService::availableQuantitiesByUnitAt($this->location->id),
             fn (int $quantity): bool => $quantity > 0
         );
 

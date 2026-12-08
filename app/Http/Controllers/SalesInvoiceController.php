@@ -18,6 +18,7 @@ use App\Models\SalesOrder;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\DsrOperationsService;
+use App\Services\InvoicePrintService;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
@@ -220,17 +221,17 @@ class SalesInvoiceController extends Controller
     }
 
     /**
-     * Show the printable invoice document.
+     * Show the printable invoice document using the branch's assigned template.
      */
-    public function print(SalesInvoice $salesInvoice): View
+    public function print(Request $request, SalesInvoice $salesInvoice): View
     {
         $this->authorize('view', $salesInvoice);
 
-        $salesInvoice->load(['items.unit', 'customer', 'location', 'branch', 'creator']);
+        $salesInvoice->load(['items.unit.product', 'customer', 'location', 'branch', 'creator']);
 
-        return view('sales-invoices.print', [
-            'invoice' => $salesInvoice,
-        ]);
+        $resolved = InvoicePrintService::resolve($salesInvoice, $request->string('paper')->toString());
+
+        return view($resolved['view'], $resolved['data']);
     }
 
     /**

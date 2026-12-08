@@ -12,6 +12,7 @@ use App\Models\StockMovement;
 use App\Models\Unit;
 use App\Services\BranchScope;
 use App\Services\LocationScope;
+use App\Services\StockService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -82,7 +83,13 @@ class StockController extends Controller
                 $base->joinSub(
                     StockMovement::query()
                         ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) as quantity')
-                        ->where('location_id', $branchId)
+                        ->where(function (Builder $query) use ($branchId): void {
+                            $query->where('location_id', $branchId)
+                                ->when(
+                                    StockService::holdsCentralPool($branchId),
+                                    fn (Builder $central) => $central->orWhereNull('location_id')
+                                );
+                        })
                         ->groupBy('unit_id'),
                     'branch_stock',
                     fn ($join) => $join->on('branch_stock.unit_id', '=', 'units.id')
@@ -214,8 +221,20 @@ class StockController extends Controller
         return StockMovement::query()
             ->with(['unit.product', 'location'])
             ->whereIn('unit_id', (clone $stockQuery)->select('units.id'))
-            ->when($locationFilter !== null, fn ($q) => $q->where('location_id', $locationFilter))
-            ->when($branchLocationIds !== null, fn ($q) => $q->whereIn('location_id', $branchLocationIds))
+            ->when($locationFilter !== null, fn ($q) => $q->where(function (Builder $query) use ($locationFilter): void {
+                $query->where('location_id', $locationFilter)
+                    ->when(
+                        StockService::holdsCentralPool($locationFilter),
+                        fn (Builder $central) => $central->orWhereNull('location_id')
+                    );
+            }))
+            ->when($branchLocationIds !== null, fn ($q) => $q->where(function (Builder $query) use ($branchLocationIds): void {
+                $query->whereIn('location_id', $branchLocationIds)
+                    ->when(
+                        collect($branchLocationIds)->contains(fn (int $id): bool => StockService::holdsCentralPool($id)),
+                        fn (Builder $central) => $central->orWhereNull('location_id')
+                    );
+            }))
             ->latest('id')
             ->limit(15)
             ->get();

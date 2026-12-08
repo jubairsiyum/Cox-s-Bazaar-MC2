@@ -16,6 +16,8 @@ class Location extends Model
 {
     use HasFactory, SoftDeletes;
 
+    public const MAIN_WAREHOUSE_NAME = "Cox's Bazar Mobile Center -2 (Main Warehouse)";
+
     protected $fillable = [
         'name',
         'code',
@@ -25,6 +27,9 @@ class Location extends Model
         'address',
         'phone',
         'note',
+        'invoice_template',
+        'invoice_logo',
+        'invoice_settings',
         'created_by',
     ];
 
@@ -32,6 +37,7 @@ class Location extends Model
     {
         return [
             'type' => LocationType::class,
+            'invoice_settings' => 'array',
         ];
     }
 
@@ -97,17 +103,28 @@ class Location extends Model
     /**
      * The default branch a product is assigned to: the Main Warehouse.
      *
-     * Resolved robustly in order — the location named "Main Warehouse",
-     * then the first warehouse-type location, then the first active location —
-     * so a product is never left unassigned when a warehouse is missing.
+     * Resolved robustly in order — the primary Main Warehouse by name or WH01
+     * code, then legacy "Main Warehouse", then the first warehouse-type
+     * location, then the first active location — so a product is never left
+     * unassigned when a warehouse is missing.
      */
     public static function mainWarehouse(): ?Location
     {
         return static::query()
-            ->where('name', 'Main Warehouse')
+            ->where('name', self::MAIN_WAREHOUSE_NAME)
             ->active()
             ->oldest('id')
             ->first()
+            ?? static::query()
+                ->where('name', 'Main Warehouse')
+                ->active()
+                ->oldest('id')
+                ->first()
+            ?? static::query()
+                ->where('code', 'WH01')
+                ->active()
+                ->oldest('id')
+                ->first()
             ?? static::query()
                 ->where('type', LocationType::Warehouse->value)
                 ->active()

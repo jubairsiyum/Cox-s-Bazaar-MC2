@@ -1,23 +1,33 @@
 @php
     $isEdit = $order->exists;
     $dateValue = old('order_date', $isEdit ? $order->order_date->format('Y-m-d\TH:i') : now()->format('Y-m-d\TH:i'));
-    $expectedValue = old('expected_date', $isEdit ? ($order->expected_date?->format('Y-m-d') ?? '') : '');
     $taxRateValue = old('tax_rate', $isEdit ? $order->tax_rate : 0);
-    $selectedLocationId = (int) old('location_id', $defaultLocationId ?? ($isEdit ? $order->location_id : 0));
+    $branchLocation = $branchLocation ?? null;
+    $branchName = $branchName ?? ($branchLocation?->name ?? 'No branch assigned');
+    $hasBranch = $branchLocation !== null;
     $customerDirectory = $customers
         ->map(fn ($customer) => ['id' => (int) $customer->id, 'name' => $customer->name, 'mobile' => $customer->mobile, 'tel_no' => $customer->tel_no, 'email' => $customer->email])
         ->values()
         ->all();
+    $paymentMethodOptions = \App\Enums\PaymentMethod::options();
 @endphp
 
 <div x-data="orderForm({
         rows: @js($rows),
         taxRate: @js((float) $taxRateValue),
-        initialLocationId: @js($selectedLocationId),
-        locationsMap: @js($locations->pluck('name', 'id'))
+        branchName: @js($branchName),
+        hasBranch: @js($hasBranch),
+        isEditOrder: @js($isEdit),
+        paymentMethods: @js($paymentMethodOptions),
+        oldPaymentMethod: @js(old('payment_method', '')),
+        oldAmountReceived: @js(old('amount_received', ''))
     })"
     x-init="init()"
     class="space-y-6">
+
+    <input type="hidden" name="confirm_and_invoice" :value="confirmAndInvoice ? '1' : '0'">
+    <input type="hidden" name="payment_method" :value="paymentMethod">
+    <input type="hidden" name="amount_received" :value="amountReceived">
 
     {{-- Error Banner --}}
     @if ($errors->any())
@@ -44,7 +54,7 @@
         {{-- Left Column (8 cols): Order Information + Products Table --}}
         <div class="lg:col-span-8 space-y-6">
 
-            {{-- Card 1: Order Information & Location Context --}}
+            {{-- Card 1: Order Information --}}
             <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card transition-all">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 mb-5 border-b border-line">
                     <div class="flex items-center gap-3">
@@ -53,17 +63,25 @@
                         </div>
                         <div>
                             <h2 class="text-base sm:text-lg font-bold text-ink">Order Information</h2>
-                            <p class="text-xs text-muted">Customer details, delivery timeline, and fulfillment location.</p>
+                            <p class="text-xs text-muted">Customer details and order date.</p>
                         </div>
                     </div>
 
-                    {{-- Dynamic Location Badge indicator --}}
-                    <div x-show="locationId" x-cloak class="inline-flex items-center gap-2 rounded-2xl bg-soft border border-line px-3 py-1.5 text-xs">
-                        <span class="size-2 rounded-full bg-success animate-pulse"></span>
-                        <span class="text-muted">Stock scoped to:</span>
-                        <span class="font-bold text-ink" x-text="locationName"></span>
+                    {{-- Branch the order is booked against --}}
+                    <div class="inline-flex items-center gap-2 rounded-2xl px-3 py-1.5 text-xs border"
+                         :class="hasBranch ? 'bg-soft border-line' : 'bg-danger/10 border-danger/30'">
+                        <span class="size-2 rounded-full" :class="hasBranch ? 'bg-success animate-pulse' : 'bg-danger'"></span>
+                        <span class="text-muted">Branch:</span>
+                        <span class="font-bold" :class="hasBranch ? 'text-ink' : 'text-danger'" x-text="branchName"></span>
                     </div>
                 </div>
+
+                @unless($hasBranch)
+                    <div class="mb-5 rounded-2xl border border-danger/30 bg-danger/10 p-4 text-xs">
+                        <p class="font-bold text-danger">No branch is assigned to your account.</p>
+                        <p class="mt-1 text-danger/90">Sales orders are booked against your own branch. Ask an administrator to assign you to a branch before creating orders.</p>
+                    </div>
+                @endunless
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     
@@ -129,34 +147,6 @@
                         @enderror
                     </div>
 
-                    {{-- Business Location --}}
-                    <div>
-                        <div class="flex items-center justify-between mb-1.5">
-                            <label for="location_id" class="block text-xs font-semibold uppercase tracking-wider text-ink">
-                                Business Location<span class="text-danger">*</span>
-                            </label>
-                            <span class="text-[11px] font-medium text-brand-500">Determines Stock</span>
-                        </div>
-                        <div class="relative">
-                            <select id="location_id" name="location_id" required
-                                    x-model="locationId"
-                                    @change="onLocationChange($event)"
-                                    class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink font-medium shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('location_id') border-danger @enderror">
-                                <option value="">— Please Select Business Location —</option>
-                                @foreach($locations as $location)
-                                    <option value="{{ $location->id }}" @selected((int) old('location_id', $defaultLocationId ?? ($isEdit ? $order->location_id : 0)) === $location->id)>
-                                        {{ $location->name }}
-                                    </option>
-                                @endforeach
-                            </select>
-                            <x-icon name="warehouse" class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                        </div>
-                        <p class="mt-1.5 text-xs text-muted">Product stock is strictly scoped to this selected branch/outlet.</p>
-                        @error('location_id')
-                            <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
-                        @enderror
-                    </div>
-
                     {{-- Order Date --}}
                     <div>
                         <label for="order_date" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
@@ -165,18 +155,6 @@
                         <input type="datetime-local" id="order_date" name="order_date" value="{{ $dateValue }}" required
                                class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('order_date') border-danger @enderror">
                         @error('order_date')
-                            <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
-                        @enderror
-                    </div>
-
-                    {{-- Expected Delivery Date --}}
-                    <div>
-                        <label for="expected_date" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                            Expected Delivery Date
-                        </label>
-                        <input type="date" id="expected_date" name="expected_date" value="{{ $expectedValue }}"
-                               class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('expected_date') border-danger @enderror">
-                        @error('expected_date')
                             <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                         @enderror
                     </div>
@@ -226,7 +204,7 @@
                             </div>
                             <div>
                                 <h3 class="text-base sm:text-lg font-bold text-ink">Products &amp; Line Items</h3>
-                                <p class="text-xs text-muted">Search products by name or barcode to add them with current stock limits.</p>
+                                <p class="text-xs text-muted">Pick from the products available at your branch, or search by name / scan a barcode.</p>
                             </div>
                         </div>
 
@@ -237,106 +215,104 @@
                         </div>
                     </div>
 
-                    {{-- Search Input with Dropdown --}}
+                    {{-- Search Input --}}
                     <div class="relative">
-                        <div class="relative">
-                            <input type="text"
-                                   x-ref="searchInput"
-                                   x-model="searchQuery"
-                                   @focus="searchUnits()"
-                                   @input.debounce.250ms="searchUnits()"
-                                   @keydown.enter.prevent="searchUnits()"
-                                   @keydown.escape="results = []"
-                                   placeholder="Search product or scan barcode..."
-                                   :placeholder="locationId ? 'Search product or scan barcode...' : '⚠️ Please select a Business Location above first...'"
-                                   :disabled="!locationId"
-                                   class="w-full rounded-2xl border border-line bg-surface px-4 py-3 pl-11 pr-24 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 disabled:bg-soft disabled:cursor-not-allowed transition-all">
-                            
-                            {{-- Search / Spinner Icon --}}
-                            <div class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">
-                                <template x-if="!isSearching">
-                                    <x-icon name="search" class="size-4.5" />
-                                </template>
-                                <template x-if="isSearching">
-                                    <svg class="animate-spin size-4.5 text-brand-500" viewBox="0 0 24 24" fill="none">
-                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-                                    </svg>
-                                </template>
-                            </div>
+                        <input type="text"
+                               x-ref="searchInput"
+                               x-model="searchQuery"
+                               @input.debounce.250ms="onSearchInput()"
+                               @keydown.enter.prevent="onSearchEnter()"
+                               @keydown.escape="searchQuery = ''"
+                               placeholder="Search product or scan barcode..."
+                               :placeholder="hasBranch ? 'Search product or scan barcode...' : '⚠️ No branch assigned to your account...'"
+                               :disabled="!hasBranch"
+                               class="w-full rounded-2xl border border-line bg-surface px-4 py-3 pl-11 pr-28 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 disabled:bg-soft disabled:cursor-not-allowed transition-all">
 
-                            {{-- Right Action Buttons in Search --}}
-                            <div class="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-                                <button type="button" x-show="searchQuery.length > 0" @click="searchQuery = ''; results = []"
-                                        class="p-1 rounded-lg text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer" title="Clear">
-                                    <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                                </button>
-                                <span class="hidden sm:inline-flex items-center rounded-lg border border-line bg-soft px-2 py-0.5 text-[11px] font-semibold text-muted">
-                                    Barcode / Text
-                                </span>
+                        {{-- Search / Spinner Icon --}}
+                        <div class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">
+                            <template x-if="!isSearching">
+                                <x-icon name="search" class="size-4.5" />
+                            </template>
+                            <template x-if="isSearching">
+                                <svg class="animate-spin size-4.5 text-brand-500" viewBox="0 0 24 24" fill="none">
+                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                                </svg>
+                            </template>
+                        </div>
+
+                        {{-- Right Action Buttons in Search --}}
+                        <div class="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                            <button type="button" x-show="searchQuery.length > 0" @click="searchQuery = ''; onSearchInput()"
+                                    class="p-1 rounded-lg text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer" title="Clear">
+                                <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                            </button>
+                            <span class="hidden sm:inline-flex items-center rounded-lg border border-line bg-soft px-2 py-0.5 text-[11px] font-semibold text-muted">
+                                Barcode / Text
+                            </span>
+                        </div>
+                    </div>
+
+                    {{-- Available Products at this branch (always listed, filtered while typing) --}}
+                    <div x-show="hasBranch" x-cloak class="space-y-2.5">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <span class="font-semibold uppercase tracking-wider text-ink">
+                                Available Products <span class="text-muted normal-case tracking-normal">at <span x-text="branchName"></span></span>
+                            </span>
+                            <span class="text-muted tabular-nums">
+                                <span x-text="filteredUnits.length"></span>
+                                <template x-if="searchQuery.trim() !== ''"><span> match(es)</span></template>
+                            </span>
+                        </div>
+
+                        {{-- Catalogue: scrollable list of what this branch can sell --}}
+                        <div x-show="filteredUnits.length > 0"
+                             class="max-h-64 overflow-y-auto rounded-2xl border border-line bg-surface shadow-2xs divide-y divide-line/60">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
+                                <template x-for="unit in filteredUnits" :key="unit.id">
+                                    <div class="flex items-center justify-between gap-3 p-3 hover:bg-soft transition-colors border-line/60 sm:border-b"
+                                         :class="{'opacity-60': unit.stock <= 0}">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex items-center gap-2 flex-wrap">
+                                                <span class="text-sm font-bold text-ink truncate" x-text="unit.display_name"></span>
+                                                <template x-if="unit.barcode">
+                                                    <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line" x-text="unit.barcode"></span>
+                                                </template>
+                                            </div>
+                                            <div class="mt-1 flex items-center gap-2 flex-wrap text-xs">
+                                                <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-bold text-success ring-1 ring-success/20"
+                                                      :class="unit.stock <= 5 ? 'bg-warning/10 text-warning ring-warning/20' : ''">
+                                                    <span class="size-1.5 rounded-full" :class="unit.stock <= 5 ? 'bg-warning' : 'bg-success'"></span>
+                                                    <span x-text="'In Stock: ' + unit.stock + ' ' + unit.unit"></span>
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex items-center gap-2.5 shrink-0">
+                                            <button type="button"
+                                                    @click="addRow(unit)"
+                                                    :disabled="unit.stock <= 0"
+                                                    class="btn-scale inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                                    :class="unit.stock > 0 ? 'bg-brand-500 hover:bg-brand-600 text-on-brand' : 'bg-soft text-muted cursor-not-allowed border border-line'">
+                                                <x-icon name="plus" class="size-3.5" />
+                                                <span x-text="unit.stock > 0 ? 'Add' : 'Unavailable'"></span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </template>
                             </div>
                         </div>
 
-                        {{-- Search Results Dropdown --}}
-                        <div x-show="results.length > 0" x-cloak
-                             @click.outside="results = []"
-                             class="absolute z-30 mt-2 w-full max-h-80 overflow-y-auto rounded-2xl border border-line bg-surface p-2 shadow-2xl divide-y divide-line/60">
-                            <template x-for="unit in results" :key="unit.id">
-                                <div class="flex items-center justify-between gap-3 p-3 rounded-xl hover:bg-soft transition-colors"
-                                     :class="{'opacity-50 cursor-not-allowed': unit.stock <= 0}">
-                                    
-                                    {{-- Left: Product info --}}
-                                    <div class="min-w-0 flex-1">
-                                        <div class="flex items-center gap-2 flex-wrap">
-                                            <span class="text-sm font-bold text-ink" x-text="unit.display_name"></span>
-                                            <template x-if="unit.barcode">
-                                                <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line" x-text="unit.barcode"></span>
-                                            </template>
-                                        </div>
-                                        
-                                        <div class="mt-1 flex items-center gap-2 flex-wrap text-xs">
-                                            <span class="text-muted" x-text="'Unit: ' + unit.unit"></span>
-                                            <span class="text-muted/60">•</span>
-                                            
-                                            {{-- Stock Badge in Dropdown --}}
-                                            <template x-if="unit.stock > 5">
-                                                <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-bold text-success ring-1 ring-success/20">
-                                                    <span class="size-1.5 rounded-full bg-success"></span>
-                                                    <span x-text="'In Stock: ' + unit.stock + ' ' + unit.unit"></span>
-                                                </span>
-                                            </template>
-                                            <template x-if="unit.stock > 0 && unit.stock <= 5">
-                                                <span class="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-bold text-warning ring-1 ring-warning/20">
-                                                    <span class="size-1.5 rounded-full bg-warning"></span>
-                                                    <span x-text="'Low Stock: ' + unit.stock + ' ' + unit.unit"></span>
-                                                </span>
-                                            </template>
-                                            <template x-if="unit.stock <= 0">
-                                                <span class="inline-flex items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-[11px] font-bold text-danger ring-1 ring-danger/20">
-                                                    <span class="size-1.5 rounded-full bg-danger"></span>
-                                                    <span>Out of Stock (0)</span>
-                                                </span>
-                                            </template>
-                                        </div>
-                                    </div>
-
-                                    {{-- Right: Price & Add button --}}
-                                    <div class="flex items-center gap-3 shrink-0">
-                                        <div class="text-right">
-                                            <span class="text-xs text-muted block">Sale Price</span>
-                                            <span class="text-sm font-extrabold text-ink tabular-nums" x-text="formatMoney(unit.sale_price)"></span>
-                                        </div>
-                                        
-                                        <button type="button"
-                                                @click="addRow(unit)"
-                                                :disabled="unit.stock <= 0"
-                                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                                :class="unit.stock > 0 ? 'bg-brand-500 hover:bg-brand-600 text-on-brand' : 'bg-soft text-muted cursor-not-allowed border border-line'">
-                                            <x-icon name="plus" class="size-3.5" />
-                                            <span x-text="unit.stock > 0 ? 'Add' : 'Unavailable'"></span>
-                                        </button>
-                                    </div>
-                                </div>
+                        {{-- Empty states --}}
+                        <div x-show="filteredUnits.length === 0" class="rounded-2xl border border-dashed border-line bg-canvas/20 px-4 py-6 text-center text-xs text-muted">
+                            <template x-if="!isCatalogueLoaded">
+                                <span>Loading available products…</span>
+                            </template>
+                            <template x-if="isCatalogueLoaded && catalogue.length === 0">
+                                <span>No products are available at your branch yet.</span>
+                            </template>
+                            <template x-if="isCatalogueLoaded && catalogue.length > 0">
+                                <span>No product matches “<span class="font-bold text-ink" x-text="searchQuery"></span>”.</span>
                             </template>
                         </div>
                     </div>
@@ -496,7 +472,7 @@
                         <div class="min-w-0 flex-1">
                             <h5 class="text-sm font-bold text-danger">Stock Limit Exceeded!</h5>
                             <p class="text-xs text-danger/90 mt-0.5">
-                                One or more items in this order exceed the available stock at <span class="font-bold underline" x-text="locationName"></span>. 
+                                One or more items in this order exceed the available stock at <span class="font-bold underline" x-text="branchName"></span>. 
                                 Please reduce the requested quantities to the available limits before submitting.
                             </p>
                         </div>
@@ -583,7 +559,11 @@
                         <span>Fulfillment Policy</span>
                     </div>
                     <p class="leading-relaxed">
-                        Sales orders start as <strong>Draft</strong>. Stock is issued and the settled invoice is generated once payment is confirmed.
+                        @if($isEdit)
+                            Changes update this draft order. Stock is issued only once full payment is confirmed.
+                        @else
+                            Review items and confirm full payment in the popup to complete the sale and generate the settled invoice immediately.
+                        @endif
                     </p>
                 </div>
 
@@ -699,20 +679,41 @@ function orderForm(state) {
             discount: parseFloat(r.discount) || 0
         })),
         taxRate: parseFloat(state.taxRate) || 0,
-        locationId: state.initialLocationId || '',
-        locationsMap: state.locationsMap || {},
+        branchName: state.branchName || 'No branch assigned',
+        hasBranch: !!state.hasBranch,
+        isEditOrder: !!state.isEditOrder,
+        paymentMethods: state.paymentMethods || {},
+        confirmAndInvoice: false,
+        paymentMethod: state.oldPaymentMethod || '',
+        amountReceived: state.oldAmountReceived || '',
         searchQuery: '',
-        results: [],
+        catalogue: [],
+        isCatalogueLoaded: false,
         isSearching: false,
+        barcodeUnit: null,
 
         init() {
-            if (this.locationId) {
+            if (this.hasBranch) {
+                this.loadCatalogue();
                 this.syncStockForCurrentRows();
             }
         },
 
-        get locationName() {
-            return this.locationsMap[this.locationId] || 'Selected Location';
+        get filteredUnits() {
+            const term = this.searchQuery.trim().toLowerCase();
+            const list = this.catalogue.filter(unit => {
+                if (term === '') return true;
+                return String(unit.display_name || '').toLowerCase().includes(term)
+                    || String(unit.barcode || '').toLowerCase().includes(term);
+            });
+
+            // A scanned/typed barcode that is not part of the loaded catalogue
+            // still appears, so scanning any sellable product always works.
+            if (this.barcodeUnit && !list.some(unit => unit.id === this.barcodeUnit.id)) {
+                list.unshift(this.barcodeUnit);
+            }
+
+            return list;
         },
 
         get totalUnits() {
@@ -748,23 +749,57 @@ function orderForm(state) {
             return '৳ ' + Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         },
 
-        onLocationChange(event) {
-            this.syncStockForCurrentRows();
-            this.searchUnits();
+        onSearchInput() {
+            // Barcode lookups leave the visible list alone; a typed code that
+            // is not in the catalogue is resolved through the search endpoint.
+            if (this.searchQuery.trim() === '') {
+                this.barcodeUnit = null;
+            }
         },
 
-        async searchUnits() {
-            const query = this.searchQuery.trim();
+        onSearchEnter() {
+            this.scanOrAddExactMatch();
+        },
 
+        async scanOrAddExactMatch() {
+            const term = this.searchQuery.trim();
+            if (term === '' || !this.hasBranch) return;
+
+            // Typed / scanned barcode that is already listed: add it directly.
+            const direct = this.filteredUnits.find(unit => String(unit.barcode || '').toLowerCase() === term.toLowerCase());
+            if (direct) {
+                this.addRow(direct);
+                return;
+            }
+
+            const found = await this.fetchUnits(term);
+            this.barcodeUnit = found.length > 0 ? found[0] : null;
+
+            if (found.length === 1) {
+                this.addRow(found[0]);
+            }
+        },
+
+        async loadCatalogue() {
             this.isSearching = true;
             try {
-                const url = @js(route('sales-orders.search-units')) + '?search=' + encodeURIComponent(query) + (this.locationId ? '&location_id=' + encodeURIComponent(this.locationId) : '');
+                this.catalogue = await this.fetchUnits('');
+                this.isCatalogueLoaded = true;
+            } finally {
+                this.isSearching = false;
+            }
+        },
+
+        async fetchUnits(search) {
+            try {
+                const url = @js(route('sales-orders.search-units')) + '?search=' + encodeURIComponent(search);
                 const res = await fetch(url, {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const data = await res.json();
-                this.results = (data.units || []).map(unit => ({
-                    id: unit.id,
+
+                return (data.units || []).map(unit => ({
+                    id: Number(unit.id),
                     display_name: unit.display_name,
                     unit: unit.unit || 'Pcs',
                     stock: parseFloat(unit.quantity) || 0,
@@ -772,24 +807,22 @@ function orderForm(state) {
                     barcode: unit.barcode || ''
                 }));
             } catch (error) {
-                this.results = [];
-            } finally {
-                this.isSearching = false;
+                return [];
             }
         },
 
         async syncStockForCurrentRows() {
-            if (!this.locationId || this.rows.length === 0) return;
+            if (!this.hasBranch || this.rows.length === 0) return;
 
             try {
-                const params = new URLSearchParams({ location_id: this.locationId });
+                const params = new URLSearchParams();
                 this.rows.forEach(row => params.append('unit_ids[]', row.unit_id));
 
                 const res = await fetch(@js(route('sales-orders.search-units')) + '?' + params.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
                 const data = await res.json();
                 const stockByUnit = new Map((data.units || []).map(unit => [Number(unit.id), parseFloat(unit.quantity) || 0]));
 
-                // A product that is not stocked at the newly selected location has none there.
+                // A product that is not stocked at the branch has none there.
                 this.rows.forEach(row => {
                     row.stock = stockByUnit.get(Number(row.unit_id)) ?? 0;
                 });
@@ -801,7 +834,7 @@ function orderForm(state) {
         addRow(unit) {
             const stock = parseFloat(unit.stock) || 0;
             if (stock <= 0) {
-                alert(`"${unit.display_name}" is out of stock at ${this.locationName}. It cannot be added.`);
+                alert(`"${unit.display_name}" is out of stock at ${this.branchName}. It cannot be added.`);
                 return;
             }
 
@@ -810,7 +843,7 @@ function orderForm(state) {
                 if (existing.quantity < existing.stock) {
                     existing.quantity++;
                 } else {
-                    alert(`Cannot add more: "${existing.product_name}" has only ${existing.stock} ${existing.unit} available at ${this.locationName}.`);
+                    alert(`Cannot add more: "${existing.product_name}" has only ${existing.stock} ${existing.unit} available at ${this.branchName}.`);
                 }
             } else {
                 this.rows.push({
@@ -824,7 +857,7 @@ function orderForm(state) {
                 });
             }
 
-            this.results = [];
+            this.barcodeUnit = null;
             this.searchQuery = '';
         },
 
@@ -846,30 +879,204 @@ function orderForm(state) {
             }
         },
 
-        validateBeforeSubmit(event) {
-            if (!this.locationId) {
-                event.preventDefault();
-                alert('Please select a Business Location before submitting the order.');
-                document.getElementById('location_id')?.focus();
+        /**
+         * Validate the order and open a SweetAlert2 confirmation popup.
+         * On create, the popup captures payment method and full amount received
+         * so confirming immediately creates the settled invoice in one step.
+         */
+        async validateBeforeSubmit(event) {
+            event.preventDefault();
+
+            const form = event.currentTarget?.form || event.target?.closest('form');
+
+            if (!this.hasBranch) {
+                this.showNotice('warning', 'Branch Required', 'No branch is assigned to your account, so you cannot create sales orders.');
                 return false;
             }
 
             if (this.rows.length === 0) {
-                event.preventDefault();
-                alert('Please add at least one product to the order.');
+                await this.showNotice('warning', 'No Products Added', 'Please add at least one product to the order.');
                 this.$refs.searchInput?.focus();
                 return false;
             }
 
             if (this.hasStockErrors) {
-                event.preventDefault();
                 const overItems = this.rows.filter(r => (parseFloat(r.quantity) || 0) > (parseFloat(r.stock) || 0));
-                const list = overItems.map(i => `• ${i.product_name} (Requested: ${i.quantity}, Available: ${i.stock})`).join('\n');
-                alert(`Cannot place order! The following product(s) exceed available stock at ${this.locationName}:\n\n${list}\n\nPlease reduce the quantities to available limits.`);
+                const list = overItems.map(i => `${i.product_name} (Requested: ${i.quantity}, Available: ${i.stock})`).join('<br>');
+                this.showNotice('error', 'Insufficient Stock', `Adjust quantities exceeding available stock at <strong>${this.escapeHtml(this.branchName)}</strong>:<br><br>${list}`, true);
                 return false;
             }
 
+            if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) {
+                return false;
+            }
+
+            const customerName = (document.getElementById('customer_name')?.value || '').trim() || 'Walk-in customer';
+            const mobileNo = (document.getElementById('mobile_no')?.value || '').trim();
+            const expectedTotal = Math.max(0, Math.round(this.grandTotal * 100) / 100);
+
+            if (typeof window.Swal === 'undefined') {
+                if (!window.confirm(`${this.isEditOrder ? 'Save changes' : 'Create order'} for ${customerName} — Total ${this.formatMoney(expectedTotal)}?`)) {
+                    return false;
+                }
+                form?.submit();
+                return true;
+            }
+
+            const itemsHtml = this.rows.map(i => {
+                const qty = parseFloat(i.quantity) || 0;
+                const price = parseFloat(i.unit_price) || 0;
+                const disc = parseFloat(i.discount) || 0;
+                const lineTotal = Math.max(0, (qty * price) - disc);
+                return `
+                    <tr style="border-bottom: 1px solid #e2e8f0;">
+                        <td style="padding: 6px 8px; text-align: left; font-weight: 600;">${this.escapeHtml(i.product_name)}</td>
+                        <td style="padding: 6px 8px; text-align: center;">${qty}</td>
+                        <td style="padding: 6px 8px; text-align: right; font-weight: 700;">${this.escapeHtml(this.formatMoney(lineTotal))}</td>
+                    </tr>`;
+            }).join('');
+
+            const summaryHtml = `
+                <div style="text-align: left; font-size: 13px; color: #0f172a;">
+                    <div style="display:flex; justify-content:space-between; gap:8px; padding:8px 10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:10px;">
+                        <div>
+                            <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Customer</div>
+                            <div style="font-weight:700;">${this.escapeHtml(customerName)}${mobileNo ? ' · ' + this.escapeHtml(mobileNo) : ''}</div>
+                        </div>
+                        <div style="text-align:right;">
+                            <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Branch</div>
+                            <div style="font-weight:700;">${this.escapeHtml(this.branchName)}</div>
+                        </div>
+                    </div>
+
+                    <div style="max-height:150px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:10px;">
+                        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                            <thead>
+                                <tr style="background:#f1f5f9; color:#475569; font-size:11px; text-transform:uppercase;">
+                                    <th style="padding:6px 8px; text-align:left;">Product</th>
+                                    <th style="padding:6px 8px; text-align:center;">Qty</th>
+                                    <th style="padding:6px 8px; text-align:right;">Subtotal</th>
+                                </tr>
+                            </thead>
+                            <tbody>${itemsHtml}</tbody>
+                        </table>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; margin-bottom:${this.isEditOrder ? '0' : '12px'};">
+                        <span style="font-weight:700; color:#1e3a8a;">Grand Total (${this.rows.length} item${this.rows.length === 1 ? '' : 's'}, ${this.totalUnits} unit${this.totalUnits === 1 ? '' : 's'})</span>
+                        <span style="font-size:16px; font-weight:800; color:#1d4ed8;">${this.escapeHtml(this.formatMoney(expectedTotal))}</span>
+                    </div>`;
+
+            if (this.isEditOrder) {
+                const res = await window.Swal.fire({
+                    icon: 'question',
+                    title: 'Save Changes?',
+                    html: summaryHtml + '</div>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Save Changes',
+                    cancelButtonText: 'Cancel',
+                    confirmButtonColor: '#2563eb',
+                    width: '540px',
+                });
+
+                if (res.isConfirmed) {
+                    form?.submit();
+                }
+
+                return res.isConfirmed;
+            }
+
+            const methodOptions = Object.entries(this.paymentMethods)
+                .map(([value, label]) => `<option value="${this.escapeHtml(value)}" ${this.paymentMethod === value ? 'selected' : ''}>${this.escapeHtml(label)}</option>`)
+                .join('');
+
+            const initialAmount = this.amountReceived !== '' ? this.amountReceived : expectedTotal.toFixed(2);
+
+            const paymentHtml = summaryHtml + `
+                    <div style="border:1px solid #cbd5e1; border-radius:10px; padding:10px 12px; background:#ffffff;">
+                        <div style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:8px;">Confirm Payment &amp; Generate Invoice</div>
+                        <div style="margin-bottom:8px;">
+                            <label for="swal-payment-method" style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:4px;">Payment Method <span style="color:#dc2626;">*</span></label>
+                            <select id="swal-payment-method" data-native-select style="display:block; width:100%; margin:0; padding:8px 10px; font-size:13px; color:#0f172a; background-color:#ffffff; border:1px solid #cbd5e1; border-radius:8px;">
+                                <option value="">— Select Payment Method —</option>
+                                ${methodOptions}
+                            </select>
+                        </div>
+                        <div>
+                            <label for="swal-amount-received" style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:4px;">Amount Received (BDT) <span style="color:#dc2626;">*</span></label>
+                            <input id="swal-amount-received" type="number" step="0.01" min="0" value="${this.escapeHtml(initialAmount)}" class="swal2-input" style="width:100%; margin:0; padding:8px 10px; font-size:14px; font-weight:700; border:1px solid #cbd5e1; border-radius:8px; height:auto;">
+                            <div style="font-size:11px; color:#64748b; margin-top:4px;">Full payment required (${this.escapeHtml(this.formatMoney(expectedTotal))}) to complete sale &amp; generate invoice.</div>
+                        </div>
+                    </div>
+                </div>`;
+
+            const result = await window.Swal.fire({
+                title: 'Confirm Order & Payment',
+                html: paymentHtml,
+                icon: 'info',
+                showCancelButton: true,
+                confirmButtonText: 'Confirm & Generate Invoice',
+                cancelButtonText: 'Back to Edit',
+                confirmButtonColor: '#2563eb',
+                width: '580px',
+                focusConfirm: false,
+                preConfirm: () => {
+                    const methodEl = document.getElementById('swal-payment-method');
+                    const amountEl = document.getElementById('swal-amount-received');
+                    const method = (methodEl?.value || '').trim();
+                    const amount = parseFloat(amountEl?.value || '');
+
+                    if (!method) {
+                        window.Swal.showValidationMessage('Please select a payment method.');
+                        return false;
+                    }
+
+                    if (isNaN(amount) || Math.abs(Math.round(amount * 100) / 100 - expectedTotal) > 0.01) {
+                        window.Swal.showValidationMessage(`Amount received must equal ${this.formatMoney(expectedTotal)}.`);
+                        return false;
+                    }
+
+                    return {
+                        payment_method: method,
+                        amount_received: amount.toFixed(2),
+                    };
+                },
+            });
+
+            if (!result.isConfirmed || !result.value) {
+                return false;
+            }
+
+            this.confirmAndInvoice = true;
+            this.paymentMethod = result.value.payment_method;
+            this.amountReceived = result.value.amount_received;
+
+            await this.$nextTick();
+            form?.submit();
             return true;
+        },
+
+        showNotice(icon, title, message, asHtml = false) {
+            if (typeof window.Swal === 'undefined') {
+                alert(message);
+                return Promise.resolve();
+            }
+
+            return window.Swal.fire({
+                icon,
+                title,
+                ...(asHtml ? { html: message } : { text: message }),
+                confirmButtonColor: '#2563eb',
+            });
+        },
+
+        escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
     };
 }

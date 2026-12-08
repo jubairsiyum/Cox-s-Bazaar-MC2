@@ -67,7 +67,7 @@
             </div>
         </div>
 
-        <form method="POST" action="{{ route('branches.store') }}" class="space-y-6">
+        <form method="POST" action="{{ route('branches.store') }}" enctype="multipart/form-data" class="space-y-6">
             @csrf
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -77,7 +77,7 @@
                         Branch Name <span class="text-danger">*</span>
                     </label>
                     <input type="text" id="name" name="name" value="{{ old('name') }}" required
-                           placeholder="e.g. Main Warehouse, Brand Shop - Cox's Bazar"
+                           placeholder="e.g. Realme Store, OPPO Store"
                            class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('name') border-danger @enderror">
                     @error('name')
                         <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
@@ -167,6 +167,8 @@
                         <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                     @enderror
                 </div>
+
+                @include('branches._invoice-branding-fields')
             </div>
 
             {{-- Form Footer Actions --}}

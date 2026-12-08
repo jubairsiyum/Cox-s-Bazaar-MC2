@@ -11,6 +11,8 @@ const EXCLUDED_SELECTOR = [
     '[multiple]',
     '.flatpickr-monthDropdown-months',
     '.ts-native',
+    '.swal2-select',
+    '.swal2-container select',
 ].join(',');
 
 const CHECK_SVG = `<svg class="ts-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;

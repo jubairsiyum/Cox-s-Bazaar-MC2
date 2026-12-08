@@ -241,6 +241,8 @@
         </div>
     @endif
 
+    @include('sales-invoices.templates.partials._order-reference')
+
     <div class="signature-row">
         <div class="signature"><div class="line"></div><div class="caption">Prepared By</div></div>
         <div class="signature"><div class="line"></div><div class="caption">Authorized Signature</div></div>
