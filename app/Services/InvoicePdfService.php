@@ -128,20 +128,20 @@ class InvoicePdfService
 
         $orderReference = null;
         $rawNote = trim((string) ($invoice->note ?? ''));
-        $cleanNote = $rawNote;
+        $cleanNote = '';
 
         if ($invoice->salesOrder !== null) {
-            $orderNo = (string) $invoice->salesOrder->order_no;
-            $autoLine = 'Generated from Sales Order '.$orderNo;
-            $orderReference = $autoLine;
+            $orderReference = 'Generated from Sales Order '.$invoice->salesOrder->order_no;
+        }
 
-            if ($rawNote !== '') {
-                $filtered = array_filter(
-                    array_map('trim', preg_split('/\r\n|\r|\n/', $rawNote) ?: []),
-                    static fn (string $line): bool => $line !== '' && strcasecmp($line, $autoLine) !== 0
-                );
-                $cleanNote = implode("\n", $filtered);
-            }
+        if ($rawNote !== '') {
+            $filtered = array_filter(
+                array_map('trim', preg_split('/\R/', $rawNote) ?: []),
+                static fn (string $line): bool => $line !== ''
+                    && preg_match('/^Generated from Sales Order\s+\S+$/i', $line) !== 1
+                    && preg_match('/^POS sale$/i', $line) !== 1
+            );
+            $cleanNote = implode("\n", $filtered);
         }
 
         return $this->compose(

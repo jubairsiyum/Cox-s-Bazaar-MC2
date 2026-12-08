@@ -272,7 +272,7 @@ class PosController extends Controller
                     $imeiSummary = 'IMEI: '.implode(', ', $soldImeiLabels);
                     $invoiceNote = $invoiceNote === '' ? $imeiSummary : $invoiceNote.' | '.$imeiSummary;
                 } elseif ($invoiceNote === '') {
-                    $invoiceNote = 'POS sale';
+                    $invoiceNote = null;
                 }
 
                 $canOverridePrice = $user->isSuperAdmin() || $user->can('pos.override-price');

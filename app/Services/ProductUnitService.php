@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\ProductUnitStatus;
+use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use Illuminate\Database\Eloquent\Builder;
@@ -51,6 +52,7 @@ class ProductUnitService
     public static function registerImeis(Product $product, ?int $locationId, array $rows, int $userId): array
     {
         $rows = self::normalizeRows($rows);
+        $locationId ??= Location::mainWarehouse()?->id;
 
         return DB::transaction(function () use ($product, $locationId, $rows, $userId): array {
             self::assertValidRows($rows);

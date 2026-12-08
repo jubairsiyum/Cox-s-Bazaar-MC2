@@ -427,9 +427,8 @@ class SalesOrderController extends Controller
     /**
      * Units a branch can sell, ordered by product name and filtered by term.
      *
-     * A unit is offered at the branch when it holds a positive balance there
-     * (location rows, plus the unassigned central-pool rows for the Main
-     * Warehouse) or its stock has not been assigned to any branch yet.
+     * Every unit is offered only at the branch that holds positive stock for it
+     * (with all unassigned/opening stock belonging to the Main Warehouse).
      *
      * @param  array<int, int>  $unitIds
      * @return Builder<Unit>
@@ -446,11 +445,9 @@ class SalesOrderController extends Controller
     }
 
     /**
-     * Ids of the units offered at the branch: it holds a positive balance
-     * there, or its stock has never been attributed to a location.
-     *
-     * Only the Main Warehouse also counts the unassigned central pool; every
-     * other branch sees only the stock stamped with its own location.
+     * Ids of the units offered at the branch: it holds a positive balance there.
+     * Every branch sees strictly the stock stamped with its own location;
+     * legacy unassigned rows are attributed to the Main Warehouse only.
      *
      * @return Builder<Unit>
      */
@@ -547,8 +544,8 @@ class SalesOrderController extends Controller
 
     /**
      * Unit ids holding a positive balance at the location, read the same way
-     * resolveLocationStock() reads them: only the Main Warehouse also holds
-     * the unassigned central-pool movements.
+     * resolveLocationStock() reads them (Main Warehouse also absorbs any legacy
+     * rows with null location).
      *
      * @return Builder<StockMovement>
      */

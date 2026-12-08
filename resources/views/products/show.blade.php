@@ -89,7 +89,7 @@
                         </div>
                         <div>
                             <dt class="text-xs font-semibold uppercase tracking-wider text-ink">Assigned Branch</dt>
-                            <dd class="mt-1.5 text-sm text-ink">{{ $location?->name ?? 'Unassigned' }}</dd>
+                            <dd class="mt-1.5 text-sm text-ink">{{ $location?->name ?? (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME) }}</dd>
                         </div>
                         <div>
                             <dt class="text-xs font-semibold uppercase tracking-wider text-ink">Buying Price</dt>
@@ -241,7 +241,7 @@
                                     <td class="py-3 px-5 font-mono text-xs text-ink">{{ $unit->imei_1 ?? '–' }}</td>
                                     <td class="py-3 px-5 font-mono text-xs text-ink">{{ $unit->imei_2 ?? '–' }}</td>
                                     <td class="py-3 px-5 text-xs font-semibold text-ink whitespace-nowrap">{{ $unit->status->label() }}</td>
-                                    <td class="py-3 px-5 text-xs text-muted">{{ $unit->location?->name ?? 'Central pool' }}</td>
+                                    <td class="py-3 px-5 text-xs text-muted">{{ $unit->location?->name ?? ($unit->status === \App\Enums\ProductUnitStatus::InTransit ? 'In Transit' : (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME)) }}</td>
                                     <td class="py-3 px-5 text-xs text-muted tabular-nums whitespace-nowrap">{{ $unit->created_at?->format('d M Y, h:i A') }}</td>
                                 </tr>
                             @empty

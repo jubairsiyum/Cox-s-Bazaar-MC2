@@ -794,14 +794,17 @@ it('creates a paid invoiced sales order and redirects straight to the posted inv
         ->and(StockService::availableAt($unit, $branch->id))->toBe(8);
 });
 
-it('never offers central-pool opening stock to brand shops and lets every branch confirm orders for products listed as available there', function () {
-    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+it('stamps opening stock directly onto Main Warehouse, keeps it hidden from brand shops until transferred, and confirms branch orders cleanly', function () {
+    $warehouse = Location::factory()->warehouse()->create(['name' => Location::MAIN_WAREHOUSE_NAME]);
     $realme = Location::factory()->brandShop()->create(['name' => 'Realme Store']);
     $tecno = Location::factory()->brandShop()->create(['name' => 'Tecno Store']);
 
-    // Product added by Super Admin into the central pool (location_id = null).
+    // Product added by Super Admin lands directly at Main Warehouse (no separate central pool).
     actingAsSuperAdmin();
-    $centralOnly = Unit::factory()->create(['quantity' => 5]);
+    $warehouseUnit = Unit::factory()->create(['quantity' => 5]);
+
+    expect(StockService::availableAt($warehouseUnit, $warehouse->id))->toBe(5)
+        ->and(StockService::availableAt($warehouseUnit, null))->toBe(0);
 
     $realmeManager = User::factory()->create(['email_verified_at' => now(), 'branch_id' => $realme->id]);
     $realmeManager->assignRole('Outlet Manager');
@@ -822,18 +825,18 @@ it('never offers central-pool opening stock to brand shops and lets every branch
         ->assertOk()
         ->assertJsonCount(0, 'units');
 
-    expect(SalesOrderController::resolveLocationStock($centralOnly, $realme->id))->toBe(0)
-        ->and(SalesOrderController::resolveLocationStock($centralOnly, $warehouse->id))->toBe(5);
+    expect(SalesOrderController::resolveLocationStock($warehouseUnit, $realme->id))->toBe(0)
+        ->and(SalesOrderController::resolveLocationStock($warehouseUnit, $warehouse->id))->toBe(5);
 
-    // Transfer 2 units to Realme Store.
-    StockService::transferBetweenLocations($centralOnly, 2, null, $realme->id);
+    // Transfer 2 units from Main Warehouse to Realme Store.
+    StockService::transferBetweenLocations($warehouseUnit, 2, $warehouse->id, $realme->id);
 
     // Now Realme Store sees 2 units available and Tecno Store still sees 0.
     $this->actingAs($realmeManager)
         ->getJson(route('sales-orders.available-products'))
         ->assertOk()
         ->assertJsonCount(1, 'units')
-        ->assertJsonPath('units.0.id', (int) $centralOnly->id)
+        ->assertJsonPath('units.0.id', (int) $warehouseUnit->id)
         ->assertJsonPath('units.0.quantity', 2);
 
     $this->actingAs($tecnoManager)
@@ -850,13 +853,13 @@ it('never offers central-pool opening stock to brand shops and lets every branch
         'mobile_no' => $customer->mobile,
         'tax_rate' => 0,
         'items' => [
-            ['unit_id' => $centralOnly->id, 'quantity' => 2, 'unit_price' => 300, 'discount' => 0],
+            ['unit_id' => $warehouseUnit->id, 'quantity' => 2, 'unit_price' => 300, 'discount' => 0],
         ],
         'confirm_and_invoice' => '1',
         'payment_method' => 'cash',
         'amount_received' => 600,
     ])->assertRedirect();
 
-    expect(StockService::availableForLocation($centralOnly, $realme->id))->toBe(0)
-        ->and(StockService::availableForLocation($centralOnly, $warehouse->id))->toBe(3);
+    expect(StockService::availableForLocation($warehouseUnit, $realme->id))->toBe(0)
+        ->and(StockService::availableForLocation($warehouseUnit, $warehouse->id))->toBe(3);
 });

@@ -265,6 +265,31 @@ it('shows all invoice templates on branch creation and auto-replaces shop detail
         ->assertSee('MGH-000001');
 });
 
+it('omits internal POS sale markers from printed invoices', function () {
+    actingAsSuperAdmin();
+
+    $realme = Location::where('name', 'Realme Store')->firstOrFail();
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $realme->id,
+        'note' => 'POS sale',
+        'grand_total' => 25000,
+        'paid_amount' => 25000,
+    ]);
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 25000,
+        'discount' => 0,
+        'subtotal' => 25000,
+    ]);
+
+    $this->get(route('sales-invoices.print', $invoice))
+        ->assertOk()
+        ->assertDontSee('POS sale');
+});
+
 it('renders the delivery challan for warehouse to shop transfers with IMEIs and total quantity', function () {
     $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
     $realme = Location::where('name', 'Realme Store')->firstOrFail();
