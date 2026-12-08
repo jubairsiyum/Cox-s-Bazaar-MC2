@@ -189,3 +189,28 @@ it('uses the branch invoice template when printing through DSR invoice print rou
         ->assertSee('S.A Mobile World', false)
         ->assertSee('For, S.A Mobile World', false);
 });
+
+it('omits internal POS sale markers from printed invoices', function () {
+    actingAsSuperAdmin();
+
+    $realme = Location::factory()->brandShop()->create(['name' => 'Realme Store']);
+    $unit = Unit::factory()->create(['quantity' => 10]);
+
+    $invoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $realme->id,
+        'note' => 'POS sale',
+        'grand_total' => 25000,
+        'paid_amount' => 25000,
+    ]);
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 25000,
+        'discount' => 0,
+        'subtotal' => 25000,
+    ]);
+
+    $this->get(route('sales-invoices.print', $invoice))
+        ->assertOk()
+        ->assertDontSee('POS sale');
+});

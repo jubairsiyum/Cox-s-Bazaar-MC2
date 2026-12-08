@@ -506,7 +506,7 @@
                                             <div class="mt-1.5">
                                                 <span class="inline-flex items-center gap-1 rounded-md bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-500 ring-1 ring-brand-500/20">
                                                     <x-icon name="warehouse" class="size-3" />
-                                                    {{ $product->location?->name ?? 'Unassigned' }}
+                                                    {{ $product->location?->name ?? (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME) }}
                                                 </span>
                                             </div>
                                         @endif

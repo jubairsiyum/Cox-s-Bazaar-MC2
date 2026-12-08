@@ -204,8 +204,8 @@ class StockTransferService
     }
 
     /**
-     * Whether a unit is in stock at a location. Units with no location form
-     * the central pool, which only the Main Warehouse can draw from.
+     * Whether a unit is in stock at a location (any legacy row with null
+     * location belongs to the Main Warehouse).
      */
     public static function isInStockAt(ProductUnit $unit, int $locationId): bool
     {

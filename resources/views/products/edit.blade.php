@@ -402,7 +402,7 @@
                                         <dt class="text-muted">IMEI 2</dt>
                                         <dd class="font-mono text-ink break-all">{{ $unit->imei_2 ?? '—' }}</dd>
                                         <dt class="text-muted">Branch</dt>
-                                        <dd class="text-ink">{{ $unit->location?->name ?? 'Central pool' }}</dd>
+                                        <dd class="text-ink">{{ $unit->location?->name ?? ($unit->status === \App\Enums\ProductUnitStatus::InTransit ? 'In Transit' : (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME)) }}</dd>
                                         <dt class="text-muted">Added On</dt>
                                         <dd class="text-ink tabular-nums">{{ $unit->created_at?->format('d M Y, h:i A') }}</dd>
                                     </dl>

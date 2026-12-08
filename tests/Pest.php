@@ -98,13 +98,24 @@ function stockRowFor(string $productName, array $attributes = []): Unit
 }
 
 /**
- * Move stock from the central pool into a branch location, as a branch that
- * received it would hold it. The overall stock is unchanged; the location now
- * holds up to the requested quantity (capped at what the central pool has).
+ * Move stock from the unassigned pool or Main Warehouse into a branch location,
+ * as a branch that received it would hold it. The overall stock is unchanged;
+ * the location now holds up to the requested quantity (capped at what the
+ * source has).
  */
 function stockAtLocation(Unit $unit, int $quantity, int $locationId): void
 {
+    $sourceLocationId = null;
     $pool = StockService::availableAt($unit, null);
+
+    if ($pool < 1) {
+        $mainWarehouseId = Location::mainWarehouse()?->id;
+
+        if ($mainWarehouseId !== null && $mainWarehouseId !== $locationId) {
+            $sourceLocationId = $mainWarehouseId;
+            $pool = StockService::availableAt($unit, $mainWarehouseId);
+        }
+    }
 
     // A freshly seeded unit has no ledger yet; its stock is still the global
     // opening quantity, which the first location movement has to take with it.
@@ -118,8 +129,7 @@ function stockAtLocation(Unit $unit, int $quantity, int $locationId): void
         return;
     }
 
-    StockService::transferOut($unit, $quantity, null, 'Test stock moved to branch.', null);
-    StockService::transferIn($unit, $quantity, null, 'Test stock moved to branch.', $locationId);
+    StockService::transferBetweenLocations($unit, $quantity, $sourceLocationId, $locationId, null, 'Test stock moved to branch.');
 }
 
 /**

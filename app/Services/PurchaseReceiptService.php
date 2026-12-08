@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Enums\ProductUnitStatus;
 use App\Models\Brand;
+use App\Models\Location;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
@@ -54,11 +55,13 @@ class PurchaseReceiptService
                 'unit_id' => $stockRow->id,
             ])->save();
 
-            StockService::restock($stockRow, $quantity, $order, self::note($order, 'received'), self::locationId($order));
+            $locationId = self::locationId($order);
+
+            StockService::restock($stockRow, $quantity, $order, self::note($order, 'received'), $locationId);
 
             $item->productUnits()->createMany(array_fill(0, $quantity, [
                 'product_id' => $product->id,
-                'location_id' => $order->location_id !== null ? (int) $order->location_id : null,
+                'location_id' => $locationId,
                 'status' => ProductUnitStatus::PendingImei,
                 'created_by' => self::actorId($order),
             ]));
@@ -176,7 +179,9 @@ class PurchaseReceiptService
 
     private static function locationId(PurchaseOrder $order): ?int
     {
-        return $order->location_id !== null ? (int) $order->location_id : null;
+        return $order->location_id !== null
+            ? (int) $order->location_id
+            : Location::mainWarehouse()?->id;
     }
 
     private static function actorId(PurchaseOrder $order): ?int

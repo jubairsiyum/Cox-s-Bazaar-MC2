@@ -246,13 +246,12 @@ class InvoicePrintService
             $imeis = array_values(array_unique($matches[0]));
         }
 
-        // The order link is printed as its own header line (see the
-        // _order-reference partial); it is never a product description row.
-        // Invoices recorded before the link moved to the header still carry the
-        // "Generated from Sales Order SO-…" marker at the top of their note.
+        // Strip internal markers (sales-order links and legacy "POS sale" tags)
+        // so they never appear as product description rows on printed invoices.
         $lines = array_values(array_filter(
             preg_split('/\R/', $rawNote) ?: [],
             fn (string $line): bool => preg_match('/^\s*Generated from Sales Order\s+\S+\s*$/i', $line) !== 1
+                && preg_match('/^\s*POS sale\s*$/i', $line) !== 1
         ));
 
         return [

@@ -36,8 +36,8 @@ class ProductService
         ]);
 
         // Every product gets a single stock row so it shows up in Units and
-        // Transfers. The opening stock lands at the product's own location,
-        // not the central pool.
+        // Transfers. The opening stock lands directly on the product's assigned
+        // location (Main Warehouse by default).
         $stockRow = $product->stockRow()->create([
             'quantity' => 0,
             'unit' => $unitOfMeasure,

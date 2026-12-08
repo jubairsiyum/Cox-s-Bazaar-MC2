@@ -88,9 +88,8 @@ class StockService
      * The global row total is unchanged; only the location attribution of the
      * movements changes (a -qty at the source, a +qty at the destination).
      *
-     * Either location may be null, which is the central pool (movements with no
-     * location stamp). This is what the per-actor `transferOut`/`transferIn`
-     * pair cannot express: a branch user moving stock out of the central pool.
+     * Either location may be null only for legacy fallback; normal transfers
+     * always move between explicit branches starting from the Main Warehouse.
      *
      * @throws InsufficientStockException when the source holds less than the requested quantity.
      */
@@ -220,9 +219,7 @@ class StockService
     }
 
     /**
-     * Stock of one unit available at one location, where null is the central
-     * pool (movements with no location stamp). This is the figure stock
-     * transfers and every stock decrease are checked against.
+     * Stock of one unit available at one explicit location.
      */
     public static function availableAt(Unit|int $unit, ?int $locationId): int
     {
@@ -238,8 +235,8 @@ class StockService
 
     /**
      * Quantities usable for selling at a location. Only the primary Main
-     * Warehouse holds the unassigned central pool, where products created by a
-     * Super Admin start.
+     * Warehouse holds any legacy unassigned stock; all new stock belongs
+     * directly to the Main Warehouse or a branch.
      *
      * @return array<int, int> unit_id => saleable quantity
      */
@@ -443,9 +440,7 @@ class StockService
         $location = $locationId ?? self::actorLocationId();
         $availableHere = self::availableAt($unit, $location);
 
-        // The Main Warehouse also holds the unassigned central pool, where
-        // products added by a Super Admin start their life. Sales from the
-        // Main Warehouse must be able to consume that stock.
+        // Any legacy unassigned opening stock belongs strictly to the Main Warehouse.
         if (self::holdsCentralPool($location)) {
             $availableHere += self::availableAt($unit, null);
         }
@@ -539,11 +534,24 @@ class StockService
 
     /**
      * The location movements land on when a flow does not stamp one: the
-     * acting user's own branch (Super Admin and unassigned users post to the
-     * shared central pool, i.e. no location stamp).
+     * acting user's own branch, defaulting to the Main Warehouse for Super Admin
+     * or system-level users (never left unassigned).
      */
     public static function actorLocationId(): ?int
     {
-        return Auth::user()?->branch_id !== null ? (int) Auth::user()->branch_id : null;
+        if (Auth::user()?->branch_id !== null) {
+            return (int) Auth::user()->branch_id;
+        }
+
+        $mainWarehouse = Location::mainWarehouse();
+        if ($mainWarehouse !== null && (
+            $mainWarehouse->type === LocationType::Warehouse
+            || in_array($mainWarehouse->name, [Location::MAIN_WAREHOUSE_NAME, 'Main Warehouse'], true)
+            || $mainWarehouse->code === 'WH01'
+        )) {
+            return (int) $mainWarehouse->id;
+        }
+
+        return null;
     }
 }

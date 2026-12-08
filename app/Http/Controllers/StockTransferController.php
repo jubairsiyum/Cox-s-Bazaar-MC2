@@ -1651,6 +1651,7 @@ class StockTransferController extends Controller
     private function presentProductUnit(ProductUnit $unit): array
     {
         $product = $unit->product;
+        $fallbackBranch = Location::mainWarehouse()?->name ?? Location::MAIN_WAREHOUSE_NAME;
 
         return [
             'id' => (int) $unit->id,
@@ -1665,7 +1666,7 @@ class StockTransferController extends Controller
             'imei_1' => $unit->imei_1,
             'imei_2' => $unit->imei_2,
             'status' => $unit->status->value,
-            'location_name' => $unit->location?->name ?? 'Central pool',
+            'location_name' => $unit->location?->name ?? $fallbackBranch,
         ];
     }
 
@@ -1678,6 +1679,7 @@ class StockTransferController extends Controller
     private function presentProductUnitGroup(array $units): array
     {
         $product = $this->presentProductUnit($units[0]);
+        $fallbackBranch = Location::mainWarehouse()?->name ?? Location::MAIN_WAREHOUSE_NAME;
 
         return [
             'product_id' => $product['product_id'],
@@ -1694,7 +1696,7 @@ class StockTransferController extends Controller
                 'imei_1' => $unit->imei_1,
                 'imei_2' => $unit->imei_2,
                 'status' => $unit->status->value,
-                'location_name' => $unit->location?->name ?? 'Central pool',
+                'location_name' => $unit->location?->name ?? $fallbackBranch,
             ], $units),
         ];
     }
@@ -1708,6 +1710,7 @@ class StockTransferController extends Controller
     private function presentTransferProductGroup(Unit $unit, int $availableQuantity, SupportCollection $productUnits): array
     {
         $product = $unit->product;
+        $fallbackBranch = Location::mainWarehouse()?->name ?? Location::MAIN_WAREHOUSE_NAME;
 
         return [
             'product_id' => (int) $product?->id,
@@ -1726,7 +1729,7 @@ class StockTransferController extends Controller
                 'imei_1' => $productUnit->imei_1,
                 'imei_2' => $productUnit->imei_2,
                 'status' => $productUnit->status->value,
-                'location_name' => $productUnit->location?->name ?? 'Central pool',
+                'location_name' => $productUnit->location?->name ?? $fallbackBranch,
             ])->values()->all(),
         ];
     }
@@ -1741,8 +1744,8 @@ class StockTransferController extends Controller
 
     /**
      * Units that can be picked for a transfer from a location: in stock there
-     * and not held by another open transfer (the given transfer excepted). The
-     * unassigned central pool counts only for the Main Warehouse.
+     * and not held by another open transfer (the given transfer excepted). Any
+     * legacy unassigned unit belongs to the Main Warehouse.
      */
     private function transferableUnitsAt(int $fromLocationId, ?int $stockTransferId): Builder
     {
