@@ -26,12 +26,24 @@ class Location extends Model
         'phone',
         'note',
         'created_by',
+        'logo',
+        'primary_color',
+        'secondary_color',
+        'email',
+        'vat_no',
+        'invoice_prefix',
+        'invoice_template',
+        'footer_note',
+        'terms',
+        'bank_info',
+        'settings',
     ];
 
     protected function casts(): array
     {
         return [
             'type' => LocationType::class,
+            'settings' => 'array',
         ];
     }
 
@@ -88,6 +100,43 @@ class Location extends Model
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
+
+    /**
+     * Name of the invoice template configured for this shop (validated, with fallback).
+     */
+    public function resolvedInvoiceTemplate(): string
+    {
+        $template = (string) $this->invoice_template;
+
+        return array_key_exists($template, config('invoice.templates', []))
+            ? $template
+            : (string) config('invoice.default_template', 'classic');
+    }
+
+    /**
+     * Immutable copy of the branding needed to render an invoice later.
+     *
+     * @return array<string, mixed>
+     */
+    public function invoiceSnapshot(): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'address' => $this->address,
+            'phone' => $this->phone,
+            'email' => $this->email,
+            'logo' => $this->logo,
+            'vat_no' => $this->vat_no,
+            'template' => $this->resolvedInvoiceTemplate(),
+            'primary_color' => $this->primary_color,
+            'secondary_color' => $this->secondary_color,
+            'footer_note' => $this->footer_note,
+            'terms' => $this->terms,
+            'bank_info' => $this->bank_info,
+            'settings' => $this->settings ?? [],
+        ];
+    }
 
     public function isActive(): bool
     {

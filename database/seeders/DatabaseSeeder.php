@@ -23,6 +23,7 @@ class DatabaseSeeder extends Seeder
             BrandSeeder::class,
             UnitSeeder::class,
             LocationSeeder::class,
+            ShopSeeder::class, // branding, invoice prefix + template per location
             DemoUsersSeeder::class, // after locations: demo accounts join a branch
             AccountSeeder::class,
             TransactionCategorySeeder::class,

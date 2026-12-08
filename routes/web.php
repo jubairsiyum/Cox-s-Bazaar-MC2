@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AccountTransactionController;
 use App\Http\Controllers\AccountTransferController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\InvoicePreviewController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\SettingsController;
@@ -173,6 +174,10 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:settings.manage'])->group(function () {
         Route::get('settings', [SettingsController::class, 'index'])->name('settings.index');
         Route::patch('settings', [SettingsController::class, 'update'])->name('settings.update');
+
+        Route::get('admin/invoices/preview/{template}', InvoicePreviewController::class)
+            ->where('template', '[a-z0-9_-]+')
+            ->name('admin.invoices.preview');
     });
 
     /*
@@ -384,6 +389,7 @@ Route::middleware('auth')->group(function () {
         Route::patch('stock-transfers/{stockTransfer}/withdraw', [StockTransferController::class, 'withdraw'])->name('stock-transfers.withdraw');
         Route::delete('stock-transfers/{stockTransfer}', [StockTransferController::class, 'destroy'])->name('stock-transfers.destroy');
         Route::get('stock-transfers/{stockTransfer}', [StockTransferController::class, 'show'])->name('stock-transfers.show');
+        Route::get('stock-transfers/{stockTransfer}/challan', [StockTransferController::class, 'challan'])->name('stock-transfers.challan');
     });
 
     Route::middleware(['verified', 'permission:stock-transfers.manage|stock-transfers.approve|dsr.view'])->group(function () {
@@ -719,6 +725,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('sales-invoices', [$salesInvoiceController, 'index'])->name('sales-invoices.index');
         Route::get('sales-invoices/{salesInvoice}', [$salesInvoiceController, 'show'])->name('sales-invoices.show');
         Route::get('sales-invoices/{salesInvoice}/print', [$salesInvoiceController, 'print'])->name('sales-invoices.print');
+        Route::get('sales-invoices/{salesInvoice}/pdf', [$salesInvoiceController, 'pdf'])->name('sales-invoices.pdf');
     });
 
     Route::middleware('permission:sales-invoices.post')->group(function () use ($salesInvoiceController) {

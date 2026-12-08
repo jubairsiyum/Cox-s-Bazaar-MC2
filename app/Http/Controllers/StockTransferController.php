@@ -21,6 +21,7 @@ use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\DsrOperationsService;
+use App\Services\InvoicePdfService;
 use App\Services\LocationScope;
 use App\Services\NotificationService;
 use App\Services\PurchaseApprovalNotifier;
@@ -32,6 +33,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -1102,6 +1104,19 @@ class StockTransferController extends Controller
         if ($parent->status === StockTransferStatus::InTransit) {
             $parent->update(['status' => StockTransferStatus::Requested]);
         }
+    }
+
+    /**
+     * Delivery challan PDF for a warehouse -> shop transfer.
+     */
+    public function challan(StockTransfer $stockTransfer, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $stockTransfer);
+
+        return response($pdf->renderChallan($stockTransfer), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="challan-'.$stockTransfer->reference_no.'.pdf"',
+        ]);
     }
 
     /**

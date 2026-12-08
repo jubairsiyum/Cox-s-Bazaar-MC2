@@ -28,12 +28,14 @@ use App\Services\AuditService;
 use App\Services\CustomerCollectionService;
 use App\Services\DsrNotifier;
 use App\Services\DsrOperationsService;
+use App\Services\InvoicePdfService;
 use App\Services\MoneyMath;
 use App\Services\NumberingService;
 use App\Services\SalesInvoiceService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -375,22 +377,14 @@ class DsrController extends Controller
         ]);
     }
 
-    public function printInvoice(Request $request, DsrProfile $dsr, SalesInvoice $salesInvoice): View
+    public function printInvoice(Request $request, DsrProfile $dsr, SalesInvoice $salesInvoice, InvoicePdfService $pdf): Response
     {
         $this->authorizeRepresentativeInvoice($dsr, $salesInvoice);
 
-        $salesInvoice->load([
-            'items.unit',
-            'customer',
-            'location',
-            'branch',
-            'creator',
-        ]);
-
-        return view('sales-invoices.print', [
-            'invoice' => $salesInvoice,
-            'backUrl' => route('dsrs.invoices.show', [$dsr, $salesInvoice]),
-        ]);
+        return response($pdf->printHtml(
+            $salesInvoice,
+            backUrl: route('dsrs.invoices.show', [$dsr, $salesInvoice]),
+        ));
     }
 
     private function authorizeRepresentativeInvoice(DsrProfile $dsr, SalesInvoice $salesInvoice): void

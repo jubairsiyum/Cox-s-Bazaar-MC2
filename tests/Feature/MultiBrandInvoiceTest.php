@@ -1,0 +1,248 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Enums\StockTransferStatus;
+use App\Models\Customer;
+use App\Models\Location;
+use App\Models\Product;
+use App\Models\ProductUnit;
+use App\Models\SalesInvoice;
+use App\Models\StockTransfer;
+use App\Models\Unit;
+use App\Models\User;
+use App\Services\InvoicePdfService;
+use App\Services\InvoiceSequenceService;
+use Database\Seeders\RolesAndPermissionsSeeder;
+use Database\Seeders\SettingsSeeder;
+use Database\Seeders\ShopSeeder;
+use Illuminate\Support\Facades\DB;
+
+beforeEach(function () {
+    $this->seed(RolesAndPermissionsSeeder::class);
+    $this->seed(SettingsSeeder::class);
+    $this->seed(ShopSeeder::class);
+});
+
+it('seeds 1 main warehouse and 5 brand shops idempotently with branding and templates', function () {
+    $expected = [
+        'Main Warehouse' => ['prefix' => 'CMC', 'template' => 'cmc'],
+        'Realme Store' => ['prefix' => 'RLM', 'template' => 'realme'],
+        'Tecno Store' => ['prefix' => 'TCN', 'template' => 'tecno'],
+        'OPPO Store' => ['prefix' => 'OPP', 'template' => 'oppo'],
+        'S.A Mobile World' => ['prefix' => 'SAM', 'template' => 'classic'],
+        'Bismillah Telecom' => ['prefix' => 'BSM', 'template' => 'classic'],
+    ];
+
+    // Re-running the seeder must not duplicate rows.
+    $this->seed(ShopSeeder::class);
+
+    foreach ($expected as $name => $meta) {
+        $shops = Location::where('name', $name)->get();
+
+        expect($shops)->toHaveCount(1);
+        expect($shops->first()->invoice_prefix)->toBe($meta['prefix']);
+        expect($shops->first()->invoice_template)->toBe($meta['template']);
+        expect($shops->first()->primary_color)->not->toBeNull();
+        expect($shops->first()->vat_no)->not->toBeNull();
+        expect($shops->first()->logo)->not->toBeNull();
+    }
+});
+
+it('generates independent unique sequential invoice numbers per shop', function () {
+    $realme = Location::where('name', 'Realme Store')->firstOrFail();
+    $tecno = Location::where('name', 'Tecno Store')->firstOrFail();
+    $oppo = Location::where('name', 'OPPO Store')->firstOrFail();
+
+    $r1 = SalesInvoice::factory()->create(['location_id' => $realme->id]);
+    $r2 = SalesInvoice::factory()->create(['location_id' => $realme->id]);
+    $t1 = SalesInvoice::factory()->create(['location_id' => $tecno->id]);
+    $o1 = SalesInvoice::factory()->create(['location_id' => $oppo->id]);
+    $r3 = SalesInvoice::factory()->create(['location_id' => $realme->id]);
+
+    expect($r1->invoice_no)->toBe('RLM-000001')
+        ->and($r2->invoice_no)->toBe('RLM-000002')
+        ->and($r3->invoice_no)->toBe('RLM-000003')
+        ->and($t1->invoice_no)->toBe('TCN-000001')
+        ->and($o1->invoice_no)->toBe('OPP-000001');
+
+    expect(DB::table('invoice_sequences')->where('shop_id', $realme->id)->value('last_number'))->toBe(3)
+        ->and(DB::table('invoice_sequences')->where('shop_id', $tecno->id)->value('last_number'))->toBe(1)
+        ->and(DB::table('invoice_sequences')->where('shop_id', $oppo->id)->value('last_number'))->toBe(1);
+});
+
+it('rejects sequence generation for a shop without an invoice prefix', function () {
+    $shop = Location::factory()->create(['invoice_prefix' => null]);
+
+    expect(fn () => app(InvoiceSequenceService::class)->next($shop))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('freezes the shop snapshot at invoice creation and renders from the snapshot rather than live shop data', function () {
+    $shop = Location::where('name', 'S.A Mobile World')->firstOrFail();
+    $customer = Customer::factory()->create(['name' => 'মোহাম্মদ রফিকুল ইসলাম']);
+
+    $invoice = SalesInvoice::factory()->create([
+        'location_id' => $shop->id,
+        'customer_id' => $customer->id,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+    ]);
+
+    expect($invoice->shop_snapshot)->toMatchArray([
+        'name' => 'S.A Mobile World',
+        'address' => "Main Road, Cox's Bazar.",
+        'logo' => 'images/branding/sa-mobile-world.svg',
+        'vat_no' => 'BIN-000000005',
+        'template' => 'classic',
+    ]);
+
+    // Mutate live shop branding after invoice creation.
+    $shop->update([
+        'name' => 'Renamed Shop Name',
+        'address' => '999 Completely New Road',
+        'vat_no' => 'BIN-999999999',
+        'invoice_template' => 'oppo',
+        'settings' => ['display_name' => 'Renamed Shop Name'],
+    ]);
+
+    $invoice->refresh();
+    $pdfService = app(InvoicePdfService::class);
+    $html = $pdfService->html($invoice);
+
+    expect($invoice->shop_snapshot['name'])->toBe('S.A Mobile World')
+        ->and($invoice->shop_snapshot['vat_no'])->toBe('BIN-000000005')
+        ->and($invoice->shop_snapshot['template'])->toBe('classic');
+
+    expect($html)
+        ->toContain('S.A Mobile World')
+        ->toContain('BIN-000000005')
+        ->toContain('মোহাম্মদ রফিকুল ইসলাম')
+        ->not->toContain('Renamed Shop Name')
+        ->not->toContain('BIN-999999999');
+
+    // Direct overwrite of the stored snapshot is blocked.
+    expect(fn () => $invoice->update(['shop_snapshot' => ['name' => 'Tampered']]))
+        ->toThrow(LogicException::class, 'Invoice shop snapshot is immutable.');
+});
+
+it('selects the configured template per shop and falls back to classic for unknown templates', function () {
+    $pdfService = app(InvoicePdfService::class);
+
+    $cases = [
+        'Main Warehouse' => ['view' => 'invoices.cmc', 'marker' => 'Bazar Mobile Center-2'],
+        'Realme Store' => ['view' => 'invoices.realme', 'marker' => 'REALME STORE'],
+        'Tecno Store' => ['view' => 'invoices.tecno', 'marker' => 'TECNO STORE'],
+        'OPPO Store' => ['view' => 'invoices.oppo', 'marker' => 'BRANDSHOP'],
+        'S.A Mobile World' => ['view' => 'invoices.classic', 'marker' => 'S.A Mobile World'],
+        'Bismillah Telecom' => ['view' => 'invoices.classic', 'marker' => 'Bismillah Telecom'],
+    ];
+
+    foreach ($cases as $shopName => $expected) {
+        $shop = Location::where('name', $shopName)->firstOrFail();
+        $invoice = SalesInvoice::factory()->create([
+            'location_id' => $shop->id,
+            'subtotal' => 5000,
+            'grand_total' => 5000,
+        ]);
+
+        expect($pdfService->viewName($invoice->shop_snapshot['template']))->toBe($expected['view']);
+        expect($pdfService->html($invoice))->toContain($expected['marker']);
+    }
+
+    expect($pdfService->viewName('non-existent-template'))->toBe('invoices.classic')
+        ->and($pdfService->viewName(null))->toBe('invoices.classic')
+        ->and($pdfService->viewName('../etc/passwd'))->toBe('invoices.classic');
+});
+
+it('renders the customized brand template on the sales invoice print route', function () {
+    actingAsSuperAdmin();
+
+    $realme = Location::where('name', 'Realme Store')->firstOrFail();
+    $oppo = Location::where('name', 'OPPO Store')->firstOrFail();
+
+    $realmeInvoice = SalesInvoice::factory()->create(['location_id' => $realme->id, 'grand_total' => 12000]);
+    $oppoInvoice = SalesInvoice::factory()->create(['location_id' => $oppo->id, 'grand_total' => 18000]);
+
+    $this->get(route('sales-invoices.print', $realmeInvoice))
+        ->assertOk()
+        ->assertSee('REALME STORE')
+        ->assertSee($realmeInvoice->invoice_no)
+        ->assertSee('Print / Save as PDF')
+        ->assertSee(route('sales-invoices.pdf', $realmeInvoice), false);
+
+    $this->get(route('sales-invoices.print', $oppoInvoice))
+        ->assertOk()
+        ->assertSee('BRANDSHOP')
+        ->assertSee($oppoInvoice->invoice_no);
+});
+
+it('serves admin invoice previews for all templates and rejects unknown templates or unauthorized users', function () {
+    $this->get('/admin/invoices/preview/classic')->assertRedirect(route('login'));
+
+    $regularUser = User::factory()->create();
+    $this->actingAs($regularUser)
+        ->get('/admin/invoices/preview/classic')
+        ->assertForbidden();
+
+    actingAsSuperAdmin();
+
+    foreach (['cmc', 'realme', 'tecno', 'oppo', 'classic', 'delivery-challan'] as $template) {
+        $this->get("/admin/invoices/preview/{$template}")
+            ->assertOk()
+            ->assertSee('Noto Sans Bengali');
+    }
+
+    $this->get('/admin/invoices/preview/unknown-template')->assertNotFound();
+});
+
+it('renders the delivery challan for warehouse to shop transfers with IMEIs and total quantity', function () {
+    $warehouse = Location::where('name', 'Main Warehouse')->firstOrFail();
+    $realme = Location::where('name', 'Realme Store')->firstOrFail();
+    $product = Product::factory()->create(['name' => 'Realme C67 4G']);
+    $unit = Unit::factory()->create(['product_id' => $product->id, 'quantity' => 10]);
+
+    $transfer = StockTransfer::create([
+        'transfer_date' => now(),
+        'status' => StockTransferStatus::InTransit,
+        'from_location_id' => $warehouse->id,
+        'to_location_id' => $realme->id,
+        'total_amount' => 35980,
+        'additional_notes' => 'পণ্য বুঝে নেওয়ার সময় গণনা করে দেখুন।',
+    ]);
+
+    $item = $transfer->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 2,
+        'requested_quantity' => 2,
+        'dispatched_quantity' => 2,
+        'received_quantity' => 0,
+        'unit_price' => 17990,
+        'subtotal' => 35980,
+    ]);
+
+    $pu1 = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $warehouse->id,
+        'imei_1' => '867530912345678',
+    ]);
+    $pu2 = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $warehouse->id,
+        'imei_1' => '867530912345686',
+    ]);
+    $item->productUnits()->attach([$pu1->id, $pu2->id]);
+
+    $html = app(InvoicePdfService::class)->challanHtml($transfer);
+
+    expect($html)
+        ->toContain('Delivery')
+        ->toContain('Challan')
+        ->toContain($transfer->reference_no)
+        ->toContain('Main Warehouse')
+        ->toContain('Realme Store')
+        ->toContain('Realme C67 4G')
+        ->toContain('867530912345678')
+        ->toContain('867530912345686')
+        ->toContain('পণ্য বুঝে নেওয়ার সময় গণনা করে দেখুন।');
+});

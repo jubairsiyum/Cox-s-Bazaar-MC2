@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesPaymentStatus;
+use App\Services\InvoiceSequenceService;
 use App\Services\NumberingService;
 use App\Services\SalesScope;
 use Illuminate\Database\Eloquent\Builder;
@@ -29,6 +30,7 @@ class SalesInvoice extends Model
         'sale_channel',
         'sales_order_id',
         'location_id',
+        'shop_snapshot',
         'branch_id',
         'status',
         'payment_status',
@@ -52,6 +54,7 @@ class SalesInvoice extends Model
     {
         return [
             'invoice_date' => 'datetime',
+            'shop_snapshot' => 'array',
             'status' => SalesInvoiceStatus::class,
             'payment_status' => SalesPaymentStatus::class,
             'posted_at' => 'datetime',
@@ -72,8 +75,35 @@ class SalesInvoice extends Model
     protected static function booted(): void
     {
         static::creating(function (SalesInvoice $invoice) {
+            $shop = $invoice->location_id !== null ? Location::find($invoice->location_id) : null;
+
+            if ($shop !== null && blank($invoice->shop_snapshot)) {
+                $invoice->shop_snapshot = $shop->invoiceSnapshot();
+            }
+
             if (blank($invoice->invoice_no)) {
-                $invoice->invoice_no = NumberingService::next('sales_invoice_prefix', 'INV');
+                $invoice->invoice_no = $shop !== null && filled($shop->invoice_prefix)
+                    ? app(InvoiceSequenceService::class)->next($shop)
+                    : NumberingService::next('sales_invoice_prefix', 'INV');
+            }
+        });
+
+        static::updating(function (SalesInvoice $invoice) {
+            if (! $invoice->isDirty('shop_snapshot') && ! $invoice->isDirty('location_id')) {
+                return;
+            }
+
+            // A draft that is moved to another shop is re-stamped; anything else is frozen.
+            if (! $invoice->isDirty('shop_snapshot')
+                && $invoice->getOriginal('status') === SalesInvoiceStatus::Draft
+                && ($shop = Location::find($invoice->location_id)) !== null) {
+                $invoice->shop_snapshot = $shop->invoiceSnapshot();
+
+                return;
+            }
+
+            if ($invoice->isDirty('shop_snapshot') && $invoice->getOriginal('shop_snapshot') !== null) {
+                throw new \LogicException('Invoice shop snapshot is immutable.');
             }
         });
 

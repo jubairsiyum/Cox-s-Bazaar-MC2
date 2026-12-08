@@ -18,6 +18,7 @@ use App\Models\SalesOrder;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\DsrOperationsService;
+use App\Services\InvoicePdfService;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
@@ -25,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -220,16 +222,25 @@ class SalesInvoiceController extends Controller
     }
 
     /**
-     * Show the printable invoice document.
+     * Show the printable multi-brand invoice document rendered from its shop snapshot.
      */
-    public function print(SalesInvoice $salesInvoice): View
+    public function print(SalesInvoice $salesInvoice, InvoicePdfService $pdf): Response
     {
         $this->authorize('view', $salesInvoice);
 
-        $salesInvoice->load(['items.unit', 'customer', 'location', 'branch', 'creator']);
+        return response($pdf->printHtml($salesInvoice));
+    }
 
-        return view('sales-invoices.print', [
-            'invoice' => $salesInvoice,
+    /**
+     * Download the invoice as a PDF rendered from its stored shop snapshot.
+     */
+    public function pdf(SalesInvoice $salesInvoice, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $salesInvoice);
+
+        return response($pdf->render($salesInvoice), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$salesInvoice->invoice_no.'.pdf"',
         ]);
     }
 
