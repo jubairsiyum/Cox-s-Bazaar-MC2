@@ -219,6 +219,7 @@ it('shows all invoice templates on branch creation and auto-replaces shop detail
             'invoice_prefix' => 'CGP',
         ]))
             ->assertOk()
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
             ->assertSee('Kolatoli Marine Drive, Coxs Bazar')
             ->assertSee('01799-887766')
             ->assertSee('CGP-000001');

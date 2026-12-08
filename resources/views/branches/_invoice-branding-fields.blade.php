@@ -61,7 +61,7 @@
             'surface' => '#eef7f1',
         ],
     ];
-    $previewBaseUrl = url('/admin/invoices/preview');
+    $previewBaseUrl = '/admin/invoices/preview';
 @endphp
 
 <div class="md:col-span-2 mt-2 pt-6 border-t border-line space-y-6"

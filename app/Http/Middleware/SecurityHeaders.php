@@ -19,6 +19,7 @@ class SecurityHeaders
     public function handle(Request $request, Closure $next): Response
     {
         $isAuthRoute = $request->routeIs('login', 'password.*', 'verification.*');
+        $allowSameOriginFrame = $request->routeIs('admin.invoices.preview');
         $nonce = $isAuthRoute ? Vite::useCspNonce() : '';
 
         $response = $next($request);
@@ -36,7 +37,7 @@ class SecurityHeaders
         }
 
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->headers->set('X-Frame-Options', 'DENY');
+        $response->headers->set('X-Frame-Options', $allowSameOriginFrame ? 'SAMEORIGIN' : 'DENY');
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
 
@@ -47,7 +48,7 @@ class SecurityHeaders
         if (! app()->environment(['local', 'testing'])) {
             $response->headers->set(
                 'Content-Security-Policy',
-                $isAuthRoute ? $this->csp($nonce) : $this->appCsp()
+                $isAuthRoute ? $this->csp($nonce) : $this->appCsp($allowSameOriginFrame)
             );
         }
 
@@ -70,7 +71,7 @@ class SecurityHeaders
         ]);
     }
 
-    private function appCsp(): string
+    private function appCsp(bool $allowSameOriginFrame = false): string
     {
         return implode('; ', [
             "default-src 'self'",
@@ -82,7 +83,7 @@ class SecurityHeaders
             "img-src 'self' data: blob: https:",
             "connect-src 'self'",
             "form-action 'self'",
-            "frame-ancestors 'none'",
+            $allowSameOriginFrame ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
         ]);
     }
 }
