@@ -58,6 +58,8 @@ class DashboardController extends Controller
                 'total_stock_value' => $data['totalStockValue'],
                 'payable_summary' => $data['payableSummary'],
                 'network_payable' => $data['networkPayable'],
+                'incoming_transfers_count' => $data['incomingTransfersCount'],
+                'incoming_transfers_units' => $data['incomingTransfersUnits'],
                 'as_of' => $data['asOf'],
                 'as_of_formatted' => $data['asOfFormatted'],
             ])

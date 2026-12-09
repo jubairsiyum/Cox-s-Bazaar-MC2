@@ -311,6 +311,21 @@
       </div>
     </div>
 
+    {{-- ── 1b. Incoming Stock Transfers (Dedicated Branch Manager Section) ── --}}
+    @if (($canViewIncomingTransfers ?? false) && $targetLocationId !== null)
+      <div class="w-full">
+        <x-dashboard.incoming-transfers
+          class="rv w-full"
+          style="--i:4; --d:60ms"
+          :branchName="$activeScopeLocation ? $activeScopeLocation->name : null"
+          :transfers="$incomingStockTransfers ?? []"
+          :totalCount="$incomingTransfersCount ?? 0"
+          :totalUnits="$incomingTransfersUnits ?? 0"
+          :canApprove="$canApproveIncomingTransfers ?? false"
+        />
+      </div>
+    @endif
+
     {{-- ── 2. Middle Row: Sales vs. Collection Trend (2 Cols) + Field Distribution (1 Col) ── --}}
     <div class="grid gap-5 xl:grid-cols-3 items-stretch">
       <div class="xl:col-span-2 flex flex-col">

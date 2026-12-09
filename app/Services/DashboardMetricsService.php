@@ -114,10 +114,15 @@ class DashboardMetricsService
             requestedLocationId: $requestedLocationId,
         );
 
+        $canViewIncomingTransfers = $viewer->can('stock-transfers.manage') || $viewer->can('stock-transfers.approve');
+        $canApproveIncomingTransfers = $viewer->can('stock-transfers.approve');
+
         return array_merge($this->hydrateMetrics($raw), [
             'primaryRole' => $primaryRole,
             'greeting' => $greeting,
             'userName' => $userName,
+            'canViewIncomingTransfers' => $canViewIncomingTransfers,
+            'canApproveIncomingTransfers' => $canApproveIncomingTransfers,
         ]);
     }
 
@@ -139,7 +144,7 @@ class DashboardMetricsService
             : ($isSuperAdmin ? 'super:'.($requestedLocationId ?? 'network') : 'unrestricted:'.($requestedLocationId ?? 'network'));
 
         $cacheKey = sprintf(
-            'dashboard.payload.all.v2.%d.%s.%s.sa%d.om%d',
+            'dashboard.payload.all.v3.%d.%s.%s.sa%d.om%d',
             self::version(),
             now()->toDateString(),
             $scopeTag,
@@ -215,6 +220,9 @@ class DashboardMetricsService
             'todayPlaced' => $raw['todayPlaced'],
             'todayInTransit' => $raw['todayInTransit'],
             'activeRoutes' => $raw['activeRoutes'],
+            'incomingStockTransfers' => $raw['incomingStockTransfers'] ?? [],
+            'incomingTransfersCount' => (int) ($raw['incomingTransfersCount'] ?? 0),
+            'incomingTransfersUnits' => (int) ($raw['incomingTransfersUnits'] ?? 0),
             'todaySalesCaption' => $raw['todaySalesCaption'],
             'todayCollectionCaption' => $raw['todayCollectionCaption'],
             'hqCollectionCaption' => $raw['hqCollectionCaption'],
@@ -315,6 +323,8 @@ class DashboardMetricsService
             todayEnd: $todayEnd,
         );
 
+        $incomingTransfers = $this->computeIncomingStockTransfers($targetLocationId);
+
         $dynamicAlertItems = $this->computeLowStockAlerts($isWarehouseOrAllBranches, $branchQuantities);
         $dynamicChartPeriods = $this->computeChartPeriods($viewer, $isRestricted, $targetLocationId, $todayEnd);
         $dynamicRecentInvoices = $this->computeRecentInvoices($viewer, $isRestricted, $targetLocationId);
@@ -392,6 +402,9 @@ class DashboardMetricsService
             'todayPlaced' => $transferMetrics['today_placed'],
             'todayInTransit' => $transferMetrics['today_in_transit'],
             'activeRoutes' => $transferMetrics['active_routes'],
+            'incomingStockTransfers' => $incomingTransfers['items'],
+            'incomingTransfersCount' => $incomingTransfers['total_count'],
+            'incomingTransfersUnits' => $incomingTransfers['total_units'],
             'todaySalesCaption' => $todaySalesCaption,
             'todayCollectionCaption' => $todayCollectionCaption,
             'hqCollectionCaption' => $hqCollectionCaption,
@@ -658,6 +671,97 @@ class DashboardMetricsService
             'today_in_transit' => $todayInTransit,
             'today_dispatched' => $todayPlaced + $todayInTransit,
             'active_routes' => $activeRoutes,
+        ];
+    }
+
+    /**
+     * Fetch incoming stock transfers awaiting receipt at the scoped branch.
+     *
+     * @return array{
+     *     items: array<int, array<string, mixed>>,
+     *     total_count: int,
+     *     total_units: int
+     * }
+     */
+    private function computeIncomingStockTransfers(?int $targetLocationId): array
+    {
+        if ($targetLocationId === null || $targetLocationId <= 0) {
+            return [
+                'items' => [],
+                'total_count' => 0,
+                'total_units' => 0,
+            ];
+        }
+
+        $inTransitStatus = StockTransferStatus::InTransit->value;
+        $draftStatus = StockTransferStatus::Draft->value;
+
+        $baseQuery = StockTransfer::query()
+            ->where('stock_transfers.to_location_id', $targetLocationId)
+            ->whereNull('stock_transfers.to_dsr_profile_id')
+            ->where(static function (Builder $query) use ($inTransitStatus, $draftStatus): void {
+                $query->where('stock_transfers.status', $inTransitStatus)
+                    ->orWhere(static function (Builder $draft) use ($draftStatus): void {
+                        $draft->where('stock_transfers.status', $draftStatus)
+                            ->where('stock_transfers.is_request', false);
+                    });
+            });
+
+        $summary = (clone $baseQuery)
+            ->leftJoin('stock_transfer_items', 'stock_transfers.id', '=', 'stock_transfer_items.stock_transfer_id')
+            ->selectRaw('COUNT(DISTINCT stock_transfers.id) as total_count, COALESCE(SUM(stock_transfer_items.quantity), 0) as total_units')
+            ->first();
+
+        $totalCount = (int) ($summary->total_count ?? 0);
+        $totalUnits = (int) ($summary->total_units ?? 0);
+
+        if ($totalCount === 0) {
+            return [
+                'items' => [],
+                'total_count' => 0,
+                'total_units' => 0,
+            ];
+        }
+
+        $transfers = (clone $baseQuery)
+            ->with(['fromLocation:id,name', 'creator:id,name', 'items.unit.product'])
+            ->orderByRaw('CASE WHEN stock_transfers.status = ? THEN 0 ELSE 1 END', [$inTransitStatus])
+            ->latest('stock_transfers.transfer_date')
+            ->latest('stock_transfers.id')
+            ->take(6)
+            ->get();
+
+        $items = $transfers->map(static function (StockTransfer $transfer): array {
+            $lines = $transfer->items;
+            $itemsSummary = $lines->isEmpty()
+                ? '—'
+                : $lines->take(2)->map(static fn ($it): string => ($it->unit?->displayName() ?? 'Handset').' ('.$it->quantity.'x)')->implode(', ')
+                    .($lines->count() > 2 ? ' +'.($lines->count() - 2).' more' : '');
+
+            $isInTransit = $transfer->status === StockTransferStatus::InTransit;
+
+            return [
+                'id' => (int) $transfer->id,
+                'reference_no' => (string) $transfer->reference_no,
+                'from_location' => (string) ($transfer->fromLocation?->name ?? 'Warehouse'),
+                'sent_by' => (string) ($transfer->creator?->name ?? 'HQ Staff'),
+                'items_summary' => $itemsSummary,
+                'items_count' => $lines->count(),
+                'total_units' => (int) $lines->sum('quantity'),
+                'total_amount' => (float) $transfer->total_amount,
+                'status' => $transfer->status->value,
+                'status_label' => 'Awaiting Approval',
+                'is_in_transit' => $isInTransit,
+                'date' => $transfer->transfer_date ? $transfer->transfer_date->format('d M, h:i A') : 'Today',
+                'date_iso' => $transfer->transfer_date?->toIso8601String(),
+                'url' => route('stock-transfers.show', $transfer),
+            ];
+        })->values()->all();
+
+        return [
+            'items' => $items,
+            'total_count' => $totalCount,
+            'total_units' => $totalUnits,
         ];
     }
 
@@ -1072,6 +1176,9 @@ class DashboardMetricsService
             'todayPlaced' => 0,
             'todayInTransit' => 0,
             'activeRoutes' => 1,
+            'incomingStockTransfers' => [],
+            'incomingTransfersCount' => 0,
+            'incomingTransfersUnits' => 0,
             'todaySalesCaption' => 'No sales recorded',
             'todayCollectionCaption' => 'No collections',
             'hqCollectionCaption' => 'No remittances collected at HQ today',
