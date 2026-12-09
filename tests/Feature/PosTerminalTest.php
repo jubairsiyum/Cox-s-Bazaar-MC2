@@ -43,17 +43,20 @@ function posSalePayload(Unit $unit, float $paid, array $overrides = []): array
     ], $overrides);
 }
 
-it('renders the POS terminal for POS users with the walk-in option', function () {
+it('renders the POS terminal for POS users with the walk-in option and without amount tendered', function () {
     actingAsSuperAdmin();
 
     $this->get(route('pos.index'))
         ->assertOk()
         ->assertSee('POS Terminal')
         ->assertSee('Walk-in')
-        ->assertSee('Complete Sale');
+        ->assertSee('Complete Sale')
+        ->assertDontSee('Amount Tendered')
+        ->assertDontSee('Change to Return')
+        ->assertDontSee('Exact Total');
 });
 
-it('keeps the cart, customer and tendered amount when the server rejects a sale', function () {
+it('keeps the cart, customer and discount when the server rejects a sale', function () {
     actingAsSuperAdmin();
 
     $product = Product::factory()->create(['name' => 'Restored Cart Item', 'storage' => null, 'color' => null]);
@@ -83,7 +86,6 @@ it('keeps the cart, customer and tendered amount when the server rejects a sale'
         ->assertSee('\u0022quantity\u0022:2', false)
         ->assertSee('\u0022unit_price\u0022:500', false)
         ->assertSee("customerName: 'Karim Uddin'", false)
-        ->assertSee('paidAmount: 750', false)
         ->assertSee('discountValue: 25', false);
 });
 
@@ -243,15 +245,23 @@ it('never floors the grand total below zero when the discount exceeds the subtot
     expect((float) SalesInvoice::first()->grand_total)->toBe(0.0);
 });
 
-it('requires a tendered amount greater than zero', function () {
+it('settles for the full grand total automatically when paid_amount is omitted', function () {
     actingAsSuperAdmin();
 
     $unit = Unit::factory()->create(['quantity' => 50]);
+    $payload = posSalePayload($unit, 0);
+    unset($payload['paid_amount']);
 
-    $this->post(route('pos.store'), posSalePayload($unit, 0))
-        ->assertSessionHasErrors('paid_amount');
+    $this->post(route('pos.store'), $payload)
+        ->assertRedirect(route('pos.index'));
 
-    expect(SalesInvoice::count())->toBe(0);
+    $invoice = SalesInvoice::first();
+
+    expect($invoice)->not->toBeNull()
+        ->and((float) $invoice->grand_total)->toBe(1000.0)
+        ->and((float) $invoice->paid_amount)->toBe(1000.0)
+        ->and((float) $invoice->due_amount)->toBe(0.0)
+        ->and($invoice->payment_status->value)->toBe('paid');
 });
 
 it('shows only the branch products to a branch user in the POS search', function () {
@@ -620,7 +630,7 @@ it('preloads only the logged-in branch products on POS index with no horizontal-
         ->assertSee('Branch A Exclusive Phone')
         ->assertDontSee('Branch B Exclusive Phone');
 
-    $cartHtml = Str::between($response->getContent(), 'Selected Products', 'Customer Details');
+    $cartHtml = Str::between($response->getContent(), 'Current Bill', 'Cart Discount');
     expect($cartHtml)
         ->not->toContain('<table')
         ->not->toContain('overflow-x-auto');

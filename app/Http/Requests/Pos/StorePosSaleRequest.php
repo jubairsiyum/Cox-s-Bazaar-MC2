@@ -30,7 +30,7 @@ class StorePosSaleRequest extends FormRequest
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'cart_discount' => ['nullable', 'numeric', 'min:0'],
-            'paid_amount' => ['required', 'numeric', 'gt:0'],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.unit_id' => ['required', 'integer', 'distinct', 'exists:units,id'],

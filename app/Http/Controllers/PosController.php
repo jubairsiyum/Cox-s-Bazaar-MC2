@@ -346,10 +346,13 @@ class PosController extends Controller
 
                 SalesInvoiceService::recalculate($invoice, (float) $taxRate);
 
-                // POS sales are cash-settled: change is handed back on the spot
-                // and never tracked as a customer advance.
-                $tendered = MoneyMath::clean((string) $validated['paid_amount']);
+                // POS sales settle for the full grand total by default when
+                // paid_amount is omitted; any overpayment is returned as change
+                // on the spot and never tracked as a customer advance.
                 $grandTotal = MoneyMath::clean((string) $invoice->grand_total);
+                $tendered = isset($validated['paid_amount']) && $validated['paid_amount'] !== ''
+                    ? MoneyMath::clean((string) $validated['paid_amount'])
+                    : $grandTotal;
                 $change = MoneyMath::max('0.00', MoneyMath::sub($tendered, $grandTotal));
                 $paid = MoneyMath::min($tendered, $grandTotal);
 
