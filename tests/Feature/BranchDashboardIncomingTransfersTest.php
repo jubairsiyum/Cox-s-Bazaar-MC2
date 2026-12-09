@@ -259,3 +259,42 @@ it('respects permissions and scope boundaries for the incoming transfers dashboa
         ->assertSee('TRF-PERM-CHECK')
         ->assertSee('Review &amp; Receive', false);
 });
+
+it('hides Field Distribution & SR widget on the branch manager portal and brand shop scope while keeping it on HQ views', function () {
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $brandShop = Location::factory()->brandShop()->create(['name' => 'Cox Flagship Outlet']);
+
+    $manager = User::factory()->create([
+        'branch_id' => $brandShop->id,
+        'status' => 'active',
+        'email_verified_at' => now(),
+    ]);
+    $manager->assignRole('Outlet Manager');
+
+    // Branch Manager portal must NOT show Field Distribution & SR
+    $this->actingAs($manager)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertDontSee('Field Distribution &amp; SR', false)
+        ->assertDontSee('Active Field SRs');
+
+    // Super Admin scoped to a brand shop must NOT show Field Distribution & SR
+    $admin = actingAsSuperAdmin();
+
+    $this->actingAs($admin)
+        ->get(route('dashboard', ['location_id' => $brandShop->id]))
+        ->assertOk()
+        ->assertDontSee('Field Distribution &amp; SR', false)
+        ->assertDontSee('Active Field SRs');
+
+    // Super Admin on network view and Main Warehouse view STILL sees Field Distribution & SR
+    $this->actingAs($admin)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertSee('Field Distribution &amp; SR', false);
+
+    $this->actingAs($admin)
+        ->get(route('dashboard', ['location_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertSee('Field Distribution &amp; SR', false);
+});

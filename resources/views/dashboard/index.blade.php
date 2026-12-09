@@ -326,9 +326,9 @@
       </div>
     @endif
 
-    {{-- ── 2. Middle Row: Sales vs. Collection Trend (2 Cols) + Field Distribution (1 Col) ── --}}
-    <div class="grid gap-5 xl:grid-cols-3 items-stretch">
-      <div class="xl:col-span-2 flex flex-col">
+    {{-- ── 2. Middle Row: Sales vs. Collection Trend (+ Field Distribution & SR for HQ / Warehouse only) ── --}}
+    <div class="grid gap-5 {{ $isOutletScope ? 'grid-cols-1' : 'xl:grid-cols-3' }} items-stretch">
+      <div class="{{ $isOutletScope ? '' : 'xl:col-span-2' }} flex flex-col">
         @if ($dynamicChartPeriods)
           <x-dashboard.sales-chart 
             class="rv" 
@@ -340,16 +340,18 @@
           <x-dashboard.sales-chart class="rv" style="--i:5; --stagger:130ms; --d:100ms" />
         @endif
       </div>
-      <div class="xl:col-span-1 flex flex-col">
-        <x-dashboard.distribution-summary 
-          class="rv" 
-          style="--i:5; --stagger:130ms; --d:100ms" 
-          :dispatchedUnits="$todayDispatched"
-          :placedUnits="$todayPlaced"
-          :returnsCount="$todayInTransit"
-          :activeRoutes="$activeRoutes"
-        />
-      </div>
+      @unless ($isOutletScope)
+        <div class="xl:col-span-1 flex flex-col">
+          <x-dashboard.distribution-summary 
+            class="rv" 
+            style="--i:5; --stagger:130ms; --d:100ms" 
+            :dispatchedUnits="$todayDispatched"
+            :placedUnits="$todayPlaced"
+            :returnsCount="$todayInTransit"
+            :activeRoutes="$activeRoutes"
+          />
+        </div>
+      @endunless
     </div>
 
     {{-- ── 3. Third Row: Target Pie Chart (50%) + Brand Sales Share (50%) ── --}}
