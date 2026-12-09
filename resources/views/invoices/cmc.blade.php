@@ -85,19 +85,19 @@
         display: flex; align-items: center; justify-content: flex-end; padding: 0 7px;
         font-size: 12px; font-weight: 700; color: var(--ink);
     }
-    .foot .sr { margin-top: 6px; font-size: 9.5px; color: var(--muted); }
+    .foot .sr { margin-top: 5px; font-size: 10.5px; color: var(--muted); }
     .foot .sr strong { color: var(--ink); }
     .foot .terms-strip {
         margin-top: 5px; padding-top: 4px; border-top: 1px dashed var(--line);
-        font-size: 8px; line-height: 1.35; color: var(--muted);
+        font-size: 9.5px; line-height: 1.35; color: #374151;
     }
 
     .sign {
-        margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end;
-        padding-top: 14px; font-size: 9.5px; color: var(--muted);
+        margin-top: 18px; display: flex; justify-content: space-between; align-items: flex-end;
+        padding-top: 10px; font-size: 11px; font-weight: 600; color: #374151;
     }
-    .sign span { border-top: 1px solid #9ca3af; padding-top: 4px; min-width: 130px; text-align: center; }
-    .cmc-paid-seal { position: absolute; right: 24px; bottom: 52px; z-index: 5; }
+    .sign span { border-top: 1px solid #9ca3af; padding-top: 4px; min-width: 140px; text-align: center; }
+    .cmc-paid-seal { position: absolute; right: 24px; bottom: 58px; z-index: 5; }
 </style>
 @endpush
 

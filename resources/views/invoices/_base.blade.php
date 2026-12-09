@@ -130,15 +130,15 @@
         .policy-panel {
             margin-top: 8px;
             border: 1px solid #e5e7eb;
-            border-radius: 4px;
+            border-radius: 5px;
             background: #fafafa;
-            padding: 8px 11px;
+            padding: 10px 13px;
             break-inside: avoid;
             page-break-inside: avoid;
         }
         .policy-grid {
             display: flex;
-            gap: 15px;
+            gap: 16px;
             align-items: flex-start;
         }
         .policy-col {
@@ -147,25 +147,25 @@
         }
         .policy-col + .policy-col {
             border-left: 1px solid #e5e7eb;
-            padding-left: 14px;
+            padding-left: 15px;
         }
         .policy-heading {
-            font-size: 10.5px;
+            font-size: 12px;
             font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: .7px;
-            color: #374151;
-            margin-bottom: 4px;
+            letter-spacing: .6px;
+            color: #1f2937;
+            margin-bottom: 5px;
         }
         .policy-list {
             margin: 0;
-            padding-left: 15px;
-            font-size: 10.5px;
-            line-height: 1.34;
-            color: #4b5563;
+            padding-left: 16px;
+            font-size: 11.5px;
+            line-height: 1.4;
+            color: #374151;
         }
         .policy-list li {
-            margin-bottom: 2px;
+            margin-bottom: 3px;
         }
         .policy-list li:last-child {
             margin-bottom: 0;
@@ -174,21 +174,21 @@
             color: #111827;
         }
         .policy-note {
-            font-size: 10.5px;
-            line-height: 1.34;
-            color: #4b5563;
-            margin-bottom: 4px;
+            font-size: 11.5px;
+            line-height: 1.4;
+            color: #374151;
+            margin-bottom: 5px;
         }
         .policy-note strong {
             color: #111827;
         }
         .policy-declaration {
-            margin-top: 5px;
-            padding-top: 5px;
+            margin-top: 6px;
+            padding-top: 6px;
             border-top: 1px dashed #d1d5db;
-            font-size: 10px;
-            line-height: 1.32;
-            color: #374151;
+            font-size: 11.5px;
+            line-height: 1.38;
+            color: #1f2937;
         }
 
         @if (! empty($printBar))

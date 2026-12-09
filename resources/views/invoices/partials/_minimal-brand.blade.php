@@ -286,8 +286,8 @@
 
     /* Footer & Signatures */
     .footer-area {
-        margin-top: auto;
-        padding-top: 8px;
+        margin-top: 16px;
+        padding-top: 6px;
         break-inside: avoid;
         page-break-inside: avoid;
     }
@@ -295,30 +295,31 @@
         display: flex;
         justify-content: space-between;
         gap: 32px;
-        margin-top: 20px;
+        margin-top: 26px;
     }
     .sig {
-        width: 225px;
+        width: 240px;
         border-top: 1px solid #9ca3af;
-        padding-top: 5px;
-        font-size: 11px;
+        padding-top: 6px;
+        font-size: 12px;
         color: var(--muted);
     }
     .sig strong {
         display: block;
         color: var(--ink);
-        font-size: 12.5px;
+        font-size: 13.5px;
     }
     .sig.right { text-align: right; }
 
     .foot-note {
-        margin-top: 8px;
-        padding-top: 5px;
+        margin-top: 12px;
+        padding-top: 7px;
         border-top: 1px solid var(--line);
         display: flex;
         justify-content: space-between;
-        font-size: 10.5px;
-        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+        color: #374151;
     }
 </style>
 @endpush
