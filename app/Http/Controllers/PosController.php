@@ -222,6 +222,7 @@ class PosController extends Controller
 
                 $soldImeiLabels = [];
                 $seenProductUnitIds = [];
+                $autoAllocatedProductUnitIds = [];
 
                 foreach ($validated['items'] as $index => $item) {
                     $lockedUnit = $lockedUnits->get((int) $item['unit_id']);
@@ -264,6 +265,35 @@ class PosController extends Controller
                         }
 
                         $soldImeiLabels[] = $imeiLabel;
+                    }
+
+                    // If the cashier added the product without scanning every IMEI,
+                    // auto-allocate available in-stock IMEI units at this branch so
+                    // the device IMEI is recorded on the invoice and marked Sold.
+                    $remainingUnscanned = max(0, (int) $item['quantity'] - count($lineProductUnitIds));
+                    if ($remainingUnscanned > 0 && $lockedUnit?->product_id !== null) {
+                        $availableUnits = ProductUnit::query()
+                            ->where('product_id', $lockedUnit->product_id)
+                            ->where('location_id', $locationId)
+                            ->where('status', ProductUnitStatus::InStock->value)
+                            ->when($seenProductUnitIds !== [], fn (Builder $q) => $q->whereNotIn('id', array_keys($seenProductUnitIds)))
+                            ->whereDoesntHave('transferItems.transfer', fn (Builder $q) => $q->whereIn('status', [
+                                StockTransferStatus::Draft->value,
+                                StockTransferStatus::InTransit->value,
+                            ]))
+                            ->orderBy('id')
+                            ->lockForUpdate()
+                            ->take($remainingUnscanned)
+                            ->get();
+
+                        foreach ($availableUnits as $autoUnit) {
+                            $seenProductUnitIds[$autoUnit->id] = true;
+                            $autoAllocatedProductUnitIds[] = $autoUnit->id;
+                            $imeiLabel = $autoUnit->imei_1 ?: $autoUnit->imei_2;
+                            if (filled($imeiLabel)) {
+                                $soldImeiLabels[] = $imeiLabel;
+                            }
+                        }
                     }
                 }
 
@@ -362,9 +392,14 @@ class PosController extends Controller
 
                 SalesInvoiceService::post($invoice);
 
-                if ($lockedProductUnits->isNotEmpty()) {
+                $allSoldProductUnitIds = array_values(array_unique(array_merge(
+                    $lockedProductUnits->keys()->all(),
+                    $autoAllocatedProductUnitIds
+                )));
+
+                if ($allSoldProductUnitIds !== []) {
                     ProductUnit::query()
-                        ->whereIn('id', $lockedProductUnits->keys()->all())
+                        ->whereIn('id', $allSoldProductUnitIds)
                         ->update([
                             'status' => ProductUnitStatus::Sold->value,
                             'location_id' => $locationId,

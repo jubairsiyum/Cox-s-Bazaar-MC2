@@ -71,6 +71,126 @@
 
         .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+        /* Authentic rubber-stamp PAID seal for settled e-Invoices. */
+        .paid-seal {
+            display: inline-block;
+            border: 2.5px solid #15803d;
+            border-radius: 6px;
+            padding: 3px;
+            background: rgba(22, 163, 74, 0.045);
+            transform: rotate(-13deg);
+            opacity: 0.84;
+            pointer-events: none;
+            user-select: none;
+            text-align: center;
+        }
+        .paid-seal-inner {
+            border: 1px solid rgba(21, 128, 61, 0.65);
+            border-radius: 3px;
+            padding: 4px 16px 5px;
+        }
+        .paid-seal-text {
+            font-family: 'Oswald', 'Arial Narrow', Arial, sans-serif;
+            font-size: 25px;
+            font-weight: 700;
+            line-height: 1;
+            letter-spacing: 4px;
+            color: #15803d;
+            text-transform: uppercase;
+        }
+        .paid-seal-sub {
+            margin-top: 2px;
+            padding-top: 2px;
+            border-top: 1px solid rgba(21, 128, 61, 0.35);
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            color: #166534;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .paid-seal--compact {
+            border-width: 2px;
+            padding: 2px;
+        }
+        .paid-seal--compact .paid-seal-inner {
+            padding: 3px 11px 4px;
+        }
+        .paid-seal--compact .paid-seal-text {
+            font-size: 18px;
+            letter-spacing: 3px;
+        }
+        .paid-seal--compact .paid-seal-sub {
+            font-size: 6.5px;
+            letter-spacing: 1px;
+        }
+
+        /* Structured Terms, Warranty & Customer Care panel for A4 e-Invoices. */
+        .policy-panel {
+            margin-top: 8px;
+            border: 1px solid #e5e7eb;
+            border-radius: 4px;
+            background: #fafafa;
+            padding: 8px 11px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .policy-grid {
+            display: flex;
+            gap: 15px;
+            align-items: flex-start;
+        }
+        .policy-col {
+            flex: 1;
+            min-width: 0;
+        }
+        .policy-col + .policy-col {
+            border-left: 1px solid #e5e7eb;
+            padding-left: 14px;
+        }
+        .policy-heading {
+            font-size: 10.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .7px;
+            color: #374151;
+            margin-bottom: 4px;
+        }
+        .policy-list {
+            margin: 0;
+            padding-left: 15px;
+            font-size: 10.5px;
+            line-height: 1.34;
+            color: #4b5563;
+        }
+        .policy-list li {
+            margin-bottom: 2px;
+        }
+        .policy-list li:last-child {
+            margin-bottom: 0;
+        }
+        .policy-list strong {
+            color: #111827;
+        }
+        .policy-note {
+            font-size: 10.5px;
+            line-height: 1.34;
+            color: #4b5563;
+            margin-bottom: 4px;
+        }
+        .policy-note strong {
+            color: #111827;
+        }
+        .policy-declaration {
+            margin-top: 5px;
+            padding-top: 5px;
+            border-top: 1px dashed #d1d5db;
+            font-size: 10px;
+            line-height: 1.32;
+            color: #374151;
+        }
+
         @if (! empty($printBar))
         @media screen {
             html, body { background: #f1f5f9; }
@@ -100,7 +220,7 @@
             .pt-btn-primary { background: #1e3a8a; border-color: #1e3a8a; color: #ffffff; }
             .pt-btn-primary:hover { background: #1d4ed8; }
             .print-stage { box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12); background: #ffffff; }
-            .print-stage > .page { width: 210mm; min-height: 297mm; padding: 12mm 14mm; background: #ffffff; }
+            .print-stage > .page { width: 210mm; min-height: 297mm; padding: 8mm 10mm; background: #ffffff; }
         }
         @media print {
             .print-toolbar { display: none !important; }

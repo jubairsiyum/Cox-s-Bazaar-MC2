@@ -87,12 +87,17 @@
     }
     .foot .sr { margin-top: 6px; font-size: 9.5px; color: var(--muted); }
     .foot .sr strong { color: var(--ink); }
+    .foot .terms-strip {
+        margin-top: 5px; padding-top: 4px; border-top: 1px dashed var(--line);
+        font-size: 8px; line-height: 1.35; color: var(--muted);
+    }
 
     .sign {
         margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end;
         padding-top: 14px; font-size: 9.5px; color: var(--muted);
     }
     .sign span { border-top: 1px solid #9ca3af; padding-top: 4px; min-width: 130px; text-align: center; }
+    .cmc-paid-seal { position: absolute; right: 24px; bottom: 52px; z-index: 5; }
 </style>
 @endpush
 
@@ -149,7 +154,19 @@
                     @php $line = $chunk->values()->get($i); @endphp
                     <tr>
                         <td class="sl">{{ str_pad((string) ($pageIndex * $rowsPerPage + $i + 1), 2, '0', STR_PAD_LEFT) }}</td>
-                        <td><div class="d bn">{{ $line['description'] ?? '' }}@if (! empty($line['imei']))<small>IMEI: {{ $line['imei'] }}</small>@endif</div></td>
+                        <td>
+                            <div class="d bn">
+                                {{ $line['description'] ?? '' }}
+                                @if (! empty($line['specs']))
+                                    <small>{{ implode(' · ', array_slice($line['specs'], 0, 3)) }}</small>
+                                @endif
+                                @if (! empty($line['imeis']))
+                                    <small>IMEI: {{ implode(', ', $line['imeis']) }}</small>
+                                @elseif (! empty($line['imei']))
+                                    <small>IMEI: {{ $line['imei'] }}</small>
+                                @endif
+                            </div>
+                        </td>
                         <td class="r">{{ $line ? $line['qty'] : '' }}</td>
                         <td class="r">{{ $line ? $fmt($line['rate']) : '' }}</td>
                         <td class="r">{{ $line ? $fmt($line['amount']) : '' }}</td>
@@ -169,7 +186,17 @@
             @if (! empty($settings['sr_mobiles']))
                 <div class="sr"><strong>SR Mobile:</strong> {{ $settings['sr_mobiles'] }}</div>
             @endif
+            @if ($isLast)
+                <div class="terms-strip">
+                    <strong>Terms:</strong> {{ $shop['terms'] ?: 'Warranty as per brand policy. Keep original memo & box for service.' }}
+                    <span class="bn"> · বিক্রিত মাল ফেরত নেওয়া হয় না।</span>
+                </div>
+            @endif
         </div>
+
+        @if ($isLast && ! empty($is_paid))
+            @include('invoices.partials._paid-seal', ['compact' => true, 'class' => 'cmc-paid-seal'])
+        @endif
 
         <div class="sign">
             <span>Customer Signature</span>

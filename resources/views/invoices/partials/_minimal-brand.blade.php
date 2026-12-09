@@ -7,7 +7,14 @@
     $settings = $shop['settings'] ?? [];
     $due = (float) ($totals['due'] ?? 0);
     $paid = (float) ($totals['paid'] ?? 0);
-    $status = $due <= 0 ? 'PAID' : ($paid > 0 ? 'PARTIAL' : 'DUE');
+    $isPaid = (bool) ($is_paid ?? false);
+    $status = match (true) {
+        ($invoice_status ?? null) === 'voided' || ($payment_status ?? null) === 'cancelled' => 'CANCELLED',
+        ($invoice_status ?? null) === 'draft' => 'DRAFT',
+        $isPaid => 'PAID',
+        $paid > 0 => 'PARTIAL',
+        default => 'DUE',
+    };
     $brandLogo = $brand_logos[$brand['key']] ?? $shop['logo_uri'] ?? null;
     $primaryImei = collect($lines)->pluck('imei')->filter()->first();
     $accent = $brand['accent'];
@@ -17,7 +24,7 @@
 
 @section('title', ($brand['doc_title'] ?? 'Invoice').' '.$invoice_no)
 @section('page', 'A4')
-@section('margin', '14mm 15mm')
+@section('margin', '8mm 10mm')
 
 @push('styles')
 <style>
@@ -33,17 +40,17 @@
     .page {
         display: flex;
         flex-direction: column;
-        min-height: 269mm;
+        min-height: 272mm;
         background: #ffffff;
         color: var(--ink);
-        font-size: 10.5px;
-        line-height: 1.45;
+        font-size: 13px;
+        line-height: 1.38;
     }
 
     .accent-bar {
-        height: 3px;
+        height: 4px;
         background: var(--accent);
-        margin-bottom: 18px;
+        margin-bottom: 9px;
     }
     .accent-bar.split {
         background: linear-gradient(90deg, var(--accent) 0 78%, var(--accent2) 78% 100%);
@@ -54,8 +61,8 @@
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        gap: 24px;
-        padding-bottom: 16px;
+        gap: 20px;
+        padding-bottom: 10px;
         border-bottom: 1px solid var(--line);
     }
     .brand-col { flex: 1; }
@@ -68,132 +75,145 @@
         margin-bottom: 8px;
     }
     .shop-name {
-        font-size: 15px;
+        font-size: 21px;
         font-weight: 700;
         color: var(--ink);
         letter-spacing: -.1px;
     }
     .shop-tagline {
-        font-size: 9.5px;
+        font-size: 11.5px;
         color: var(--muted);
         text-transform: uppercase;
-        letter-spacing: .8px;
+        letter-spacing: .7px;
         margin-top: 1px;
     }
     .shop-contact {
-        margin-top: 6px;
-        font-size: 9.8px;
+        margin-top: 4px;
+        font-size: 12px;
         color: var(--muted);
-        line-height: 1.5;
+        line-height: 1.4;
     }
 
     .doc-col {
         text-align: right;
-        min-width: 185px;
+        min-width: 215px;
     }
     .doc-title {
-        font-size: 20px;
+        font-size: 25px;
         font-weight: 700;
-        letter-spacing: 2px;
+        letter-spacing: 1.8px;
         text-transform: uppercase;
         color: var(--ink);
         line-height: 1;
     }
     .doc-no {
-        margin-top: 8px;
+        margin-top: 6px;
         font-family: 'Courier New', Courier, monospace;
-        font-size: 12px;
+        font-size: 15px;
         font-weight: 700;
         color: var(--ink);
     }
     .doc-date {
         margin-top: 3px;
-        font-size: 10px;
+        font-size: 12px;
         color: var(--muted);
     }
     .status {
         display: inline-block;
-        margin-top: 7px;
-        padding: 2px 8px;
-        font-size: 8.8px;
+        margin-top: 5px;
+        padding: 3px 11px;
+        font-size: 11px;
         font-weight: 700;
         letter-spacing: 1px;
         text-transform: uppercase;
-        border: 1px solid var(--line);
+        border: 1.5px solid var(--line);
         color: var(--ink);
     }
     .status.PAID { border-color: #16a34a; color: #15803d; }
     .status.PARTIAL { border-color: #d97706; color: #b45309; }
     .status.DUE { border-color: #dc2626; color: #b91c1c; }
+    .status.CANCELLED, .status.DRAFT { border-color: #6b7280; color: #4b5563; }
 
     /* Bill To & Meta */
     .meta-row {
         display: flex;
         justify-content: space-between;
-        gap: 32px;
-        padding: 14px 0 16px;
+        gap: 20px;
+        padding: 8px 0 9px;
         border-bottom: 1px solid var(--line);
     }
     .meta-block { flex: 1; }
-    .meta-block.right { max-width: 240px; }
+    .meta-block.right { max-width: 280px; }
     .micro {
-        font-size: 8.5px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 1.1px;
-        color: var(--muted);
-        margin-bottom: 5px;
-    }
-    .cust-name {
-        font-size: 12px;
-        font-weight: 700;
-        color: var(--ink);
-    }
-    .cust-line {
-        font-size: 10px;
-        color: var(--muted);
-        margin-top: 2px;
-    }
-    .kv { width: 100%; border-collapse: collapse; }
-    .kv td { padding: 2px 0; font-size: 10px; }
-    .kv td:first-child { color: var(--muted); }
-    .kv td:last-child { text-align: right; font-weight: 600; color: var(--ink); }
-
-    /* Items Table */
-    table.items {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 14px;
-    }
-    table.items thead { display: table-header-group; }
-    table.items th {
-        padding: 8px 6px;
-        font-size: 8.8px;
+        font-size: 10.5px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: .9px;
         color: var(--muted);
+        margin-bottom: 3px;
+    }
+    .cust-name {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--ink);
+    }
+    .cust-line {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: 2px;
+    }
+    .kv { width: 100%; border-collapse: collapse; }
+    .kv td { padding: 1.5px 0; font-size: 12.5px; }
+    .kv td:first-child { color: var(--muted); }
+    .kv td:last-child { text-align: right; font-weight: 600; color: var(--ink); }
+
+    /* Items Table */
+    .items-wrap {
+        min-height: 14mm;
+    }
+    table.items {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 8px;
+    }
+    table.items thead { display: table-header-group; }
+    table.items th {
+        padding: 7px 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .7px;
+        color: var(--muted);
         text-align: left;
-        border-bottom: 1.5px solid var(--accent);
+        border-bottom: 2px solid var(--accent);
     }
     table.items td {
-        padding: 9px 6px;
+        padding: 7px 6px;
         border-bottom: 1px solid var(--line);
         vertical-align: top;
-        font-size: 10.5px;
+        font-size: 13.5px;
         color: var(--ink);
     }
     table.items tr { page-break-inside: avoid; break-inside: avoid; }
-    table.items .sl { width: 32px; color: var(--muted); }
-    table.items .qty { width: 52px; text-align: center; }
+    table.items .sl { width: 34px; color: var(--muted); font-size: 12.5px; }
+    table.items .qty { width: 54px; text-align: center; font-weight: 700; }
     table.items .r { text-align: right; white-space: nowrap; }
-    table.items .amt { font-weight: 600; }
+    table.items .amt { font-weight: 700; }
+    table.items .item-title { font-weight: 700; color: var(--ink); line-height: 1.28; }
+    table.items .item-specs {
+        display: block;
+        margin-top: 2px;
+        font-size: 11.5px;
+        color: var(--muted);
+        line-height: 1.32;
+    }
     table.items .imei {
         display: block;
         margin-top: 2px;
         font-family: 'Courier New', Courier, monospace;
-        font-size: 9px;
-        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        color: #111827;
     }
 
     /* Optional IMEI strip (OPPO Brandshop) */
@@ -212,45 +232,49 @@
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        gap: 32px;
-        margin-top: 18px;
+        gap: 20px;
+        margin-top: 10px;
         break-inside: avoid;
         page-break-inside: avoid;
     }
     .summary-left { flex: 1; }
     .words {
-        padding-bottom: 10px;
+        padding-bottom: 8px;
         border-bottom: 1px solid var(--line);
     }
     .words-val {
-        font-size: 10.5px;
+        font-size: 13px;
         font-weight: 600;
         color: var(--ink);
     }
     .extra-note {
-        margin-top: 10px;
-        font-size: 9.5px;
+        margin-top: 7px;
+        font-size: 11.5px;
         color: var(--muted);
         white-space: pre-line;
-        line-height: 1.5;
+        line-height: 1.4;
+    }
+    .paid-seal-slot {
+        margin-top: 8px;
+        padding-left: 6px;
     }
 
     .totals {
-        width: 235px;
+        width: 275px;
         flex: none;
         border-collapse: collapse;
     }
     .totals td {
-        padding: 4.5px 0;
-        font-size: 10.2px;
+        padding: 4px 0;
+        font-size: 13px;
     }
     .totals td:first-child { color: var(--muted); }
     .totals td:last-child { text-align: right; font-weight: 600; color: var(--ink); white-space: nowrap; }
     .totals tr.grand td {
-        padding: 8px 0;
-        border-top: 1.5px solid var(--line-strong);
-        border-bottom: 1.5px solid var(--line-strong);
-        font-size: 12.5px;
+        padding: 7px 0;
+        border-top: 2px solid var(--line-strong);
+        border-bottom: 2px solid var(--line-strong);
+        font-size: 16.5px;
         font-weight: 700;
         color: var(--ink);
     }
@@ -263,37 +287,37 @@
     /* Footer & Signatures */
     .footer-area {
         margin-top: auto;
-        padding-top: 28px;
+        padding-top: 8px;
         break-inside: avoid;
         page-break-inside: avoid;
     }
     .sigs {
         display: flex;
         justify-content: space-between;
-        gap: 40px;
-        margin-top: 32px;
+        gap: 32px;
+        margin-top: 20px;
     }
     .sig {
-        width: 190px;
+        width: 225px;
         border-top: 1px solid #9ca3af;
-        padding-top: 6px;
-        font-size: 9.5px;
+        padding-top: 5px;
+        font-size: 11px;
         color: var(--muted);
     }
     .sig strong {
         display: block;
         color: var(--ink);
-        font-size: 10px;
+        font-size: 12.5px;
     }
     .sig.right { text-align: right; }
 
     .foot-note {
-        margin-top: 16px;
-        padding-top: 8px;
+        margin-top: 8px;
+        padding-top: 5px;
         border-top: 1px solid var(--line);
         display: flex;
         justify-content: space-between;
-        font-size: 9px;
+        font-size: 10.5px;
         color: var(--muted);
     }
 </style>
@@ -354,35 +378,42 @@
         </div>
     </div>
 
-    <table class="items">
-        <thead>
-            <tr>
-                <th class="sl">#</th>
-                <th>Description</th>
-                <th class="qty">Qty</th>
-                <th class="r">Rate (৳)</th>
-                <th class="r">Amount (৳)</th>
-            </tr>
-        </thead>
-        <tbody>
-        @forelse ($lines as $line)
-            <tr>
-                <td class="sl">{{ str_pad((string) $line['sl'], 2, '0', STR_PAD_LEFT) }}</td>
-                <td class="bn">
-                    {{ $line['description'] }}
-                    @if (! empty($line['imei']))
-                        <span class="imei">IMEI: {{ $line['imei'] }}</span>
-                    @endif
-                </td>
-                <td class="qty">{{ $line['qty'] }}</td>
-                <td class="r">{{ $fmt($line['rate']) }}</td>
-                <td class="r amt">{{ $fmt($line['amount']) }}</td>
-            </tr>
-        @empty
-            <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:18px">No items</td></tr>
-        @endforelse
-        </tbody>
-    </table>
+    <div class="items-wrap">
+        <table class="items">
+            <thead>
+                <tr>
+                    <th class="sl">#</th>
+                    <th>Description</th>
+                    <th class="qty">Qty</th>
+                    <th class="r">Rate (৳)</th>
+                    <th class="r">Amount (৳)</th>
+                </tr>
+            </thead>
+            <tbody>
+            @forelse ($lines as $line)
+                <tr>
+                    <td class="sl">{{ str_pad((string) $line['sl'], 2, '0', STR_PAD_LEFT) }}</td>
+                    <td class="bn">
+                        <div class="item-title">{{ $line['description'] }}</div>
+                        @if (! empty($line['specs']))
+                            <span class="item-specs">{{ implode(' · ', $line['specs']) }}</span>
+                        @endif
+                        @if (! empty($line['imeis']))
+                            <span class="imei">IMEI: {{ implode(', ', $line['imeis']) }}</span>
+                        @elseif (! empty($line['imei']))
+                            <span class="imei">IMEI: {{ $line['imei'] }}</span>
+                        @endif
+                    </td>
+                    <td class="qty">{{ $line['qty'] }}</td>
+                    <td class="r">{{ $fmt($line['rate']) }}</td>
+                    <td class="r amt">{{ $fmt($line['amount']) }}</td>
+                </tr>
+            @empty
+                <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:18px">No items</td></tr>
+            @endforelse
+            </tbody>
+        </table>
+    </div>
 
     @if (! empty($brand['show_imei_boxes']))
         <div class="imei-strip">
@@ -402,8 +433,14 @@
                 <div class="extra-note"><span class="micro" style="display:block;margin-bottom:2px">Bank Details</span>{{ str_replace(' | ', "\n", $shop['bank_info']) }}</div>
             @endif
 
-            @if (! empty($note) || ! empty($shop['terms']))
-                <div class="extra-note bn"><span class="micro" style="display:block;margin-bottom:2px">Notes &amp; Warranty</span>@if (! empty($note)){{ $note }}{{ "\n" }}@endif{{ $shop['terms'] }}</div>
+            @if (! empty($note))
+                <div class="extra-note bn"><span class="micro" style="display:block;margin-bottom:2px">Invoice Notes</span>{{ $note }}</div>
+            @endif
+
+            @if ($isPaid)
+                <div class="paid-seal-slot">
+                    @include('invoices.partials._paid-seal')
+                </div>
             @endif
         </div>
 
@@ -422,6 +459,7 @@
     </div>
 
     <div class="footer-area">
+        @include('invoices.partials._policy-block')
         <div class="sigs">
             <div class="sig"><strong>Customer Signature</strong><span class="bn">ক্রেতার স্বাক্ষর</span></div>
             <div class="sig right"><strong>For {{ $shop['display_name'] }}</strong><span class="bn">বিক্রেতার স্বাক্ষর</span></div>

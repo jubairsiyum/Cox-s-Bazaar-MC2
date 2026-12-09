@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\ProductUnitStatus;
+use App\Enums\SalesInvoiceStatus;
+use App\Enums\SalesPaymentStatus;
 use App\Helpers\Money;
 use App\Models\Location;
+use App\Models\ProductUnit;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
 use App\Support\ShopBranding;
@@ -112,19 +116,13 @@ class InvoicePdfService
      */
     public function viewData(SalesInvoice $invoice): array
     {
-        $invoice->loadMissing(['items.unit.product', 'customer', 'location', 'salesOrder']);
-
-        $lines = [];
-        foreach ($invoice->items as $index => $item) {
-            $lines[] = [
-                'sl' => $index + 1,
-                'description' => $item->unit?->displayName() ?? 'Item',
-                'imei' => null,
-                'qty' => (int) $item->quantity,
-                'rate' => (float) $item->unit_price,
-                'amount' => (float) $item->subtotal,
-            ];
-        }
+        $invoice->loadMissing([
+            'items.unit.product.brand',
+            'items.unit.product.category',
+            'customer',
+            'location',
+            'salesOrder',
+        ]);
 
         $orderReference = null;
         $rawNote = trim((string) ($invoice->note ?? ''));
@@ -134,15 +132,148 @@ class InvoicePdfService
             $orderReference = 'Generated from Sales Order '.$invoice->salesOrder->order_no;
         }
 
+        // Extract any IMEIs recorded on the invoice note (e.g. POS scanned IMEIs)
+        // and resolve full ProductUnit records so both IMEI 1 & IMEI 2 appear on the matching line.
+        $extractedImeis = $this->extractImeisFromNote($rawNote);
+        $matchedProductUnits = $extractedImeis === []
+            ? collect()
+            : ProductUnit::query()
+                ->whereIn('imei_1', $extractedImeis)
+                ->orWhereIn('imei_2', $extractedImeis)
+                ->get(['id', 'product_id', 'imei_1', 'imei_2']);
+
+        $unitsByProduct = $matchedProductUnits->groupBy('product_id');
+        $matchedImeiValues = $matchedProductUnits
+            ->flatMap(static fn (ProductUnit $pu): array => array_filter([$pu->imei_1, $pu->imei_2]))
+            ->map(static fn (string $val): string => strtolower($val))
+            ->flip();
+
+        $unmatchedImeis = array_values(array_filter(
+            $extractedImeis,
+            static fn (string $code): bool => ! $matchedImeiValues->has(strtolower($code))
+        ));
+
+        $lines = [];
+        $usedFallbackImeis = false;
+        foreach ($invoice->items as $index => $item) {
+            $product = $item->unit?->product;
+            $productId = $product?->id;
+
+            $lineImeis = [];
+            if ($productId !== null && $unitsByProduct->has($productId)) {
+                foreach ($unitsByProduct->get($productId) as $pu) {
+                    $lineImeis[] = [
+                        'imei_1' => $pu->imei_1,
+                        'imei_2' => $pu->imei_2,
+                    ];
+                }
+            } elseif (! $usedFallbackImeis && $unmatchedImeis !== []) {
+                foreach ($unmatchedImeis as $code) {
+                    $lineImeis[] = [
+                        'imei_1' => $code,
+                        'imei_2' => null,
+                    ];
+                }
+                $usedFallbackImeis = true;
+            } elseif ($productId !== null) {
+                // Fallback for historical or non-POS invoices where IMEI wasn't stamped in note:
+                // prefer Sold units at this location, then InStock units at this location, then any unit with IMEI.
+                $fallbackUnits = ProductUnit::query()
+                    ->where('product_id', $productId)
+                    ->where(static function ($q): void {
+                        $q->whereNotNull('imei_1')->orWhereNotNull('imei_2');
+                    })
+                    ->orderByRaw(
+                        'CASE WHEN location_id = ? AND status = ? THEN 0 WHEN location_id = ? AND status = ? THEN 1 WHEN status = ? THEN 2 ELSE 3 END',
+                        [
+                            $invoice->location_id,
+                            ProductUnitStatus::Sold->value,
+                            $invoice->location_id,
+                            ProductUnitStatus::InStock->value,
+                            ProductUnitStatus::Sold->value,
+                        ]
+                    )
+                    ->latest('updated_at')
+                    ->take(max(1, (int) $item->quantity))
+                    ->get(['imei_1', 'imei_2']);
+
+                foreach ($fallbackUnits as $pu) {
+                    $lineImeis[] = [
+                        'imei_1' => $pu->imei_1,
+                        'imei_2' => $pu->imei_2,
+                    ];
+                }
+            }
+
+            $imeiLabels = [];
+            foreach ($lineImeis as $pair) {
+                if (filled($pair['imei_1']) && filled($pair['imei_2'])) {
+                    $imeiLabels[] = $pair['imei_1'].' / '.$pair['imei_2'];
+                } elseif (filled($pair['imei_1'])) {
+                    $imeiLabels[] = (string) $pair['imei_1'];
+                } elseif (filled($pair['imei_2'])) {
+                    $imeiLabels[] = (string) $pair['imei_2'];
+                }
+            }
+
+            $primaryImei = $lineImeis[0]['imei_1'] ?? $lineImeis[0]['imei_2'] ?? null;
+
+            $specs = array_values(array_filter([
+                filled($product?->brand?->name) ? 'Brand: '.$product->brand->name : null,
+                filled($product?->model) ? 'Model: '.$product->model : null,
+                filled($product?->storage) ? 'Storage: '.$product->storage : null,
+                filled($product?->color) ? 'Color: '.$product->color : null,
+                filled($product?->category?->name) ? 'Category: '.$product->category->name : null,
+                filled($product?->product_id) ? 'SKU: '.$product->product_id : null,
+                filled($product?->barcode) ? 'Barcode: '.$product->barcode : null,
+            ]));
+
+            $lines[] = [
+                'sl' => $index + 1,
+                'description' => $product?->name ?: ($item->unit?->displayName() ?? 'Item'),
+                'brand' => $product?->brand?->name,
+                'category' => $product?->category?->name,
+                'model' => $product?->model,
+                'storage' => $product?->storage,
+                'color' => $product?->color,
+                'sku' => $product?->product_id,
+                'barcode' => $product?->barcode,
+                'specs' => $specs,
+                'imei' => $primaryImei,
+                'imeis' => $imeiLabels,
+                'qty' => (int) $item->quantity,
+                'rate' => (float) $item->unit_price,
+                'amount' => (float) $item->subtotal,
+            ];
+        }
+
         if ($rawNote !== '') {
-            $filtered = array_filter(
-                array_map('trim', preg_split('/\R/', $rawNote) ?: []),
-                static fn (string $line): bool => $line !== ''
-                    && preg_match('/^Generated from Sales Order\s+\S+$/i', $line) !== 1
-                    && preg_match('/^POS sale$/i', $line) !== 1
-            );
+            $filtered = [];
+            foreach (preg_split('/\R/', $rawNote) ?: [] as $line) {
+                $trimmed = trim($line);
+                if ($trimmed === ''
+                    || preg_match('/^Generated from Sales Order\s+\S+$/i', $trimmed) === 1
+                    || preg_match('/^POS sale$/i', $trimmed) === 1) {
+                    continue;
+                }
+
+                // Strip inline IMEI summary already displayed on line items.
+                if ($extractedImeis !== []) {
+                    $trimmed = trim((string) preg_replace('/(?:\s*\|\s*)?IMEI:\s*[0-9A-Za-z,\s\-]+/i', '', $trimmed));
+                    $trimmed = trim($trimmed, " |\t");
+                    if ($trimmed === '') {
+                        continue;
+                    }
+                }
+
+                $filtered[] = $trimmed;
+            }
             $cleanNote = implode("\n", $filtered);
         }
+
+        $isPaid = $invoice->status === SalesInvoiceStatus::Posted
+            && $invoice->payment_status === SalesPaymentStatus::Paid
+            && round((float) $invoice->due_amount, 2) <= 0.0;
 
         return $this->compose(
             snapshot: $this->snapshotOf($invoice),
@@ -166,6 +297,9 @@ class InvoicePdfService
             note: $cleanNote !== '' ? $cleanNote : null,
             expectedDate: $invoice->salesOrder?->expected_date,
             orderReference: $orderReference,
+            paymentStatus: $invoice->payment_status?->value,
+            invoiceStatus: $invoice->status?->value,
+            isPaid: $isPaid,
         );
     }
 
@@ -200,10 +334,46 @@ class InvoicePdfService
     public function dummyInvoiceData(string $template, array $overrides = []): array
     {
         $lines = [
-            ['sl' => 1, 'description' => 'Realme C67 4G (8GB/128GB) Sunny Oasis', 'imei' => '867530912345678', 'qty' => 1, 'rate' => 17990.0, 'amount' => 17990.0],
-            ['sl' => 2, 'description' => 'Tempered Glass Protector', 'imei' => null, 'qty' => 2, 'rate' => 250.0, 'amount' => 500.0],
-            ['sl' => 3, 'description' => '20W Fast Charger with Type-C Cable', 'imei' => null, 'qty' => 1, 'rate' => 850.0, 'amount' => 850.0],
-            ['sl' => 4, 'description' => 'Back Cover (স্বচ্ছ সিলিকন)', 'imei' => null, 'qty' => 1, 'rate' => 300.0, 'amount' => 300.0],
+            [
+                'sl' => 1,
+                'description' => 'Realme C67 4G',
+                'specs' => ['Brand: realme', 'Model: C67 4G', 'Storage: 8GB/128GB', 'Color: Sunny Oasis', 'SKU: PRD-0101'],
+                'imei' => '867530912345678',
+                'imeis' => ['867530912345678 / 867530912345686'],
+                'qty' => 1,
+                'rate' => 17990.0,
+                'amount' => 17990.0,
+            ],
+            [
+                'sl' => 2,
+                'description' => 'Tempered Glass Protector',
+                'specs' => ['Category: Accessories', 'SKU: PRD-0204'],
+                'imei' => null,
+                'imeis' => [],
+                'qty' => 2,
+                'rate' => 250.0,
+                'amount' => 500.0,
+            ],
+            [
+                'sl' => 3,
+                'description' => '20W Fast Charger with Type-C Cable',
+                'specs' => ['Brand: realme', 'Category: Accessories', 'Color: White'],
+                'imei' => null,
+                'imeis' => [],
+                'qty' => 1,
+                'rate' => 850.0,
+                'amount' => 850.0,
+            ],
+            [
+                'sl' => 4,
+                'description' => 'Back Cover (স্বচ্ছ সিলিকন)',
+                'specs' => ['Category: Accessories', 'Color: Transparent'],
+                'imei' => null,
+                'imeis' => [],
+                'qty' => 1,
+                'rate' => 300.0,
+                'amount' => 300.0,
+            ],
         ];
 
         $subtotal = 19640.0;
@@ -436,6 +606,30 @@ class InvoicePdfService
     // ── Internals ───────────────────────────────────────────────────────────
 
     /**
+     * Extract normalized IMEI strings from an invoice note (e.g. "IMEI: 351234..., 359876...").
+     *
+     * @return list<string>
+     */
+    private function extractImeisFromNote(string $rawNote): array
+    {
+        if ($rawNote === '' || preg_match_all('/IMEI:\s*([0-9A-Za-z,\s\-]+)/i', $rawNote, $matches) < 1) {
+            return [];
+        }
+
+        $codes = [];
+        foreach ($matches[1] as $segment) {
+            foreach (explode(',', $segment) as $part) {
+                $normalized = ProductUnit::normalizeImei($part);
+                if ($normalized !== null) {
+                    $codes[] = $normalized;
+                }
+            }
+        }
+
+        return array_values(array_unique($codes));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function snapshotOf(SalesInvoice $invoice): array
@@ -462,8 +656,31 @@ class InvoicePdfService
      * @param  array<string, float>  $totals
      * @return array<string, mixed>
      */
-    private function compose(array $snapshot, string $number, ?CarbonInterface $date, array $customer, array $lines, array $totals, ?string $note, ?CarbonInterface $expectedDate = null, ?string $orderReference = null): array
-    {
+    private function compose(
+        array $snapshot,
+        string $number,
+        ?CarbonInterface $date,
+        array $customer,
+        array $lines,
+        array $totals,
+        ?string $note,
+        ?CarbonInterface $expectedDate = null,
+        ?string $orderReference = null,
+        ?string $paymentStatus = null,
+        ?string $invoiceStatus = null,
+        ?bool $isPaid = null,
+    ): array {
+        $due = round((float) ($totals['due'] ?? 0), 2);
+        $paid = round((float) ($totals['paid'] ?? 0), 2);
+
+        $resolvedPaymentStatus = $paymentStatus ?? ($due <= 0.0 ? SalesPaymentStatus::Paid->value : ($paid > 0.0 ? SalesPaymentStatus::Partial->value : SalesPaymentStatus::Due->value));
+        $resolvedIsPaid = $isPaid ?? (
+            $invoiceStatus !== SalesInvoiceStatus::Voided->value
+            && $invoiceStatus !== SalesInvoiceStatus::Draft->value
+            && $resolvedPaymentStatus === SalesPaymentStatus::Paid->value
+            && $due <= 0.0
+        );
+
         return [
             'fonts' => $this->fonts(),
             'brand_logos' => $this->brandLogos(),
@@ -477,6 +694,9 @@ class InvoicePdfService
             'totals' => $totals,
             'in_words' => Money::toWords($totals['total'] ?? 0),
             'note' => $note,
+            'payment_status' => $resolvedPaymentStatus,
+            'invoice_status' => $invoiceStatus,
+            'is_paid' => $resolvedIsPaid,
         ];
     }
 

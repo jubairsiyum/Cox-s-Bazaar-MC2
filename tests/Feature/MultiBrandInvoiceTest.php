@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Enums\ProductUnitStatus;
+use App\Enums\SalesInvoiceStatus;
 use App\Enums\StockTransferStatus;
+use App\Models\Brand;
+use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
@@ -339,4 +343,197 @@ it('renders the delivery challan for warehouse to shop transfers with IMEIs and 
         ->toContain('867530912345678')
         ->toContain('867530912345686')
         ->toContain('পণ্য বুঝে নেওয়ার সময় গণনা করে দেখুন।');
+});
+
+it('shows the PAID seal on fully paid posted e-Invoices across all templates', function () {
+    $pdfService = app(InvoicePdfService::class);
+    $shopNames = [
+        'S.A Mobile World',
+        Location::MAIN_WAREHOUSE_NAME,
+        'Realme Store',
+        'Tecno Store',
+        'OPPO Store',
+    ];
+
+    foreach ($shopNames as $shopName) {
+        $shop = Location::where('name', $shopName)->firstOrFail();
+
+        $paidInvoice = SalesInvoice::factory()->posted()->create([
+            'location_id' => $shop->id,
+            'subtotal' => 15000,
+            'grand_total' => 15000,
+            'paid_amount' => 15000,
+        ]);
+
+        $html = $pdfService->html($paidInvoice);
+
+        expect($html)
+            ->toContain('data-paid-seal="true"')
+            ->toContain('PAID')
+            ->toContain('SETTLED');
+    }
+
+    // Also verify via the browser print endpoint
+    actingAsSuperAdmin();
+    $realme = Location::where('name', 'Realme Store')->firstOrFail();
+    $paidInvoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $realme->id,
+        'subtotal' => 20000,
+        'grand_total' => 20000,
+        'paid_amount' => 20000,
+    ]);
+
+    $this->get(route('sales-invoices.print', $paidInvoice))
+        ->assertOk()
+        ->assertSee('data-paid-seal="true"', false)
+        ->assertSee('SETTLED');
+});
+
+it('omits the PAID seal on unpaid, partial, draft, and voided e-Invoices', function () {
+    $pdfService = app(InvoicePdfService::class);
+    $shop = Location::where('name', 'S.A Mobile World')->firstOrFail();
+
+    // 1. Posted + Unpaid (Due)
+    $dueInvoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $shop->id,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+        'paid_amount' => 0,
+    ]);
+
+    expect($pdfService->html($dueInvoice))
+        ->not->toContain('data-paid-seal="true"')
+        ->toContain('<span class="status DUE">DUE</span>');
+
+    // 2. Posted + Partial
+    $partialInvoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $shop->id,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+        'paid_amount' => 5000,
+    ]);
+
+    expect($pdfService->html($partialInvoice))
+        ->not->toContain('data-paid-seal="true"')
+        ->toContain('<span class="status PARTIAL">PARTIAL</span>');
+
+    // 3. Draft (even with 0 due)
+    $draftInvoice = SalesInvoice::factory()->create([
+        'location_id' => $shop->id,
+        'status' => SalesInvoiceStatus::Draft,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+        'paid_amount' => 15000,
+    ]);
+
+    expect($pdfService->html($draftInvoice))
+        ->not->toContain('data-paid-seal="true"')
+        ->toContain('<span class="status DRAFT">DRAFT</span>');
+
+    // 4. Voided (due_amount is 0, payment_status is Cancelled)
+    $voidedInvoice = SalesInvoice::factory()->create([
+        'location_id' => $shop->id,
+        'status' => SalesInvoiceStatus::Voided,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+        'paid_amount' => 0,
+    ]);
+
+    expect($pdfService->html($voidedInvoice))
+        ->not->toContain('data-paid-seal="true"')
+        ->toContain('<span class="status CANCELLED">CANCELLED</span>');
+});
+
+it('displays IMEI 1, IMEI 2, and available product parameters on e-Invoice line items', function () {
+    $shop = Location::where('name', 'OPPO Store')->firstOrFail();
+    $brand = Brand::factory()->create(['name' => 'OPPO']);
+    $category = Category::factory()->create(['name' => 'Smartphone']);
+    $product = Product::factory()->create([
+        'name' => 'OPPO Reno 12',
+        'brand_id' => $brand->id,
+        'category_id' => $category->id,
+        'model' => 'CPH2625',
+        'storage' => '12GB/256GB',
+        'color' => 'Astro Silver',
+        'product_id' => 'PRD-9012',
+        'barcode' => '6932169390123',
+    ]);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 5]);
+
+    ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $shop->id,
+        'status' => ProductUnitStatus::Sold,
+        'imei_1' => '867530911112222',
+        'imei_2' => '867530933334444',
+    ]);
+
+    $invoice = SalesInvoice::factory()->posted()->create([
+        'location_id' => $shop->id,
+        'subtotal' => 45000,
+        'grand_total' => 45000,
+        'paid_amount' => 45000,
+        'note' => 'Gift box included | IMEI: 867530911112222',
+    ]);
+
+    $invoice->items()->create([
+        'unit_id' => $unit->id,
+        'quantity' => 1,
+        'unit_price' => 45000,
+        'discount' => 0,
+        'subtotal' => 45000,
+    ]);
+
+    $html = app(InvoicePdfService::class)->html($invoice);
+
+    expect($html)
+        ->toContain('OPPO Reno 12')
+        ->toContain('Brand: OPPO')
+        ->toContain('Model: CPH2625')
+        ->toContain('Storage: 12GB/256GB')
+        ->toContain('Color: Astro Silver')
+        ->toContain('Category: Smartphone')
+        ->toContain('SKU: PRD-9012')
+        ->toContain('Barcode: 6932169390123')
+        ->toContain('IMEI: 867530911112222 / 867530933334444')
+        ->toContain('Gift box included')
+        ->toContain('data-paid-seal="true"');
+});
+
+it('auto-allocates and displays IMEI on e-Invoices even when sold without scanning IMEI on POS or via fallback', function () {
+    actingAsSuperAdmin();
+
+    $shop = Location::where('name', 'Realme Store')->firstOrFail();
+    $product = Product::factory()->create(['name' => 'Realme 12 Pro', 'sale_price' => 32000]);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 5]);
+    stockAtLocation($unit, 5, $shop->id);
+
+    $device = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $shop->id,
+        'status' => ProductUnitStatus::InStock,
+        'imei_1' => '358888111122223',
+        'imei_2' => '358888111122224',
+    ]);
+
+    // POS checkout WITHOUT product_unit_ids (tapping product card directly)
+    $this->post(route('pos.store'), [
+        'location_id' => $shop->id,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 32000, 'discount' => 0],
+        ],
+    ])->assertRedirect(route('pos.index'));
+
+    $invoice = SalesInvoice::latest('id')->firstOrFail();
+    expect($device->fresh()->status)->toBe(ProductUnitStatus::Sold);
+
+    $html = app(InvoicePdfService::class)->html($invoice);
+    expect($html)
+        ->toContain('Realme 12 Pro')
+        ->toContain('IMEI: 358888111122223 / 358888111122224');
+
+    // Historical invoice with null note also falls back to product IMEI
+    $invoice->update(['note' => null]);
+    $fallbackHtml = app(InvoicePdfService::class)->html($invoice->fresh());
+    expect($fallbackHtml)->toContain('IMEI: 358888111122223 / 358888111122224');
 });
