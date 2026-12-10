@@ -7,11 +7,13 @@ namespace App\Services;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesPaymentStatus;
+use App\Enums\StockTransferStatus;
 use App\Helpers\Money;
 use App\Models\Location;
 use App\Models\ProductUnit;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
+use App\Models\User;
 use App\Support\ShopBranding;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Storage;
@@ -539,6 +541,174 @@ class InvoicePdfService
             note: 'Handle with care. পণ্য বুঝে নেওয়ার সময় গণনা করে দেখুন।',
             preparedBy: 'Warehouse Officer',
         );
+    }
+
+    // ── Stock transfer invoice (latest classic layout) ──────────────────────
+
+    /**
+     * Render the stock transfer invoice to PDF bytes.
+     */
+    public function renderTransfer(StockTransfer $transfer, ?User $viewer = null): string
+    {
+        return $this->toPdf($this->transferHtml($transfer, $viewer), [148.0, 210.0]);
+    }
+
+    public function transferHtml(StockTransfer $transfer, ?User $viewer = null): string
+    {
+        return view('invoices.stock-transfer', $this->transferViewData($transfer, $viewer))->render();
+    }
+
+    /**
+     * Render the stock transfer invoice with a non-printing browser toolbar (Print / Download PDF / Back).
+     */
+    public function printTransferHtml(StockTransfer $transfer, ?User $viewer = null, ?string $backUrl = null, ?string $pdfUrl = null): string
+    {
+        return view('invoices.stock-transfer', array_merge(
+            $this->transferViewData($transfer, $viewer),
+            [
+                'printBar' => [
+                    'title' => 'Stock Transfer Invoice',
+                    'invoice_no' => (string) $transfer->reference_no,
+                    'template_label' => 'Stock Transfer',
+                    'back_url' => $backUrl ?? route('stock-transfers.show', $transfer),
+                    'pdf_url' => $pdfUrl ?? route('stock-transfers.pdf', $transfer),
+                ],
+            ]
+        ))->render();
+    }
+
+    /**
+     * View data for a stock transfer document, in the same shape as a sales invoice.
+     *
+     * @return array<string, mixed>
+     */
+    public function transferViewData(StockTransfer $transfer, ?User $viewer = null): array
+    {
+        $transfer->loadMissing([
+            'items.unit.product.brand',
+            'items.unit.product.category',
+            'items.productUnits',
+            'fromLocation',
+            'toLocation',
+            'toDsrProfile.user',
+            'creator',
+            'approver',
+        ]);
+
+        $viewer ??= auth()->user();
+        $status = $transfer->displayStatusFor($viewer);
+        $isReceived = $transfer->status === StockTransferStatus::Received;
+
+        $lines = [];
+        foreach ($transfer->items as $index => $item) {
+            $product = $item->unit?->product;
+
+            $qty = $item->receivedQty() > 0 && $isReceived
+                ? $item->receivedQty()
+                : ($item->dispatchedQty() > 0 ? $item->dispatchedQty() : (int) $item->quantity);
+
+            $rate = round((float) $item->unit_price, 2);
+            $amount = round($qty * $rate, 2);
+
+            $imeiLabels = [];
+            foreach ($item->productUnits as $productUnit) {
+                if (filled($productUnit->imei_1) && filled($productUnit->imei_2)) {
+                    $imeiLabels[] = $productUnit->imei_1.' / '.$productUnit->imei_2;
+                } elseif (filled($productUnit->imei_1)) {
+                    $imeiLabels[] = (string) $productUnit->imei_1;
+                } elseif (filled($productUnit->imei_2)) {
+                    $imeiLabels[] = (string) $productUnit->imei_2;
+                }
+            }
+
+            $specs = array_values(array_filter([
+                filled($product?->brand?->name) ? 'Brand: '.$product->brand->name : null,
+                filled($product?->model) ? 'Model: '.$product->model : null,
+                filled($product?->storage) ? 'Storage: '.$product->storage : null,
+                filled($product?->color) ? 'Color: '.$product->color : null,
+                filled($product?->category?->name) ? 'Category: '.$product->category->name : null,
+                filled($product?->product_id) ? 'SKU: '.$product->product_id : null,
+                filled($product?->barcode) ? 'Barcode: '.$product->barcode : null,
+            ]));
+
+            $lines[] = [
+                'sl' => $index + 1,
+                'description' => $item->unit?->displayName() ?? 'Item',
+                'brand' => $product?->brand?->name,
+                'category' => $product?->category?->name,
+                'model' => $product?->model,
+                'storage' => $product?->storage,
+                'color' => $product?->color,
+                'sku' => $product?->product_id,
+                'barcode' => $product?->barcode,
+                'specs' => $specs,
+                'imei' => $imeiLabels[0] ?? null,
+                'imeis' => $imeiLabels,
+                'qty' => $qty,
+                'rate' => $rate,
+                'amount' => $amount,
+            ];
+        }
+
+        $subtotal = round(array_sum(array_column($lines, 'amount')), 2);
+        $shipping = round((float) $transfer->shipping_charges, 2);
+        $total = round($subtotal + $shipping, 2);
+
+        $snapshot = $transfer->fromLocation?->invoiceSnapshot() ?? ShopBranding::previewSnapshot('cmc');
+        $shop = $this->shopForView($snapshot);
+
+        $dsrProfile = $transfer->toDsrProfile;
+        $dsrUser = $dsrProfile?->user;
+        $isRepresentative = $transfer->isRepresentativeTransfer();
+
+        $to = [
+            'name' => $transfer->recipientName(),
+            'address' => $isRepresentative ? $dsrProfile?->address : $transfer->toLocation?->address,
+            'phone' => $isRepresentative
+                ? ($dsrUser?->getAttribute('mobile') ?? $dsrUser?->getAttribute('phone'))
+                : $transfer->toLocation?->phone,
+            'type' => $isRepresentative
+                ? ($dsrProfile?->isSr() ? 'SR' : 'DSR')
+                : 'Branch',
+            'reference' => $dsrProfile?->dsr_no,
+        ];
+
+        $from = [
+            'name' => $transfer->fromLocation?->name ?? ($shop['display_name'] ?? 'Source'),
+            'address' => $transfer->fromLocation?->address ?? ($snapshot['address'] ?? null),
+            'phone' => $transfer->fromLocation?->phone ?? ($snapshot['phone'] ?? null),
+            'type' => 'Branch',
+        ];
+
+        return [
+            'fonts' => $this->fonts(),
+            'brand_logos' => $this->brandLogos(),
+            'shop' => $shop,
+            'invoice_no' => (string) $transfer->reference_no,
+            'date' => $transfer->transfer_date ?? now(),
+            'expected_date' => null,
+            'order_reference' => null,
+            'customer' => $to,
+            'to' => $to,
+            'from' => $from,
+            'lines' => $lines,
+            'totals' => [
+                'subtotal' => $subtotal,
+                'shipping' => $shipping,
+                'total' => $total,
+            ],
+            'in_words' => Money::toWords($total),
+            'note' => $transfer->additional_notes,
+            'status_value' => $status['value'],
+            'status_label' => $status['label'],
+            'prepared_by' => $transfer->creator?->name,
+            'approved_by' => $transfer->approver?->name,
+            'approved_at' => $transfer->approved_at,
+            'is_received' => $isReceived,
+            'is_request' => (bool) $transfer->is_request,
+            'unit_count' => (int) array_sum(array_column($lines, 'qty')),
+            'line_count' => count($lines),
+        ];
     }
 
     // ── PDF engine ──────────────────────────────────────────────────────────

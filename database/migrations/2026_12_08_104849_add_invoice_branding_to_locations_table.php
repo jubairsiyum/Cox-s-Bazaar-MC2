@@ -14,18 +14,42 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // The production schema was partially updated before this migration was
+        // recorded, so add only the columns that are still missing.
         Schema::table('locations', function (Blueprint $table) {
-            $table->string('logo')->nullable()->after('phone');
-            $table->string('primary_color', 9)->nullable()->after('logo');
-            $table->string('secondary_color', 9)->nullable()->after('primary_color');
-            $table->string('email')->nullable()->after('secondary_color');
-            $table->string('vat_no', 50)->nullable()->after('email');
-            $table->string('invoice_prefix', 20)->nullable()->unique()->after('vat_no');
-            $table->string('invoice_template', 40)->nullable()->after('invoice_prefix');
-            $table->text('footer_note')->nullable()->after('invoice_template');
-            $table->text('terms')->nullable()->after('footer_note');
-            $table->text('bank_info')->nullable()->after('terms');
-            $table->json('settings')->nullable()->after('bank_info');
+            if (! Schema::hasColumn('locations', 'logo')) {
+                $table->string('logo')->nullable()->after('phone');
+            }
+            if (! Schema::hasColumn('locations', 'primary_color')) {
+                $table->string('primary_color', 9)->nullable()->after('logo');
+            }
+            if (! Schema::hasColumn('locations', 'secondary_color')) {
+                $table->string('secondary_color', 9)->nullable()->after('primary_color');
+            }
+            if (! Schema::hasColumn('locations', 'email')) {
+                $table->string('email')->nullable()->after('secondary_color');
+            }
+            if (! Schema::hasColumn('locations', 'vat_no')) {
+                $table->string('vat_no', 50)->nullable()->after('email');
+            }
+            if (! Schema::hasColumn('locations', 'invoice_prefix')) {
+                $table->string('invoice_prefix', 20)->nullable()->unique()->after('vat_no');
+            }
+            if (! Schema::hasColumn('locations', 'invoice_template')) {
+                $table->string('invoice_template', 40)->nullable()->after('invoice_prefix');
+            }
+            if (! Schema::hasColumn('locations', 'footer_note')) {
+                $table->text('footer_note')->nullable()->after('invoice_template');
+            }
+            if (! Schema::hasColumn('locations', 'terms')) {
+                $table->text('terms')->nullable()->after('footer_note');
+            }
+            if (! Schema::hasColumn('locations', 'bank_info')) {
+                $table->text('bank_info')->nullable()->after('terms');
+            }
+            if (! Schema::hasColumn('locations', 'settings')) {
+                $table->json('settings')->nullable()->after('bank_info');
+            }
         });
     }
 

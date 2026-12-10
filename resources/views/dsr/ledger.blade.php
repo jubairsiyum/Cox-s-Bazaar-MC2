@@ -628,10 +628,25 @@
                                 <h2 class="text-base sm:text-lg font-bold text-ink">Submit office deposit</h2>
                                 <p class="text-xs text-muted">Deposit remains pending until Accounts approves custody transfer.</p>
                             </div>
-                            <span class="inline-flex items-center gap-2 rounded-full bg-brand-500/10 px-3.5 py-1.5 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
-                                Cash held: @bdt($cashHeld ?? 0)
-                            </span>
+                            <div class="grid w-full gap-2 sm:w-auto sm:grid-cols-3">
+                                <span class="inline-flex items-center justify-between gap-2 rounded-xl bg-brand-500/10 px-3.5 py-2 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
+                                    <span>Cash held</span>
+                                    <strong>@bdt($cashHeld ?? 0)</strong>
+                                </span>
+                                <span class="inline-flex items-center justify-between gap-2 rounded-xl bg-warning/10 px-3.5 py-2 text-xs font-bold text-warning ring-1 ring-warning/20 tabular-nums">
+                                    <span>Outstanding due</span>
+                                    <strong>@bdt($dueBalance ?? 0)</strong>
+                                </span>
+                                <span class="inline-flex items-center justify-between gap-2 rounded-xl bg-success/10 px-3.5 py-2 text-xs font-bold text-success ring-1 ring-success/20 tabular-nums">
+                                    <span>Available to deposit</span>
+                                    <strong>@bdt($availableCash ?? 0)</strong>
+                                </span>
+                            </div>
                         </div>
+
+                        <p class="text-xs text-muted">
+                            You cannot deposit more than your available cash. Any undeposited cash becomes your due balance automatically.
+                        </p>
 
                         <div class="grid gap-4 sm:grid-cols-2">
                             <div>
@@ -648,7 +663,10 @@
                                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                                     Amount (৳) <span class="text-danger">*</span>
                                 </label>
-                                <input name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
+                                <input name="amount" type="number" min="0.01" step="0.01" max="{{ $availableCash ?? '' }}" placeholder="0.00" required class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs tabular-nums focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20">
+                                @error('amount')
+                                    <p class="mt-1 text-xs text-danger">{{ $message }}</p>
+                                @enderror
                             </div>
                             <div>
                                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
@@ -672,6 +690,34 @@
                             </button>
                         </div>
                     </form>
+
+                    @if(($recentDueMovements ?? collect())->isNotEmpty())
+                        <div class="border-t border-line pt-4">
+                            <div class="flex items-center justify-between gap-2 pb-2">
+                                <h3 class="text-xs font-bold uppercase tracking-wider text-muted">Recent due movements</h3>
+                                <span class="text-xs text-muted tabular-nums">Due: @bdt($dueBalance ?? 0)</span>
+                            </div>
+                            <div class="divide-y divide-line text-sm">
+                                @foreach($recentDueMovements as $movement)
+                                    <div class="flex items-center justify-between gap-3 py-2">
+                                        <div class="min-w-0">
+                                            <p class="truncate font-semibold text-ink">
+                                                {{ $movement->type === 'carry_forward' ? 'Cash carried forward to due' : ($movement->type === 'deposit_settlement' ? 'Due settled by deposit' : ucfirst(str_replace('_', ' ', $movement->type))) }}
+                                            </p>
+                                            <p class="truncate text-xs text-muted">
+                                                {{ $movement->movement_date?->format('d M Y') }}
+                                                @if($movement->creator) · {{ $movement->creator->name }} @endif
+                                                @if($movement->note) · {{ $movement->note }} @endif
+                                            </p>
+                                        </div>
+                                        <span class="shrink-0 font-bold tabular-nums {{ (float) $movement->amount < 0 ? 'text-success' : 'text-warning' }}">
+                                            @bdt($movement->amount)
+                                        </span>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
                 @endif
             </div>
         </section>

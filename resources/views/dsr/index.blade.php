@@ -362,6 +362,13 @@
                     <span>Stock Returns</span>
                 </a>
             @endcan
+            @can('dsr.view')
+                <a href="{{ route('dsrs.finance.index') }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:border-brand-500/40 transition-colors">
+                    <x-icon name="charts" class="size-4 text-muted" />
+                    <span>Finance Ledger</span>
+                </a>
+            @endcan
             @can('dsr.manage')
                 <a href="{{ route('users.create') }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">

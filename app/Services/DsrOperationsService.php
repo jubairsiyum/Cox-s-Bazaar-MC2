@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\AccountEntryStatus;
+use App\Enums\AccountType;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
+use App\Helpers\Money;
 use App\Models\Account;
 use App\Models\AccountTransfer;
 use App\Models\DsrCashDeposit;
 use App\Models\DsrCashMovement;
+use App\Models\DsrDueMovement;
 use App\Models\DsrProfile;
 use App\Models\DsrSettlement;
 use App\Models\DsrStockMovement;
@@ -30,7 +33,6 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -894,15 +896,143 @@ class DsrOperationsService
         return MoneyMath::max('0.00', (string) $sum);
     }
 
+    /**
+     * Outstanding due the representative still owes the office.
+     *
+     * Due records money the representative physically keeps: either cash that
+     * was not remitted or a shortage they are liable for. Positive movements
+     * create due, settlements reduce it; the balance never goes below zero.
+     */
+    public function dueBalance(DsrProfile $profile): string
+    {
+        $sum = DsrDueMovement::query()->where('dsr_profile_id', $profile->id)->sum('amount');
+
+        return MoneyMath::max('0.00', (string) $sum);
+    }
+
+    /**
+     * Total money the representative is answerable for: cash in hand plus due.
+     */
+    public function cashAccountability(DsrProfile $profile): string
+    {
+        return MoneyMath::add($this->cashHeld($profile), $this->dueBalance($profile));
+    }
+
+    /**
+     * Amount the representative may still submit as a new deposit.
+     *
+     * Pending submissions are reserved so several pending deposits cannot add
+     * up to more than the representative actually holds.
+     */
+    public function availableCash(DsrProfile $profile): string
+    {
+        [$pendingCash, $pendingDue] = $this->pendingDepositReservations($profile);
+
+        return MoneyMath::max('0.00', MoneyMath::sub(
+            $this->cashAccountability($profile),
+            MoneyMath::add($pendingCash, $pendingDue),
+        ));
+    }
+
+    /**
+     * Amounts already reserved by pending deposits, split into cash and due.
+     *
+     * Rows created before cash/due portions existed carry zero portions, so
+     * their whole amount is treated as a cash reservation.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function pendingDepositReservations(DsrProfile $profile): array
+    {
+        $cash = '0.00';
+        $due = '0.00';
+
+        $pending = DsrCashDeposit::query()
+            ->where('dsr_profile_id', $profile->id)
+            ->where('status', 'pending')
+            ->get(['amount', 'cash_portion', 'due_portion']);
+
+        foreach ($pending as $deposit) {
+            $cashPortion = MoneyMath::clean((string) $deposit->cash_portion);
+            $duePortion = MoneyMath::clean((string) $deposit->due_portion);
+
+            if (MoneyMath::lte($cashPortion, '0.00') && MoneyMath::lte($duePortion, '0.00')) {
+                $cashPortion = MoneyMath::clean((string) $deposit->amount);
+            }
+
+            $cash = MoneyMath::add($cash, $cashPortion);
+            $due = MoneyMath::add($due, $duePortion);
+        }
+
+        return [$cash, $due];
+    }
+
+    /**
+     * Submit a cash deposit, splitting it between cash on hand and due.
+     *
+     * Any cash left over after the submitted amount is immediately carried
+     * forward into the representative's due balance; the custody account is
+     * untouched because the representative still physically holds that cash.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws ValidationException When the amount exceeds the available balance.
+     */
     public function recordDeposit(DsrProfile $dsr, array $data, int $userId): DsrCashDeposit
     {
         return DB::transaction(function () use ($dsr, $data, $userId): DsrCashDeposit {
-            return DsrCashDeposit::create([
+            $profile = DsrProfile::query()->whereKey($dsr->id)->lockForUpdate()->firstOrFail();
+            [$pendingCash, $pendingDue] = $this->pendingDepositReservations($profile);
+
+            $unallocatedCash = MoneyMath::max('0.00', MoneyMath::sub($this->cashHeld($profile), $pendingCash));
+            $unallocatedDue = MoneyMath::max('0.00', MoneyMath::sub($this->dueBalance($profile), $pendingDue));
+            $available = MoneyMath::add($unallocatedCash, $unallocatedDue);
+
+            $amount = MoneyMath::clean((string) ($data['amount'] ?? '0.00'));
+            if (MoneyMath::lte($amount, '0.00') || MoneyMath::gt($amount, $available)) {
+                throw ValidationException::withMessages([
+                    'amount' => "The deposit cannot exceed the representative's available cash in hand (৳".Money::format($available, false).').',
+                ]);
+            }
+
+            $fromDue = MoneyMath::min($amount, $unallocatedDue);
+            $fromCash = MoneyMath::sub($amount, $fromDue);
+            $remainingCash = MoneyMath::max('0.00', MoneyMath::sub($unallocatedCash, $fromCash));
+
+            $deposit = DsrCashDeposit::create([
                 ...$data,
-                'dsr_profile_id' => $dsr->id,
+                'dsr_profile_id' => $profile->id,
+                'cash_portion' => $fromCash,
+                'due_portion' => $fromDue,
                 'status' => 'pending',
                 'created_by' => $userId,
             ]);
+
+            if (MoneyMath::gt($remainingCash, '0.00')) {
+                $movementDate = $deposit->deposit_date ?? now();
+
+                DsrCashMovement::create([
+                    'dsr_profile_id' => $profile->id,
+                    'dsr_cash_deposit_id' => $deposit->id,
+                    'type' => 'due_carry_forward',
+                    'amount' => '-'.$remainingCash,
+                    'movement_date' => $movementDate,
+                    'created_by' => $userId,
+                    'note' => "Undeposited cash carried forward to due on deposit {$deposit->reference_no}.",
+                ]);
+
+                DsrDueMovement::create([
+                    'dsr_profile_id' => $profile->id,
+                    'dsr_cash_deposit_id' => $deposit->id,
+                    'type' => 'carry_forward',
+                    'amount' => $remainingCash,
+                    'movement_date' => $movementDate,
+                    'created_by' => $userId,
+                    'note' => "Cash retained by {$profile->representative_type} {$profile->dsr_no} after deposit {$deposit->reference_no}; now outstanding due.",
+                ]);
+            }
+
+            return $deposit;
         });
     }
 
@@ -910,16 +1040,19 @@ class DsrOperationsService
      * Approves a pending DSR cash deposit and transfers custody to office account.
      *
      * Business rules enforced:
-     * - Validates deposit amount does not exceed current cash custody balance
+     * - Validates the deposit against the custody account and the split portions
+     *   (cash on hand vs outstanding due); legacy rows without portions are
+     *   derived from the current cash balance for backward compatibility
      * - Creates AccountTransfer from custody account to target office account (NOT revenue)
-     * - Creates negative DsrCashMovement to track custody reduction
+     * - Creates one negative DsrCashMovement for the cash portion (never zero)
+     * - Creates one negative DsrDueMovement for the due portion (never zero)
      * - Deposit is a custody transfer, NOT an income/revenue transaction
      * - Only processes deposits with 'pending' status (idempotent)
      *
      * @param  DsrCashDeposit  $deposit  The pending deposit to approve
      * @param  int  $userId  The user ID approving the deposit
      *
-     * @throws HttpResponseException When validation fails
+     * @throws ValidationException When the deposit no longer matches the ledger.
      */
     public function approveDeposit(DsrCashDeposit $deposit, int $userId): void
     {
@@ -930,16 +1063,71 @@ class DsrOperationsService
             }
 
             $profile = DsrProfile::query()->whereKey($locked->dsr_profile_id)->lockForUpdate()->firstOrFail();
-            $cashHeld = DsrCashMovement::query()->where('dsr_profile_id', $profile->id)->sum('amount');
-            abort_if(MoneyMath::comp((string) $locked->amount, (string) $cashHeld) > 0, 422, 'Deposit exceeds the representative cash currently held.');
+            $cashHeld = $this->cashHeld($profile);
+            $dueBalance = $this->dueBalance($profile);
+            $amount = MoneyMath::clean((string) $locked->amount);
+
+            $cashPortion = MoneyMath::clean((string) $locked->cash_portion);
+            $duePortion = MoneyMath::clean((string) $locked->due_portion);
+
+            // Pending rows created before cash/due portions existed carry zero
+            // portions; derive them from the current ledger so they still approve.
+            if (MoneyMath::lte($cashPortion, '0.00') && MoneyMath::lte($duePortion, '0.00') && MoneyMath::gt($amount, '0.00')) {
+                $cashPortion = MoneyMath::min($amount, $cashHeld);
+                $duePortion = MoneyMath::sub($amount, $cashPortion);
+            }
+
+            $custodyAccount = Account::query()
+                ->where('name', "Representative Cash Custody — {$profile->dsr_no}")
+                ->lockForUpdate()
+                ->first();
+
+            if ($custodyAccount === null) {
+                $accountability = MoneyMath::add($cashHeld, $dueBalance);
+
+                if (MoneyMath::gt($amount, $accountability)) {
+                    throw ValidationException::withMessages([
+                        'amount' => 'The deposit exceeds the representative cash accountability (৳'.Money::format($accountability, false).').',
+                    ]);
+                }
+
+                // Recreate the missing custody memo account with the balance the
+                // representative physically holds so the transfer cannot overdraw it.
+                $custodyAccount = Account::query()->firstOrCreate(
+                    ['name' => "Representative Cash Custody — {$profile->dsr_no}"],
+                    [
+                        'type' => AccountType::Cash,
+                        'opening_balance' => 0,
+                        'current_balance' => $accountability,
+                        'status' => 'active',
+                        'location_id' => $profile->user?->branch_id,
+                        'created_by' => $locked->created_by,
+                    ],
+                );
+            } elseif (MoneyMath::gt($amount, MoneyMath::clean((string) $custodyAccount->current_balance))) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The deposit exceeds the representative cash currently held in custody.',
+                ]);
+            }
+
+            if (MoneyMath::gt($cashPortion, $cashHeld)) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The cash portion of this deposit exceeds the representative cash currently held.',
+                ]);
+            }
+
+            if (MoneyMath::gt($duePortion, $dueBalance)) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The due portion of this deposit exceeds the representative outstanding due.',
+                ]);
+            }
 
             // A representative remittance transfers custody into the office;
             // it is not revenue and creates no income transaction.
-            $custodyAccount = Account::query()->where('name', "Representative Cash Custody — {$profile->dsr_no}")->lockForUpdate()->firstOrFail();
             $transfer = AccountTransfer::create([
                 'from_account_id' => $custodyAccount->id,
                 'to_account_id' => $locked->account_id,
-                'amount' => $locked->amount,
+                'amount' => $amount,
                 'transfer_date' => $locked->deposit_date,
                 'method' => 'cash',
                 'reference_no' => $locked->reference_no,
@@ -950,17 +1138,39 @@ class DsrOperationsService
                 'approved_at' => now(),
             ]);
             app(AccountBalanceService::class)->applyTransfer($transfer);
-            $locked->update(['account_transfer_id' => $transfer->id]);
-            DsrCashMovement::create([
-                'dsr_profile_id' => $locked->dsr_profile_id,
-                'dsr_cash_deposit_id' => $locked->id,
-                'type' => 'deposit',
-                'amount' => '-'.MoneyMath::clean((string) $locked->amount),
-                'movement_date' => $locked->deposit_date,
-                'created_by' => $userId,
-                'note' => $locked->note,
+
+            if (MoneyMath::gt($cashPortion, '0.00')) {
+                DsrCashMovement::create([
+                    'dsr_profile_id' => $locked->dsr_profile_id,
+                    'dsr_cash_deposit_id' => $locked->id,
+                    'type' => 'deposit',
+                    'amount' => '-'.$cashPortion,
+                    'movement_date' => $locked->deposit_date,
+                    'created_by' => $userId,
+                    'note' => $locked->note,
+                ]);
+            }
+
+            if (MoneyMath::gt($duePortion, '0.00')) {
+                DsrDueMovement::create([
+                    'dsr_profile_id' => $locked->dsr_profile_id,
+                    'dsr_cash_deposit_id' => $locked->id,
+                    'type' => 'deposit_settlement',
+                    'amount' => '-'.$duePortion,
+                    'movement_date' => $locked->deposit_date,
+                    'created_by' => $userId,
+                    'note' => "Outstanding due settled by approved deposit {$locked->reference_no}.",
+                ]);
+            }
+
+            $locked->update([
+                'cash_portion' => $cashPortion,
+                'due_portion' => $duePortion,
+                'account_transfer_id' => $transfer->id,
+                'status' => 'approved',
+                'approved_by' => $userId,
+                'approved_at' => now(),
             ]);
-            $locked->update(['status' => 'approved', 'approved_by' => $userId, 'approved_at' => now()]);
             AuditService::created($transfer, "Cash custody remittance {$locked->reference_no} transferred from representative account.");
         });
     }

@@ -136,12 +136,20 @@
 
                     <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
                         <p class="text-xs text-muted">Review actual received quantities before acceptance.</p>
-                        @can('approve', $transfer)
-                            <a href="{{ route('stock-transfers.show', $transfer) }}" class="inline-flex items-center gap-2 rounded-2xl bg-success px-4 py-2.5 text-xs font-bold text-on-brand shadow-sm transition-colors hover:opacity-95 sm:text-sm">
-                                <x-icon name="check" class="size-4" />
-                                <span>Review &amp; accept</span>
-                            </a>
-                        @endcan
+                        <div class="flex flex-wrap items-center gap-2">
+                            @can('view', $transfer)
+                                <a href="{{ route('stock-transfers.print', $transfer) }}" target="_blank" rel="noopener"
+                                   class="inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-muted transition-colors hover:text-brand-500 sm:text-sm">
+                                    <span>Print invoice</span>
+                                </a>
+                            @endcan
+                            @can('approve', $transfer)
+                                <a href="{{ route('stock-transfers.show', $transfer) }}" class="inline-flex items-center gap-2 rounded-2xl bg-success px-4 py-2.5 text-xs font-bold text-on-brand shadow-sm transition-colors hover:opacity-95 sm:text-sm">
+                                    <x-icon name="check" class="size-4" />
+                                    <span>Review &amp; accept</span>
+                                </a>
+                            @endcan
+                        </div>
                     </div>
                 </article>
             @endforeach
@@ -218,6 +226,12 @@
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <a href="{{ route('stock-transfers.show', $accepted) }}" class="font-bold text-sm text-brand-500 hover:underline tabular-nums">{{ $accepted->reference_no }}</a>
                                     <x-status-badge status="received" label="Received" />
+                                    @can('view', $accepted)
+                                        <a href="{{ route('stock-transfers.print', $accepted) }}" target="_blank" rel="noopener"
+                                           class="text-xs font-semibold text-muted hover:text-brand-500 hover:underline">
+                                            Print invoice
+                                        </a>
+                                    @endcan
                                 </div>
                                 <span class="text-xs text-muted tabular-nums">
                                     {{ ($accepted->approved_at ?? $accepted->transfer_date)?->format('d M Y, h:i A') }}

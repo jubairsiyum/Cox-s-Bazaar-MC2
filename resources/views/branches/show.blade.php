@@ -233,6 +233,7 @@
                             <th class="py-3 px-5">From</th>
                             <th class="py-3 px-5">Status</th>
                             <th class="py-3 px-5 text-end">Date</th>
+                            <th class="py-3 px-5 text-end">Action</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-line bg-surface">
@@ -248,10 +249,20 @@
                                 <td class="py-3.5 px-5 text-sm text-muted">{{ $transfer->fromLocation?->name ?? '—' }}</td>
                                 <td class="py-3.5 px-5"><x-status-badge :status="$transfer->status" /></td>
                                 <td class="py-3.5 px-5 text-end text-sm text-muted tabular-nums whitespace-nowrap">{{ $transfer->transfer_date->format('d/m/Y') }}</td>
+                                <td class="py-3.5 px-5 text-end whitespace-nowrap">
+                                    @can('view', $transfer)
+                                        <a href="{{ route('stock-transfers.print', $transfer) }}" target="_blank" rel="noopener"
+                                           class="inline-flex items-center gap-1 text-xs font-semibold text-brand-500 hover:underline">
+                                            Print
+                                        </a>
+                                    @else
+                                        <span class="text-xs text-muted">—</span>
+                                    @endcan
+                                </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="4" class="py-12 px-6 text-center text-sm font-medium text-muted">No incoming transfers yet.</td>
+                                <td colspan="5" class="py-12 px-6 text-center text-sm font-medium text-muted">No incoming transfers yet.</td>
                             </tr>
                         @endforelse
                     </tbody>

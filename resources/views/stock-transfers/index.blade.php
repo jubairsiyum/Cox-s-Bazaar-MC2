@@ -597,6 +597,14 @@
                                                     <span>Print Invoice</span>
                                                 </a>
 
+                                                <a href="{{ route('stock-transfers.print', $transfer) }}" target="_blank" rel="noopener"
+                                                   class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft transition-colors">
+                                                    <svg class="size-3.5 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6M7 8V5a2 2 0 012-2h6a2 2 0 012 2v3m0 0H7m10 0h2a2 2 0 012 2v4a2 2 0 01-2 2h-2m-8 0H5a2 2 0 01-2-2v-4a2 2 0 012-2h2m8 8v2a2 2 0 01-2 2H9a2 2 0 01-2-2v-2"/>
+                                                    </svg>
+                                                    <span>Transfer Invoice</span>
+                                                </a>
+
                                                 @can('update', $transfer)
                                                     <a href="{{ route('stock-transfers.edit', $transfer) }}"
                                                        class="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-soft transition-colors">

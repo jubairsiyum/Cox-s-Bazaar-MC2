@@ -88,6 +88,11 @@ class DsrProfile extends Model
         return $this->hasMany(DsrCashMovement::class);
     }
 
+    public function dueMovements(): HasMany
+    {
+        return $this->hasMany(DsrDueMovement::class);
+    }
+
     public function isDsr(): bool
     {
         return $this->representative_type === 'dsr';

@@ -38,12 +38,13 @@
         ? route('stock-transfers.index')
         : ($backProfile !== null ? route('dsrs.stock-transfers', $backProfile) : route('dashboard'));
     $backSectionLabel = $canViewTransferIndex ? 'Stock Transfers' : 'Incoming Stock';
+    $invoicePrint = app(\App\Services\InvoicePdfService::class)->transferViewData($transfer, $viewer);
 @endphp
 
 <style>
     .print-only { display: none; }
     @media print {
-        @page { margin: 12mm 15mm 15mm 15mm; size: A4 portrait; }
+        @page { margin: 0; size: 148mm 210mm; }
         html, body, html.dark {
             --canvas: #ffffff !important;
             --shell: #ffffff !important;
@@ -60,6 +61,8 @@
         }
         header, aside, nav, .no-print { display: none !important; }
         main { padding: 0 !important; margin: 0 !important; background: #ffffff !important; }
+        .transfer-show, .transfer-show > .print-only { margin: 0 !important; padding: 0 !important; }
+        .transfer-show > *:not(.print-only) { display: none !important; }
         .print-only { display: block !important; }
         .print-sheet-reset, .rounded-3xl, .rounded-2xl {
             box-shadow: none !important;
@@ -81,28 +84,11 @@
     }
 </style>
 
-<div x-data="{ confirmModal: { open: false, kind: 'approve' }, availableModalOpen: false }" class="space-y-6">
+<div x-data="{ confirmModal: { open: false, kind: 'approve' }, availableModalOpen: false }" class="space-y-6 transfer-show">
 
-    {{-- Unified Light-Paper Letterhead (Print Mode Only) --}}
-    <div class="print-only" style="padding-bottom: 16px; border-bottom: 2px solid #1e3a8a; margin-bottom: 16px;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
-            <div style="display: flex; align-items: center; gap: 14px;">
-                <img src="{{ asset('cmc2-logo.jpeg') }}" alt="{{ $companyName }}"
-                     onerror="this.onerror=null;this.src='{{ asset('images/logo.svg') }}'"
-                     style="width: 52px; height: 52px; border-radius: 10px; object-fit: contain; border: 1px solid #e2e8f0; padding: 2px; background: #fff;">
-                <div>
-                    <h1 style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 0;">{{ $companyName }}</h1>
-                    <div style="font-size: 10px; font-weight: 700; color: #2563eb; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 2px;">Distribution &amp; Brand Shop Management</div>
-                    <div style="font-size: 10.5px; color: #475569; margin-top: 3px;">{{ $companyAddress }} · {{ $companyPhone }}</div>
-                </div>
-            </div>
-            <div style="text-align: right; border-left: 1px solid #e2e8f0; padding-left: 18px; font-size: 10.5px; color: #475569;">
-                <div style="font-size: 16px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; letter-spacing: 0.03em;">Stock Transfer Invoice</div>
-                <div style="margin-top: 2px;">Ref No: <strong style="color: #0f172a;">{{ $transfer->reference_no }}</strong></div>
-                <div style="margin-top: 2px;">Date: <strong style="color: #0f172a;">{{ $transfer->transfer_date->format('d/m/Y h:i A') }}</strong></div>
-                <div style="margin-top: 2px;">Status: <strong style="color: #0f172a;">{{ $transferStatus['label'] }}</strong></div>
-            </div>
-        </div>
+    {{-- Latest stock transfer invoice — this is what prints from any profile (DSR, branch, Superadmin). --}}
+    <div class="print-only invoice-doc-shell">
+        @include('invoices.partials._stock-transfer-document', array_merge($invoicePrint, ['embedded' => true]))
     </div>
 
     {{-- Executive Header & Action Bar --}}
@@ -122,7 +108,7 @@
             </nav>
 
             <div class="flex items-center gap-3 flex-wrap">
-                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Transfer Invoice</h1>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Stock Transfer Invoice</h1>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-3 py-1 text-xs font-bold text-brand-500 ring-1 ring-brand-500/20 tabular-nums">
                     {{ $transfer->reference_no }}
                 </span>
@@ -193,13 +179,13 @@
                 </a>
             @endcan
 
-            <button type="button" onclick="window.print()"
+            <a href="{{ route('stock-transfers.print', $transfer) }}" target="_blank" rel="noopener"
                     class="btn-scale inline-flex items-center gap-1.5 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors cursor-pointer">
                 <svg class="size-4 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
                 </svg>
                 <span>Print Invoice</span>
-            </button>
+            </a>
 
             <a href="{{ $backRoute }}"
                class="btn-scale inline-flex items-center gap-1.5 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-muted hover:text-ink hover:bg-soft transition-colors shadow-2xs">
@@ -872,34 +858,11 @@
         </div>
     </div>
 
-    {{-- Print-Only Signature Block & Footer --}}
-    <div class="print-only" style="margin-top: 40px;">
-        <div style="display: flex; justify-content: space-between; gap: 36px;">
-            <div style="flex: 1; text-align: center;">
-                <div style="border-top: 1px dashed #94a3b8; margin-bottom: 6px;"></div>
-                <div style="font-size: 10px; font-weight: 700; color: #0f172a; text-transform: uppercase; letter-spacing: 0.05em;">Dispatched By</div>
-            </div>
-            <div style="flex: 1; text-align: center;">
-                <div style="border-top: 1px dashed #94a3b8; margin-bottom: 6px;"></div>
-                <div style="font-size: 10px; font-weight: 700; color: #0f172a; text-transform: uppercase; letter-spacing: 0.05em;">Verified By</div>
-            </div>
-            <div style="flex: 1; text-align: center;">
-                <div style="border-top: 1px dashed #94a3b8; margin-bottom: 6px;"></div>
-                <div style="font-size: 10px; font-weight: 700; color: #0f172a; text-transform: uppercase; letter-spacing: 0.05em;">Received By</div>
-            </div>
-        </div>
-        <div style="margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; text-align: center; font-size: 9.5px; color: #64748b;">
-            This is a computer-generated stock transfer record · {{ $companyName }} · Printed {{ now()->format('d/m/Y h:i A') }}
-        </div>
-    </div>
-
 </div>
 
 @if(request('print'))
     <script>
-        window.addEventListener('load', function () {
-            window.print();
-        });
+        window.location.replace('{{ route('stock-transfers.print', $transfer) }}');
     </script>
 @endif
 @endsection

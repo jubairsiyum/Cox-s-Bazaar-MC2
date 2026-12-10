@@ -22,6 +22,7 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DayClosingController;
 use App\Http\Controllers\DsrController;
+use App\Http\Controllers\DsrFinanceLedgerController;
 use App\Http\Controllers\DsrStockReturnController;
 use App\Http\Controllers\FieldRepresentativeReportController;
 use App\Http\Controllers\InventoryRequestController;
@@ -99,6 +100,7 @@ Route::middleware('auth')->group(function () {
             ->name('dashboard.metrics');
 
         Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
+        Route::get('dsr-finance', [DsrFinanceLedgerController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.finance.index');
         Route::get('dsr-deposits', [DsrController::class, 'depositQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.queue');
         Route::get('dsr-settlements', [DsrController::class, 'settlementQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.queue');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
@@ -107,6 +109,7 @@ Route::middleware('auth')->group(function () {
             ->middleware('permission:dsr.view')
             ->name('dsrs.ledger');
         Route::get('dsrs/{dsr}/stock-transfers', [DsrController::class, 'incomingTransfers'])->middleware('permission:dsr.view')->name('dsrs.stock-transfers');
+        Route::get('dsrs/{dsr}/finance', [DsrFinanceLedgerController::class, 'show'])->middleware('permission:dsr.view')->name('dsrs.finance.show');
         Route::get('dsrs/{dsr}/sales', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'sales')->name('dsrs.sales');
         Route::get('dsrs/{dsr}/collections', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'collections')->name('dsrs.collections');
         Route::get('dsrs/{dsr}/retailers/create', [DsrController::class, 'operation'])->middleware('permission:dsr-sales.manage')->defaults('section', 'retailer')->name('dsrs.retailers.create');
@@ -391,6 +394,8 @@ Route::middleware('auth')->group(function () {
         Route::patch('stock-transfers/{stockTransfer}/withdraw', [StockTransferController::class, 'withdraw'])->name('stock-transfers.withdraw');
         Route::delete('stock-transfers/{stockTransfer}', [StockTransferController::class, 'destroy'])->name('stock-transfers.destroy');
         Route::get('stock-transfers/{stockTransfer}', [StockTransferController::class, 'show'])->name('stock-transfers.show');
+        Route::get('stock-transfers/{stockTransfer}/print', [StockTransferController::class, 'printTransfer'])->name('stock-transfers.print');
+        Route::get('stock-transfers/{stockTransfer}/pdf', [StockTransferController::class, 'pdfTransfer'])->name('stock-transfers.pdf');
         Route::get('stock-transfers/{stockTransfer}/challan', [StockTransferController::class, 'challan'])->name('stock-transfers.challan');
     });
 

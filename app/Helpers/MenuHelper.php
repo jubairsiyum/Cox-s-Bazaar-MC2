@@ -109,6 +109,7 @@ class MenuHelper
                 'canany' => ['dsr.view', 'dsr.manage', 'dsr-stock.manage', 'dsr-sales.manage', 'dsr-settlements.manage', 'dsr-deposits.submit'],
                 'subItems' => [
                     ['name' => 'DSR Operations', 'path' => '/dsrs', 'canany' => ['dsr.view', 'dsr.manage']],
+                    ['name' => 'DSR Finance Ledger', 'path' => '/dsr-finance', 'canany' => ['dsr.view', 'dsr.manage']],
                     ['name' => 'Settlement Approvals', 'path' => '/dsr-settlements', 'can' => 'dsr-settlements.manage'],
                     ['name' => 'Deposit Approvals', 'path' => '/dsr-deposits', 'can' => 'dsr-settlements.manage'],
                     ['name' => 'Stock Return Approvals', 'path' => '/dsr-stock-returns', 'can' => 'dsr-stock.manage'],

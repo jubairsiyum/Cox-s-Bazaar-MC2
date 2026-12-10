@@ -1120,6 +1120,29 @@ class StockTransferController extends Controller
     }
 
     /**
+     * Printable stock transfer invoice (latest classic layout) with a browser toolbar.
+     */
+    public function printTransfer(Request $request, StockTransfer $stockTransfer, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $stockTransfer);
+
+        return response($pdf->printTransferHtml($stockTransfer, $request->user()));
+    }
+
+    /**
+     * Stock transfer invoice PDF rendered from the same latest layout.
+     */
+    public function pdfTransfer(Request $request, StockTransfer $stockTransfer, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $stockTransfer);
+
+        return response($pdf->renderTransfer($stockTransfer, $request->user()), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="stock-transfer-'.$stockTransfer->reference_no.'.pdf"',
+        ]);
+    }
+
+    /**
      * Display the transfer as an individual printable invoice, with live
      * branch and source stock verification for the Super Admin.
      */

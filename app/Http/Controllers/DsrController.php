@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
+use App\Helpers\Money;
 use App\Http\Requests\Dsr\StoreDsrCollectionRequest;
 use App\Http\Requests\Dsr\StoreDsrDepositRequest;
 use App\Http\Requests\Dsr\StoreDsrIssueRequest;
@@ -15,6 +16,8 @@ use App\Models\Account;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
 use App\Models\DsrCashDeposit;
+use App\Models\DsrCashMovement;
+use App\Models\DsrDueMovement;
 use App\Models\DsrProfile;
 use App\Models\DsrRetailer;
 use App\Models\DsrSettlement;
@@ -37,6 +40,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class DsrController extends Controller
@@ -55,6 +59,11 @@ class DsrController extends Controller
             ->withCount('retailers')
             ->withSum(['salesInvoices as posted_sales_total' => fn ($invoices) => $invoices->where('status', SalesInvoiceStatus::Posted)], 'grand_total')
             ->withSum('collections', 'amount')
+            ->withSum('collections as collected_total', 'amount')
+            ->withSum('cashMovements as cash_held', 'amount')
+            ->withSum('dueMovements as due_balance', 'amount')
+            ->withSum(['cashDeposits as approved_deposits_total' => fn ($deposits) => $deposits->where('status', 'approved')], 'amount')
+            ->withSum(['cashDeposits as pending_deposits_total' => fn ($deposits) => $deposits->where('status', 'pending')], 'amount')
             ->withSum(['stockMovements as received_stock_quantity' => fn ($movements) => $movements->where('type', 'issue')], 'quantity')
             ->withSum(['stockMovements as sold_stock_quantity' => fn ($movements) => $movements->where('type', 'sale')], 'quantity')
             ->withSum('stockMovements as remaining_stock_quantity', 'quantity')
@@ -85,6 +94,19 @@ class DsrController extends Controller
                 )
                 ->first();
 
+        $representativeCustody = $representativeAccounts->isEmpty()
+            ? 0.0
+            : (float) Account::query()->whereIn('name', $representativeAccounts)->sum('current_balance');
+        $representativeCash = $profileIds->isEmpty()
+            ? 0.0
+            : max(0.0, (float) DsrCashMovement::query()->whereIn('dsr_profile_id', $profileIds)->sum('amount'));
+        $representativeDue = $profileIds->isEmpty()
+            ? '0.00'
+            : MoneyMath::max('0.00', (string) DsrDueMovement::query()->whereIn('dsr_profile_id', $profileIds)->sum('amount'));
+        $pendingDeposits = $profileIds->isEmpty()
+            ? 0.0
+            : (float) DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'pending')->sum('amount');
+
         $metrics = [
             'sales_today' => (float) ($salesTotals?->sales_today ?? 0),
             'sales_month' => (float) ($salesTotals?->sales_month ?? 0),
@@ -95,16 +117,24 @@ class DsrController extends Controller
                     ->where('collection_date', '>=', $today)
                     ->where('collection_date', '<', $tomorrow)
                     ->sum('amount'),
-            'pending_deposits' => $profileIds->isEmpty()
-                ? 0
-                : DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'pending')->sum('amount'),
+            'pending_deposits' => $pendingDeposits,
             'stock_value' => $profileIds->isEmpty()
                 ? 0
                 : DsrStockMovement::query()->whereIn('dsr_profile_id', $profileIds)->selectRaw('COALESCE(SUM(quantity * unit_value), 0) as value')->value('value'),
             'retailer_due' => (float) ($salesTotals?->retailer_due ?? 0),
-            'cash_held' => $representativeAccounts->isEmpty()
+            'cash_held' => $representativeCash,
+            'custody_balance' => $representativeCustody,
+            'dsr_due' => (float) $representativeDue,
+            'total_collected' => $profileIds->isEmpty()
                 ? 0
-                : Account::query()->whereIn('name', $representativeAccounts)->sum('current_balance'),
+                : CustomerCollection::query()->whereIn('dsr_profile_id', $profileIds)->sum('amount'),
+            'total_deposited' => $profileIds->isEmpty()
+                ? 0
+                : DsrCashDeposit::query()->whereIn('dsr_profile_id', $profileIds)->where('status', 'approved')->sum('amount'),
+            'available_cash' => (float) MoneyMath::max('0.00', MoneyMath::sub(
+                MoneyMath::add($representativeCash, $representativeDue),
+                $pendingDeposits,
+            )),
             'pending_settlements' => $profileIds->isEmpty()
                 ? 0
                 : DsrSettlement::query()->whereIn('dsr_profile_id', $profileIds)->whereIn('status', ['submitted', 'under_review'])->count(),
@@ -245,6 +275,9 @@ class DsrController extends Controller
         // Issue 3.4: Calculate current cash held from custody account
         // Finding 4: Use DsrOperationsService::cashHeld instead of string query
         $cashHeld = $operations->cashHeld($dsr);
+        $dueBalance = $operations->dueBalance($dsr);
+        $availableCash = $operations->availableCash($dsr);
+        $recentDueMovements = $dsr->dueMovements()->with('creator')->latest('movement_date')->latest('id')->limit(10)->get();
 
         // Issue 4.2: Check if representative can operate
         $canOperate = $operations->canOperate($dsr);
@@ -260,7 +293,7 @@ class DsrController extends Controller
         };
         $initialLedgerTab = $section === 'collections' && ! $request->filled('tab') ? 'collections' : null;
 
-        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'movementTimeline' => $movementTimeline, 'incomingTransfers' => $incomingTransfers, 'stockReturns' => $stockReturns, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'canOperate' => $canOperate, 'initialSection' => $initialSection, 'initialLedgerTab' => $initialLedgerTab]);
+        return view('dsr.ledger', ['dsr' => $dsr, 'invoices' => $invoices, 'collections' => $collections, 'collectionInvoices' => $collectionInvoices, 'customers' => $customers, 'units' => $units, 'issueUnits' => $issueUnits, 'locations' => $locations, 'accounts' => Account::query()->active()->orderBy('name')->get(), 'stock' => $stock, 'stockMovements' => $stockMovements, 'movementTimeline' => $movementTimeline, 'incomingTransfers' => $incomingTransfers, 'stockReturns' => $stockReturns, 'recentDeposits' => $recentDeposits, 'cashHeld' => $cashHeld, 'dueBalance' => $dueBalance, 'availableCash' => $availableCash, 'recentDueMovements' => $recentDueMovements, 'canOperate' => $canOperate, 'initialSection' => $initialSection, 'initialLedgerTab' => $initialLedgerTab]);
     }
 
     public function operation(Request $request, DsrProfile $dsr): View
@@ -321,6 +354,8 @@ class DsrController extends Controller
             $data['accounts'] = Account::query()->active()->orderBy('name')->get();
             $data['recentDeposits'] = $dsr->cashDeposits()->with('account')->latest('deposit_date')->limit(15)->get();
             $data['cashHeld'] = $operations->cashHeld($dsr);
+            $data['dueBalance'] = $operations->dueBalance($dsr);
+            $data['availableCash'] = $operations->availableCash($dsr);
         }
 
         return view('dsr.operation', $data);
@@ -663,6 +698,8 @@ class DsrController extends Controller
         $this->authorizeRepresentativeAction($request, $dsr, 'dsr-deposits.submit', ['dsr-settlements.manage']);
         abort_unless($operations->canHandleCash($dsr), 422, 'Only an active field representative can submit a cash deposit.');
         abort_unless(Account::query()->whereKey($request->validated('account_id'))->active()->exists(), 422, 'The selected account is not active.');
+        $availableCash = $operations->availableCash($dsr);
+        abort_if(MoneyMath::gt((string) $request->validated('amount'), $availableCash), 422, "The deposit cannot exceed the representative's available cash in hand (৳".Money::format($availableCash, false).').');
         $deposit = $operations->recordDeposit($dsr, $request->validated(), $request->user()->id);
         AuditService::created($deposit, "DSR deposit {$deposit->reference_no} submitted.");
         DsrNotifier::depositSubmitted($dsr, $deposit);
@@ -674,7 +711,13 @@ class DsrController extends Controller
     {
         abort_unless($request->user()->can('dsr-settlements.manage'), 403);
         abort_if((int) $deposit->dsr?->user_id === (int) $request->user()->id, 403, 'Representatives cannot approve their own cash deposit.');
-        $operations->approveDeposit($deposit, $request->user()->id);
+
+        try {
+            $operations->approveDeposit($deposit, $request->user()->id);
+        } catch (ValidationException $exception) {
+            return back()->withErrors($exception->errors())->with('error', $exception->getMessage());
+        }
+
         AuditService::log('approved', $deposit, [], $deposit->fresh()->toArray(), 'DSR cash deposit approved.');
         DsrNotifier::depositApproved($deposit, $request->user());
 
