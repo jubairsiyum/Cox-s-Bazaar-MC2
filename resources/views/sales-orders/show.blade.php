@@ -39,6 +39,17 @@
                 <span>Back</span>
             </a>
 
+            @if($order->invoices->isNotEmpty())
+                @php $primaryInvoice = $order->invoices->first(); @endphp
+                @can('view', $primaryInvoice)
+                    <a href="{{ route('sales-invoices.print', $primaryInvoice) }}" target="_blank"
+                       class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-on-brand shadow-sm transition-colors">
+                        <x-icon name="enquiries" class="size-4" />
+                        <span>Print e-Invoice</span>
+                    </a>
+                @endcan
+            @endif
+
             @can('update', $order)
                 @if($order->status === \App\Enums\SalesOrderStatus::Draft || $order->status === \App\Enums\SalesOrderStatus::Confirmed)
                     <button type="submit" form="payment-form"
@@ -98,8 +109,22 @@
                             <tr>
                                 <td class="py-3 px-5 text-xs font-semibold text-muted tabular-nums">{{ $index + 1 }}</td>
                                 <td class="py-3 px-5">
+                                    @php
+                                        $prod = $item->unit?->product;
+                                        $specs = array_filter([
+                                            $prod?->brand?->name,
+                                            $prod?->model,
+                                            $prod?->storage,
+                                            $prod?->color,
+                                            $prod?->product_id ? 'SKU: ' . $prod->product_id : null,
+                                        ]);
+                                    @endphp
                                     <div class="text-sm font-semibold text-ink">{{ $item->unit?->displayName() ?? 'Unknown product' }}</div>
-                                    <div class="text-[11px] text-muted">{{ $item->unit?->unit }}</div>
+                                    @if(! empty($specs))
+                                        <div class="text-[11px] text-muted mt-0.5">{{ implode(' · ', $specs) }}</div>
+                                    @else
+                                        <div class="text-[11px] text-muted">{{ $item->unit?->unit }}</div>
+                                    @endif
                                 </td>
                                 <td class="py-3 px-5 text-center text-sm text-ink tabular-nums">{{ $item->quantity }}</td>
                                 <td class="py-3 px-5 text-right text-sm text-ink tabular-nums">{{ \App\Helpers\Money::format($item->unit_price) }}</td>
@@ -229,12 +254,20 @@
                     <ul class="space-y-2">
                         @foreach($order->invoices as $invoice)
                             <li class="flex items-center justify-between gap-2">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    @can('view', $invoice)
+                                        <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-semibold text-brand-500 hover:underline tabular-nums">{{ $invoice->invoice_no }}</a>
+                                    @else
+                                        <span class="text-sm font-semibold text-ink tabular-nums">{{ $invoice->invoice_no }}</span>
+                                    @endcan
+                                    <x-status-badge :status="$invoice->status->value" :label="$invoice->status->label()" />
+                                </div>
                                 @can('view', $invoice)
-                                    <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-semibold text-brand-500 hover:underline tabular-nums">{{ $invoice->invoice_no }}</a>
-                                @else
-                                    <span class="text-sm font-semibold text-ink tabular-nums">{{ $invoice->invoice_no }}</span>
+                                    <a href="{{ route('sales-invoices.print', $invoice) }}" target="_blank"
+                                       class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors shrink-0">
+                                        Print e-Invoice
+                                    </a>
                                 @endcan
-                                <x-status-badge :status="$invoice->status->value" :label="$invoice->status->label()" />
                             </li>
                         @endforeach
                     </ul>

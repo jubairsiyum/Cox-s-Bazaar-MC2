@@ -5,6 +5,10 @@
     $branchLocation = $branchLocation ?? null;
     $branchName = $branchName ?? ($branchLocation?->name ?? 'No branch assigned');
     $hasBranch = $branchLocation !== null;
+    $initialUnits = $initialUnits ?? [];
+    $canSelectLocation = (bool) ($canSelectLocation ?? false);
+    $locations = $locations ?? collect();
+    $defaultLocationId = $defaultLocationId ?? ($branchLocation?->id ?? null);
     $customerDirectory = $customers
         ->map(fn ($customer) => ['id' => (int) $customer->id, 'name' => $customer->name, 'mobile' => $customer->mobile, 'tel_no' => $customer->tel_no, 'email' => $customer->email])
         ->values()
@@ -20,10 +24,17 @@
         isEditOrder: @js($isEdit),
         paymentMethods: @js($paymentMethodOptions),
         oldPaymentMethod: @js(old('payment_method', '')),
-        oldAmountReceived: @js(old('amount_received', ''))
+        oldAmountReceived: @js(old('amount_received', '')),
+        initialUnits: @js($initialUnits),
+        locationId: @js($defaultLocationId),
+        locations: @js($locations->map(fn ($l) => ['id' => (int) $l->id, 'name' => $l->name])->values())
     })"
     x-init="init()"
     class="space-y-6">
+
+    @if($canSelectLocation && $locations->isNotEmpty())
+        <input type="hidden" name="location_id" :value="locationId || ''">
+    @endif
 
     <input type="hidden" name="confirm_and_invoice" :value="confirmAndInvoice ? '1' : '0'">
     <input type="hidden" name="payment_method" :value="paymentMethod">
@@ -68,12 +79,27 @@
                     </div>
 
                     {{-- Branch the order is booked against --}}
-                    <div class="inline-flex items-center gap-2 rounded-2xl px-3 py-1.5 text-xs border"
-                         :class="hasBranch ? 'bg-soft border-line' : 'bg-danger/10 border-danger/30'">
-                        <span class="size-2 rounded-full" :class="hasBranch ? 'bg-success animate-pulse' : 'bg-danger'"></span>
-                        <span class="text-muted">Branch:</span>
-                        <span class="font-bold" :class="hasBranch ? 'text-ink' : 'text-danger'" x-text="branchName"></span>
-                    </div>
+                    @if($canSelectLocation && $locations->isNotEmpty() && !$isEdit)
+                        <div class="inline-flex items-center gap-2 rounded-2xl bg-soft border border-line px-3 py-1.5 text-xs">
+                            <span class="size-2 rounded-full bg-success animate-pulse"></span>
+                            <label for="so_location_select" class="text-muted">Branch:</label>
+                            <select id="so_location_select"
+                                    x-model="locationId"
+                                    @change="onLocationChange()"
+                                    class="bg-transparent font-bold text-ink focus:outline-hidden cursor-pointer">
+                                @foreach($locations as $loc)
+                                    <option value="{{ $loc->id }}">{{ $loc->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @else
+                        <div class="inline-flex items-center gap-2 rounded-2xl px-3 py-1.5 text-xs border"
+                             :class="hasBranch ? 'bg-soft border-line' : 'bg-danger/10 border-danger/30'">
+                            <span class="size-2 rounded-full" :class="hasBranch ? 'bg-success animate-pulse' : 'bg-danger'"></span>
+                            <span class="text-muted">Branch:</span>
+                            <span class="font-bold" :class="hasBranch ? 'text-ink' : 'text-danger'" x-text="branchName"></span>
+                        </div>
+                    @endif
                 </div>
 
                 @unless($hasBranch)
@@ -223,8 +249,8 @@
                                @input.debounce.250ms="onSearchInput()"
                                @keydown.enter.prevent="onSearchEnter()"
                                @keydown.escape="searchQuery = ''"
-                               placeholder="Search product or scan barcode..."
-                               :placeholder="hasBranch ? 'Search product or scan barcode...' : '⚠️ No branch assigned to your account...'"
+                               placeholder="Search product or scan barcode / IMEI..."
+                               :placeholder="hasBranch ? 'Search product or scan barcode / IMEI...' : '⚠️ No branch assigned to your account...'"
                                :disabled="!hasBranch"
                                class="w-full rounded-2xl border border-line bg-surface px-4 py-3 pl-11 pr-28 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 disabled:bg-soft disabled:cursor-not-allowed transition-all">
 
@@ -267,28 +293,41 @@
 
                         {{-- Catalogue: scrollable list of what this branch can sell --}}
                         <div x-show="filteredUnits.length > 0"
-                             class="max-h-64 overflow-y-auto rounded-2xl border border-line bg-surface shadow-2xs divide-y divide-line/60">
+                             class="max-h-72 overflow-y-auto rounded-2xl border border-line bg-surface shadow-2xs divide-y divide-line/60">
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
                                 <template x-for="unit in filteredUnits" :key="unit.id">
-                                    <div class="flex items-center justify-between gap-3 p-3 hover:bg-soft transition-colors border-line/60 sm:border-b"
+                                    <div class="flex items-start justify-between gap-3 p-3 hover:bg-soft transition-colors border-line/60 sm:border-b sm:odd:border-r"
                                          :class="{'opacity-60': unit.stock <= 0}">
                                         <div class="min-w-0 flex-1">
-                                            <div class="flex items-center gap-2 flex-wrap">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
                                                 <span class="text-sm font-bold text-ink truncate" x-text="unit.display_name"></span>
-                                                <template x-if="unit.barcode">
-                                                    <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line" x-text="unit.barcode"></span>
+                                                <template x-if="unit.sku">
+                                                    <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line" x-text="unit.sku"></span>
                                                 </template>
                                             </div>
-                                            <div class="mt-1 flex items-center gap-2 flex-wrap text-xs">
+                                            <p x-show="productSpecsText(unit)" class="mt-0.5 text-[11px] text-muted truncate" x-text="productSpecsText(unit)"></p>
+                                            <div class="mt-1.5 flex items-center gap-2 flex-wrap text-xs">
                                                 <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-bold text-success ring-1 ring-success/20"
                                                       :class="unit.stock <= 5 ? 'bg-warning/10 text-warning ring-warning/20' : ''">
                                                     <span class="size-1.5 rounded-full" :class="unit.stock <= 5 ? 'bg-warning' : 'bg-success'"></span>
                                                     <span x-text="'In Stock: ' + unit.stock + ' ' + unit.unit"></span>
                                                 </span>
+                                                <span x-show="unit.sale_price > 0" class="text-xs font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(unit.sale_price)"></span>
                                             </div>
+                                            <template x-if="unit.imeis && unit.imeis.length > 0">
+                                                <div class="mt-1.5 flex flex-wrap gap-1">
+                                                    <template x-for="(imei, iIdx) in unit.imeis.slice(0, 3)" :key="imei">
+                                                        <span class="inline-flex items-center rounded-md border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
+                                                              x-text="'IMEI: ' + imei"></span>
+                                                    </template>
+                                                    <span x-show="unit.imeis.length > 3"
+                                                          class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
+                                                          x-text="'+' + (unit.imeis.length - 3) + ' more'"></span>
+                                                </div>
+                                            </template>
                                         </div>
 
-                                        <div class="flex items-center gap-2.5 shrink-0">
+                                        <div class="flex items-center gap-2 shrink-0 pt-0.5">
                                             <button type="button"
                                                     @click="addRow(unit)"
                                                     :disabled="unit.stock <= 0"
@@ -341,10 +380,21 @@
                                     {{-- Row Index --}}
                                     <td class="py-3.5 px-4 text-xs font-semibold text-muted text-center tabular-nums" x-text="index + 1"></td>
                                     
-                                    {{-- Product Name & Hidden Input --}}
+                                    {{-- Product Name, Specs, IMEIs & Hidden Input --}}
                                     <td class="py-3.5 px-4">
                                         <div class="font-bold text-sm text-ink" x-text="row.product_name"></div>
-                                        <div class="text-[11px] text-muted mt-0.5" x-text="'Unit: ' + (row.unit || 'Pcs')"></div>
+                                        <div x-show="row.specs_text" class="text-[11px] text-muted mt-0.5" x-text="row.specs_text"></div>
+                                        <template x-if="row.imeis && row.imeis.length > 0">
+                                            <div class="mt-1 flex flex-wrap gap-1">
+                                                <template x-for="imei in row.imeis.slice(0, 3)" :key="imei">
+                                                    <span class="inline-flex items-center rounded border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
+                                                          x-text="'IMEI: ' + imei"></span>
+                                                </template>
+                                                <span x-show="row.imeis.length > 3"
+                                                      class="inline-flex items-center rounded bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
+                                                      x-text="'+' + (row.imeis.length - 3) + ' more'"></span>
+                                            </div>
+                                        </template>
                                         <input type="hidden" :name="`items[${index}][unit_id]`" :value="row.unit_id">
                                     </td>
 
@@ -668,17 +718,39 @@ document.addEventListener('DOMContentLoaded', function () {
 
 <script>
 function orderForm(state) {
+    const mapUnit = (unit) => ({
+        id: Number(unit.id),
+        display_name: unit.display_name,
+        brand_name: unit.brand_name || '',
+        category_name: unit.category_name || '',
+        model: unit.model || '',
+        storage: unit.storage || '',
+        color: unit.color || '',
+        sku: unit.sku || '',
+        unit: unit.unit || 'Pcs',
+        stock: parseFloat(unit.quantity ?? unit.stock) || 0,
+        sale_price: parseFloat(unit.sale_price) || 0,
+        barcode: unit.barcode || '',
+        imeis: Array.isArray(unit.imeis) ? unit.imeis : []
+    });
+
+    const initialCatalogue = Array.isArray(state.initialUnits) ? state.initialUnits.map(mapUnit) : [];
+
     return {
         rows: (state.rows || []).map(r => ({
             unit_id: r.unit_id,
             product_name: r.product_name,
             unit: r.unit || 'Pcs',
+            specs_text: r.specs_text || '',
+            imeis: Array.isArray(r.imeis) ? r.imeis : [],
             stock: typeof r.stock !== 'undefined' ? parseFloat(r.stock) : (parseFloat(r.quantity) || 1),
             quantity: parseFloat(r.quantity) || 1,
             unit_price: parseFloat(r.unit_price) || 0,
             discount: parseFloat(r.discount) || 0
         })),
         taxRate: parseFloat(state.taxRate) || 0,
+        locationId: state.locationId ? String(state.locationId) : '',
+        locations: Array.isArray(state.locations) ? state.locations : [],
         branchName: state.branchName || 'No branch assigned',
         hasBranch: !!state.hasBranch,
         isEditOrder: !!state.isEditOrder,
@@ -687,16 +759,40 @@ function orderForm(state) {
         paymentMethod: state.oldPaymentMethod || '',
         amountReceived: state.oldAmountReceived || '',
         searchQuery: '',
-        catalogue: [],
-        isCatalogueLoaded: false,
+        catalogue: initialCatalogue,
+        isCatalogueLoaded: initialCatalogue.length > 0,
         isSearching: false,
         barcodeUnit: null,
 
         init() {
             if (this.hasBranch) {
-                this.loadCatalogue();
+                if (!this.isCatalogueLoaded) {
+                    this.loadCatalogue();
+                }
                 this.syncStockForCurrentRows();
             }
+        },
+
+        onLocationChange() {
+            const match = this.locations.find(l => String(l.id) === String(this.locationId));
+            if (match) {
+                this.branchName = match.name;
+                this.hasBranch = true;
+            }
+            this.rows = [];
+            this.searchQuery = '';
+            this.barcodeUnit = null;
+            this.loadCatalogue();
+        },
+
+        productSpecsText(unit) {
+            return [
+                unit.brand_name,
+                unit.model,
+                unit.storage,
+                unit.color,
+                unit.barcode ? ('Barcode: ' + unit.barcode) : ''
+            ].filter(Boolean).join(' · ');
         },
 
         get filteredUnits() {
@@ -704,7 +800,13 @@ function orderForm(state) {
             const list = this.catalogue.filter(unit => {
                 if (term === '') return true;
                 return String(unit.display_name || '').toLowerCase().includes(term)
-                    || String(unit.barcode || '').toLowerCase().includes(term);
+                    || String(unit.brand_name || '').toLowerCase().includes(term)
+                    || String(unit.model || '').toLowerCase().includes(term)
+                    || String(unit.storage || '').toLowerCase().includes(term)
+                    || String(unit.color || '').toLowerCase().includes(term)
+                    || String(unit.sku || '').toLowerCase().includes(term)
+                    || String(unit.barcode || '').toLowerCase().includes(term)
+                    || (unit.imeis || []).some(imei => String(imei).toLowerCase().includes(term));
             });
 
             // A scanned/typed barcode that is not part of the loaded catalogue
@@ -792,20 +894,17 @@ function orderForm(state) {
 
         async fetchUnits(search) {
             try {
-                const url = @js(route('sales-orders.search-units')) + '?search=' + encodeURIComponent(search);
+                const params = new URLSearchParams({ search: search || '' });
+                if (this.locationId) {
+                    params.set('location_id', this.locationId);
+                }
+                const url = @js(route('sales-orders.search-units')) + '?' + params.toString();
                 const res = await fetch(url, {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const data = await res.json();
 
-                return (data.units || []).map(unit => ({
-                    id: Number(unit.id),
-                    display_name: unit.display_name,
-                    unit: unit.unit || 'Pcs',
-                    stock: parseFloat(unit.quantity) || 0,
-                    sale_price: parseFloat(unit.sale_price) || 0,
-                    barcode: unit.barcode || ''
-                }));
+                return (data.units || []).map(mapUnit);
             } catch (error) {
                 return [];
             }
@@ -816,15 +915,23 @@ function orderForm(state) {
 
             try {
                 const params = new URLSearchParams();
+                if (this.locationId) {
+                    params.set('location_id', this.locationId);
+                }
                 this.rows.forEach(row => params.append('unit_ids[]', row.unit_id));
 
                 const res = await fetch(@js(route('sales-orders.search-units')) + '?' + params.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
                 const data = await res.json();
-                const stockByUnit = new Map((data.units || []).map(unit => [Number(unit.id), parseFloat(unit.quantity) || 0]));
+                const byUnit = new Map((data.units || []).map(unit => [Number(unit.id), mapUnit(unit)]));
 
                 // A product that is not stocked at the branch has none there.
                 this.rows.forEach(row => {
-                    row.stock = stockByUnit.get(Number(row.unit_id)) ?? 0;
+                    const matched = byUnit.get(Number(row.unit_id));
+                    row.stock = matched ? matched.stock : 0;
+                    if (matched) {
+                        row.specs_text = this.productSpecsText(matched);
+                        row.imeis = matched.imeis;
+                    }
                 });
             } catch (e) {
                 // Ignore sync errors gracefully
@@ -850,6 +957,8 @@ function orderForm(state) {
                     unit_id: unit.id,
                     product_name: unit.display_name,
                     unit: unit.unit,
+                    specs_text: this.productSpecsText(unit),
+                    imeis: Array.isArray(unit.imeis) ? unit.imeis : [],
                     stock: stock,
                     quantity: 1,
                     unit_price: parseFloat(unit.sale_price) || 0,

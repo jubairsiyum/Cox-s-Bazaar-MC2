@@ -18,6 +18,7 @@ use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Services\AuditService;
+use App\Services\InvoicePdfService;
 use App\Services\LocationScope;
 use App\Services\PurchaseReceiptService;
 use App\Services\StockService;
@@ -25,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -199,6 +201,31 @@ class PurchaseOrderController extends Controller
 
         return view('purchase-invoices.show', [
             'order' => $purchaseOrder,
+        ]);
+    }
+
+    /**
+     * Render the printable A4 Purchase Invoice (Main Warehouse e-Invoice design).
+     */
+    public function print(PurchaseOrder $purchaseOrder, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $purchaseOrder);
+
+        return response($pdf->purchaseInvoicePrintHtml($purchaseOrder), 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * Render the Purchase Invoice as a downloadable PDF.
+     */
+    public function pdf(PurchaseOrder $purchaseOrder, InvoicePdfService $pdf): Response
+    {
+        $this->authorize('view', $purchaseOrder);
+
+        return response($pdf->renderPurchaseInvoice($purchaseOrder), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$purchaseOrder->reference_no.'.pdf"',
         ]);
     }
 

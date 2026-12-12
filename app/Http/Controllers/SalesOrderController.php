@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
+use App\Enums\StockTransferStatus;
 use App\Exceptions\DayClosedException;
 use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\SalesOrder\ConfirmSalesOrderPaymentRequest;
@@ -14,6 +16,7 @@ use App\Http\Requests\SalesOrder\UpdateSalesOrderRequest;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\SalesOrder;
 use App\Models\StockMovement;
 use App\Models\Unit;
@@ -92,6 +95,7 @@ class SalesOrderController extends Controller
         $this->authorize('create', SalesOrder::class);
 
         $branchLocation = $this->branchLocation($request);
+        $isUnrestricted = ! BranchScope::isRestricted($request->user());
 
         return view('sales-orders.create', [
             'customers' => Customer::query()->active()->orderBy('name')->get(),
@@ -99,6 +103,9 @@ class SalesOrderController extends Controller
             'branchName' => self::branchName($branchLocation),
             'rows' => $this->oldItems(null, $branchLocation?->id),
             'defaultLocationId' => $branchLocation?->id,
+            'initialUnits' => $branchLocation !== null ? self::resolveUnitsPayloadForLocation($branchLocation, '', [], self::PICKER_LIMIT) : [],
+            'locations' => $isUnrestricted ? Location::query()->active()->orderBy('name')->get(['id', 'name']) : collect(),
+            'canSelectLocation' => $isUnrestricted,
         ]);
     }
 
@@ -184,7 +191,7 @@ class SalesOrderController extends Controller
     {
         $this->authorize('view', $salesOrder);
 
-        $salesOrder->load(['items.unit', 'customer', 'location', 'branch', 'creator', 'invoices']);
+        $salesOrder->load(['items.unit.product.brand', 'items.unit.product.category', 'customer', 'location', 'branch', 'creator', 'invoices']);
 
         return view('sales-orders.show', [
             'order' => $salesOrder,
@@ -376,16 +383,11 @@ class SalesOrderController extends Controller
 
         $term = $request->string('search')->toString();
         $unitIds = array_values(array_filter(array_map('intval', (array) $request->input('unit_ids', []))));
-
-        $units = self::unitsForLocation($location, $term, $unitIds)
-            ->limit(max(count($unitIds), $term === '' ? 30 : 20))
-            ->get();
-
-        $quantities = self::resolveLocationStocksBatch($units, $location->id);
+        $limit = max(count($unitIds), $term === '' ? self::PICKER_LIMIT : 25);
 
         return response()->json([
             'success' => true,
-            'units' => self::unitPayload($units, $quantities),
+            'units' => self::resolveUnitsPayloadForLocation($location, $term, $unitIds, $limit),
         ]);
     }
 
@@ -408,36 +410,64 @@ class SalesOrderController extends Controller
             ]);
         }
 
-        $units = self::unitsForLocation($location, $request->string('search')->toString(), [])
-            ->limit(self::PICKER_LIMIT)
-            ->get();
-
-        $quantities = self::resolveLocationStocksBatch($units, $location->id);
-
         return response()->json([
             'success' => true,
             'location' => [
                 'id' => (int) $location->id,
                 'name' => $location->name,
             ],
-            'units' => self::unitPayload($units, $quantities),
+            'units' => self::resolveUnitsPayloadForLocation($location, $request->string('search')->toString(), [], self::PICKER_LIMIT),
         ]);
     }
 
     /**
-     * Units a branch can sell, ordered by product name and filtered by term.
+     * Resolve available units with branch stock, product specs, and available IMEIs.
      *
-     * Every unit is offered only at the branch that holds positive stock for it
-     * (with all unassigned/opening stock belonging to the Main Warehouse).
+     * @param  array<int, int>  $unitIds
+     * @return array<int, array<string, mixed>>
+     */
+    private static function resolveUnitsPayloadForLocation(Location $location, string $term, array $unitIds, int $limit): array
+    {
+        $units = self::unitsForLocation($location, $term, $unitIds)
+            ->limit($limit)
+            ->get();
+
+        $quantities = self::resolveLocationStocksBatch($units, $location->id);
+        $imeisByProduct = self::availableImeisByProduct($units, $location->id);
+
+        return self::unitPayload($units, $quantities, $imeisByProduct);
+    }
+
+    /**
+     * Units a branch can sell, ordered by product name and filtered by term
+     * (matches product name, SKU, model, barcode, or available IMEI 1/2).
      *
      * @param  array<int, int>  $unitIds
      * @return Builder<Unit>
      */
     private static function unitsForLocation(Location $location, string $term, array $unitIds): Builder
     {
+        $trimmed = trim($term);
+        $normalizedImei = ProductUnit::normalizeImei($trimmed);
+
         return Unit::query()
-            ->with('product')
-            ->search($term)
+            ->with(['product.brand', 'product.category'])
+            ->when($trimmed !== '', function (Builder $query) use ($trimmed, $normalizedImei, $location): void {
+                $query->where(function (Builder $outer) use ($trimmed, $normalizedImei, $location): void {
+                    $outer->search($trimmed);
+
+                    if ($normalizedImei !== null) {
+                        $outer->orWhereHas('product.productUnits', function (Builder $pu) use ($normalizedImei, $location): void {
+                            $pu->where('status', ProductUnitStatus::InStock->value)
+                                ->where('location_id', $location->id)
+                                ->where(function (Builder $im) use ($normalizedImei): void {
+                                    $im->where('imei_1', 'like', "%{$normalizedImei}%")
+                                        ->orWhere('imei_2', 'like', "%{$normalizedImei}%");
+                                });
+                        });
+                    }
+                });
+            })
             ->when($unitIds !== [], fn (Builder $query) => $query->whereIn('units.id', $unitIds))
             ->whereIn('units.id', self::offeredUnitIdsQuery($location))
             ->orderBy(Product::query()->select('name')->whereColumn('products.id', 'units.product_id'))
@@ -460,36 +490,112 @@ class SalesOrderController extends Controller
     }
 
     /**
-     * Shape the units for the picker payload.
+     * Batch-load available (InStock, not reserved in open transfers) IMEI codes
+     * per product at the given location.
+     *
+     * @param  Collection<int, Unit>  $units
+     * @return array<int, list<string>>
+     */
+    private static function availableImeisByProduct($units, int $locationId): array
+    {
+        $productIds = $units->pluck('product_id')->filter()->unique()->values()->all();
+        if ($productIds === []) {
+            return [];
+        }
+
+        $productUnits = ProductUnit::query()
+            ->whereIn('product_id', $productIds)
+            ->where('location_id', $locationId)
+            ->where('status', ProductUnitStatus::InStock->value)
+            ->where(static function (Builder $q): void {
+                $q->whereNotNull('imei_1')->orWhereNotNull('imei_2');
+            })
+            ->whereDoesntHave('transferItems.transfer', static fn (Builder $q) => $q->whereIn('status', [
+                StockTransferStatus::Draft->value,
+                StockTransferStatus::InTransit->value,
+            ]))
+            ->orderBy('id')
+            ->get(['product_id', 'imei_1', 'imei_2']);
+
+        $grouped = [];
+        foreach ($productUnits as $pu) {
+            $label = filled($pu->imei_1) && filled($pu->imei_2)
+                ? $pu->imei_1.' / '.$pu->imei_2
+                : (string) ($pu->imei_1 ?: $pu->imei_2);
+            if ($label !== '') {
+                $grouped[(int) $pu->product_id][] = $label;
+            }
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * Shape the units for the picker payload with full product specs and IMEIs.
      *
      * @param  Collection<int, Unit>  $units
      * @param  array<int, int|float>  $quantities
+     * @param  array<int, list<string>>  $imeisByProduct
      * @return array<int, array<string, mixed>>
      */
-    private static function unitPayload($units, array $quantities): array
+    private static function unitPayload($units, array $quantities, array $imeisByProduct = []): array
     {
-        return $units->map(fn (Unit $unit) => [
-            'id' => (int) $unit->id,
-            'display_name' => $unit->displayName(),
-            'unit' => $unit->unit,
-            'quantity' => (float) ($quantities[$unit->id] ?? 0),
-            'sale_price' => (float) ($unit->product?->sale_price ?? 0),
-            'barcode' => $unit->product?->barcode,
-        ])->values()->all();
+        return $units->map(function (Unit $unit) use ($quantities, $imeisByProduct): array {
+            $product = $unit->product;
+            $productId = (int) ($product?->id ?? 0);
+
+            return [
+                'id' => (int) $unit->id,
+                'display_name' => $unit->displayName(),
+                'brand_name' => $product?->brand?->name,
+                'category_name' => $product?->category?->name,
+                'model' => $product?->model,
+                'storage' => $product?->storage,
+                'color' => $product?->color,
+                'sku' => $product?->product_id,
+                'unit' => $unit->unit,
+                'quantity' => (float) ($quantities[$unit->id] ?? 0),
+                'sale_price' => (float) ($product?->sale_price ?? 0),
+                'purchase_price' => (float) ($product?->purchase_price ?? 0),
+                'barcode' => $product?->barcode,
+                'imeis' => $imeisByProduct[$productId] ?? [],
+            ];
+        })->values()->all();
     }
 
     /**
      * The business location the logged-in user works in: their assigned
-     * branch. Users always sell from — and read stock at — their own branch.
+     * branch. Unrestricted users (Super Admin) default to the Main Warehouse
+     * (or an explicitly requested active location) when unassigned.
      */
     private function branchLocation(Request $request): ?Location
     {
-        $branchLocation = $request->user()?->branch;
+        $user = $request->user();
+        if ($user === null) {
+            return null;
+        }
+
+        if (! BranchScope::isRestricted($user)) {
+            if ($request->filled('location_id')) {
+                $selected = Location::query()->active()->find($request->integer('location_id'));
+                if ($selected !== null) {
+                    return $selected;
+                }
+            }
+
+            if ($user->branch instanceof Location) {
+                return $user->branch;
+            }
+
+            return Location::mainWarehouse() ?? Location::query()->active()->orderBy('name')->first();
+        }
+
+        $branchLocation = $user->branch;
         if ($branchLocation instanceof Location) {
             return $branchLocation;
         }
 
-        $locationId = BranchScope::locationId($request->user());
+        $locationId = BranchScope::locationId($user);
 
         return $locationId !== null ? Location::query()->find($locationId) : null;
     }

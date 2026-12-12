@@ -11,6 +11,7 @@ use App\Enums\StockTransferStatus;
 use App\Helpers\Money;
 use App\Models\Location;
 use App\Models\ProductUnit;
+use App\Models\PurchaseOrder;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
 use App\Models\User;
@@ -459,6 +460,143 @@ class InvoicePdfService
         $snapshot['settings'] = $settings;
 
         return $snapshot;
+    }
+
+    // ── Purchase invoice (supplier -> warehouse/branch) ─────────────────────
+
+    public function purchaseInvoiceHtml(PurchaseOrder $order): string
+    {
+        return view('invoices.purchase-invoice', $this->purchaseInvoiceData($order))->render();
+    }
+
+    public function purchaseInvoicePrintHtml(PurchaseOrder $order, ?string $backUrl = null, ?string $pdfUrl = null): string
+    {
+        return view('invoices.purchase-invoice', array_merge(
+            $this->purchaseInvoiceData($order),
+            [
+                'printBar' => [
+                    'title' => 'Purchase Invoice',
+                    'invoice_no' => (string) $order->reference_no,
+                    'template_label' => 'Main Warehouse A4',
+                    'back_url' => $backUrl ?? route('purchase-invoices.show', $order),
+                    'pdf_url' => $pdfUrl ?? route('purchase-invoices.pdf', $order),
+                ],
+            ]
+        ))->render();
+    }
+
+    public function renderPurchaseInvoice(PurchaseOrder $order): string
+    {
+        return $this->toPdf($this->purchaseInvoiceHtml($order), $this->paperFor('classic'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function purchaseInvoiceData(PurchaseOrder $order): array
+    {
+        $order->loadMissing([
+            'items.brand',
+            'items.product.brand',
+            'items.product.category',
+            'items.unit.product.brand',
+            'items.productUnits',
+            'supplier',
+            'location',
+            'creator',
+            'invoiceItems.supplierInvoice',
+        ]);
+
+        // Always use the Main Warehouse branding (fallback to receiving location or CMC preview snapshot).
+        $warehouse = Location::mainWarehouse() ?? $order->location;
+        $snapshot = $warehouse?->invoiceSnapshot() ?? ShopBranding::previewSnapshot('cmc');
+
+        $lines = [];
+        foreach ($order->items as $index => $item) {
+            $product = $item->product ?? $item->unit?->product;
+            $brandName = $item->brand?->name ?? $item->brand_name ?? $product?->brand?->name;
+            $model = $item->model ?? $product?->model;
+            $storage = $item->storage ?? $product?->storage;
+            $color = $item->color ?? $product?->color;
+
+            $specs = array_values(array_filter([
+                filled($brandName) ? 'Brand: '.$brandName : null,
+                filled($model) ? 'Model: '.$model : null,
+                filled($storage) ? 'Storage: '.$storage : null,
+                filled($color) ? 'Color: '.$color : null,
+                filled($product?->product_id) ? 'SKU: '.$product->product_id : null,
+            ]));
+
+            $imeis = $item->productUnits
+                ->map(static fn (ProductUnit $pu): ?string => $pu->imei_1 ?: $pu->imei_2)
+                ->filter()
+                ->values()
+                ->all();
+
+            $title = trim(implode(' ', array_filter([$brandName, $model])));
+            if ($title === '') {
+                $title = $product?->name ?? $item->unit?->displayName() ?? 'Product';
+            }
+
+            $lines[] = [
+                'sl' => $index + 1,
+                'description' => $title,
+                'specs' => $specs,
+                'imeis' => $imeis,
+                'qty' => (int) $item->quantity,
+                'rate' => (float) $item->unit_price,
+                'amount' => (float) $item->subtotal,
+            ];
+        }
+
+        $supplierInvoices = $order->invoiceItems
+            ->map(static fn ($ii) => $ii->supplierInvoice)
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        $hasBilling = $supplierInvoices->isNotEmpty();
+        $paid = $hasBilling ? (float) $supplierInvoices->sum('paid_amount') : (float) $order->paid_amount;
+        $due = $hasBilling ? (float) $supplierInvoices->sum('due_amount') : max(0.0, (float) $order->grand_total - $paid);
+        $isCancelled = $order->purchase_status->value === 'cancelled';
+        $isPaid = ! $isCancelled && $hasBilling && round($due, 2) <= 0.0;
+
+        $docStatus = match (true) {
+            $isCancelled => 'CANCELLED',
+            $isPaid => 'PAID',
+            $hasBilling && $paid > 0 => 'PARTIAL',
+            $hasBilling => 'DUE',
+            default => strtoupper($order->purchase_status->label()),
+        };
+
+        return [
+            'fonts' => $this->fonts(),
+            'brand_logos' => $this->brandLogos(),
+            'shop' => $this->shopForView($snapshot),
+            'invoice_no' => (string) $order->reference_no,
+            'date' => $order->order_date ?? now(),
+            'receiving_branch' => $order->location?->name ?? ($warehouse?->name ?? 'Main Warehouse'),
+            'recorded_by' => $order->creator?->name,
+            'supplier' => [
+                'name' => $order->supplier?->name ?? 'Unknown Supplier',
+                'phone' => $order->supplier?->mobile ?? $order->supplier?->phone ?? null,
+                'email' => $order->supplier?->email ?? null,
+                'address' => $order->supplier?->address ?? null,
+            ],
+            'lines' => $lines,
+            'totals' => [
+                'subtotal' => (float) $order->subtotal,
+                'tax_rate' => (float) $order->tax_rate,
+                'tax' => (float) $order->tax_amount,
+                'total' => (float) $order->grand_total,
+                'paid' => $paid,
+                'due' => $due,
+            ],
+            'has_billing' => $hasBilling,
+            'is_paid' => $isPaid,
+            'doc_status' => $docStatus,
+            'in_words' => Money::toWords((float) $order->grand_total),
+        ];
     }
 
     // ── Delivery challan (warehouse -> shop) ────────────────────────────────

@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\AccountType;
+use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
+use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
 use App\Models\DsrProfile;
 use App\Models\Location;
+use App\Models\ProductUnit;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
@@ -79,7 +82,46 @@ class SalesInvoiceService
      */
     public static function generateFromOrder(SalesOrder $order, ?int $createdBy = null): SalesInvoice
     {
-        $order->load('items');
+        $order->load('items.unit');
+
+        $allocatedUnitIds = [];
+        $soldImeiLabels = [];
+
+        if ($order->location_id !== null) {
+            foreach ($order->items as $item) {
+                $productId = $item->unit?->product_id;
+                if ($productId === null) {
+                    continue;
+                }
+
+                $availableUnits = ProductUnit::query()
+                    ->where('product_id', $productId)
+                    ->where('location_id', (int) $order->location_id)
+                    ->where('status', ProductUnitStatus::InStock->value)
+                    ->when($allocatedUnitIds !== [], fn ($q) => $q->whereNotIn('id', $allocatedUnitIds))
+                    ->whereDoesntHave('transferItems.transfer', fn ($q) => $q->whereIn('status', [
+                        StockTransferStatus::Draft->value,
+                        StockTransferStatus::InTransit->value,
+                    ]))
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->take(max(1, (int) $item->quantity))
+                    ->get();
+
+                foreach ($availableUnits as $pu) {
+                    $allocatedUnitIds[] = $pu->id;
+                    $imeiLabel = $pu->imei_1 ?: $pu->imei_2;
+                    if (filled($imeiLabel)) {
+                        $soldImeiLabels[] = $imeiLabel;
+                    }
+                }
+            }
+        }
+
+        $note = 'Generated from Sales Order '.$order->order_no;
+        if ($soldImeiLabels !== []) {
+            $note .= "\nIMEI: ".implode(', ', $soldImeiLabels);
+        }
 
         $invoice = SalesInvoice::create([
             'invoice_date' => now(),
@@ -89,7 +131,7 @@ class SalesInvoiceService
             'branch_id' => $order->branch_id,
             'status' => SalesInvoiceStatus::Draft,
             'tax_rate' => (float) $order->tax_rate,
-            'note' => 'Generated from Sales Order '.$order->order_no,
+            'note' => $note,
             'created_by' => $createdBy,
         ]);
 
@@ -110,6 +152,15 @@ class SalesInvoiceService
         $invoice->update(['paid_amount' => (float) $invoice->grand_total]);
 
         self::post($invoice);
+
+        if ($allocatedUnitIds !== []) {
+            ProductUnit::query()
+                ->whereIn('id', $allocatedUnitIds)
+                ->update([
+                    'status' => ProductUnitStatus::Sold->value,
+                    'location_id' => $order->location_id,
+                ]);
+        }
 
         return $invoice;
     }

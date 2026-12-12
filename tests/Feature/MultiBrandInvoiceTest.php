@@ -11,8 +11,10 @@ use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductUnit;
+use App\Models\PurchaseOrder;
 use App\Models\SalesInvoice;
 use App\Models\StockTransfer;
+use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\InvoicePdfService;
@@ -536,4 +538,113 @@ it('auto-allocates and displays IMEI on e-Invoices even when sold without scanni
     $invoice->update(['note' => null]);
     $fallbackHtml = app(InvoicePdfService::class)->html($invoice->fresh());
     expect($fallbackHtml)->toContain('IMEI: 358888111122223 / 358888111122224');
+});
+
+it('renders the Main Warehouse A4 Purchase Invoice e-Invoice with product specs and IMEI 1', function () {
+    $admin = actingAsSuperAdmin();
+    $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
+    $supplier = Supplier::factory()->create(['name' => 'Global Mobile Distributors', 'mobile' => '01711-000999']);
+
+    $this->actingAs($admin)->post(route('purchase-orders.store'), [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'supplier_id' => $supplier->id,
+        'location_id' => $warehouse->id,
+        'tax_rate' => 0,
+        'items' => [
+            [
+                'brand_name' => 'Xiaomi',
+                'model' => 'Redmi Note 14',
+                'storage' => '8GB/256GB',
+                'color' => 'Midnight Black',
+                'quantity' => 2,
+                'unit_price' => 24500,
+                'imeis' => ['354321098765431', '354321098765432'],
+            ],
+        ],
+    ])->assertRedirect(route('purchase-invoices.index'));
+
+    $order = PurchaseOrder::latest('id')->firstOrFail();
+
+    $this->actingAs($admin)
+        ->get(route('purchase-invoices.show', $order))
+        ->assertOk()
+        ->assertSee(route('purchase-invoices.print', $order), false);
+
+    $this->actingAs($admin)
+        ->get(route('purchase-invoices.print', $order))
+        ->assertOk()
+        ->assertSee('Purchase Invoice')
+        ->assertSee("Cox's Bazar Mobile Center-2")
+        ->assertSee('Global Mobile Distributors')
+        ->assertSee('Xiaomi Redmi Note 14')
+        ->assertSee('Storage: 8GB/256GB')
+        ->assertSee('Color: Midnight Black')
+        ->assertSee('IMEI 1: 354321098765431, 354321098765432');
+});
+
+it('shows branch products with IMEIs and specs on sales-orders/create for super admin and generates the real e-Invoice', function () {
+    $admin = actingAsSuperAdmin();
+    $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
+    $brand = Brand::factory()->create(['name' => 'Samsung']);
+    $product = Product::factory()->create([
+        'name' => 'Samsung Galaxy A35',
+        'brand_id' => $brand->id,
+        'model' => 'SM-A356E',
+        'storage' => '8GB/128GB',
+        'color' => 'Awesome Navy',
+        'sale_price' => 36000,
+        'location_id' => $warehouse->id,
+    ]);
+    $unit = Unit::factory()->for($product)->create(['quantity' => 3]);
+    stockAtLocation($unit, 3, $warehouse->id);
+
+    $device = ProductUnit::create([
+        'product_id' => $product->id,
+        'location_id' => $warehouse->id,
+        'status' => ProductUnitStatus::InStock,
+        'imei_1' => '356666777788881',
+    ]);
+
+    // 1. /sales-orders/create preloads products with IMEI & specs for Super Admin
+    $this->actingAs($admin)
+        ->get(route('sales-orders.create'))
+        ->assertOk()
+        ->assertSee('Samsung Galaxy A35')
+        ->assertSee('356666777788881')
+        ->assertDontSee('No branch is assigned to your account.');
+
+    // 2. Search by IMEI returns the matching product with specs & IMEIs
+    $this->actingAs($admin)
+        ->getJson(route('sales-orders.search-units', ['search' => '356666777788881']))
+        ->assertOk()
+        ->assertJsonCount(1, 'units')
+        ->assertJsonPath('units.0.brand_name', 'Samsung')
+        ->assertJsonPath('units.0.model', 'SM-A356E')
+        ->assertJsonPath('units.0.storage', '8GB/128GB')
+        ->assertJsonPath('units.0.color', 'Awesome Navy')
+        ->assertJsonPath('units.0.imeis.0', '356666777788881');
+
+    // 3. Create & confirm payment -> generates real e-Invoice with PAID seal + IMEI
+    $this->actingAs($admin)->post(route('sales-orders.store'), [
+        'order_date' => now()->format('Y-m-d\TH:i'),
+        'customer_name' => 'Hasan Mahmud',
+        'mobile_no' => '01811223344',
+        'tax_rate' => 0,
+        'confirm_and_invoice' => 1,
+        'payment_method' => 'cash',
+        'amount_received' => 36000,
+        'items' => [
+            ['unit_id' => $unit->id, 'quantity' => 1, 'unit_price' => 36000, 'discount' => 0],
+        ],
+    ])->assertRedirect();
+
+    $invoice = SalesInvoice::latest('id')->firstOrFail();
+    expect($device->fresh()->status)->toBe(ProductUnitStatus::Sold);
+
+    $this->actingAs($admin)
+        ->get(route('sales-invoices.print', $invoice))
+        ->assertOk()
+        ->assertSee('Samsung Galaxy A35')
+        ->assertSee('356666777788881')
+        ->assertSee('data-paid-seal="true"', false);
 });

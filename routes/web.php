@@ -472,6 +472,8 @@ Route::middleware('auth')->group(function () {
         Route::get('purchase-invoices/print-view', [PurchaseOrderController::class, 'printView'])->name('purchase-invoices.print-view');
         Route::get('purchase-invoices/export/{format?}', [PurchaseOrderController::class, 'export'])->name('purchase-invoices.export');
         Route::get('purchase-invoices/{purchaseOrder}/document', [PurchaseOrderController::class, 'document'])->name('purchase-invoices.document');
+        Route::get('purchase-invoices/{purchaseOrder}/print', [PurchaseOrderController::class, 'print'])->name('purchase-invoices.print');
+        Route::get('purchase-invoices/{purchaseOrder}/pdf', [PurchaseOrderController::class, 'pdf'])->name('purchase-invoices.pdf');
         Route::get('purchase-invoices/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-invoices.show');
     });
 
