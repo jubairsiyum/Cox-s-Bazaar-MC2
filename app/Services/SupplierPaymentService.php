@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\AccountEntryStatus;
+use App\Enums\AccountTransactionType;
 use App\Enums\ApprovalStatus;
+use App\Models\AccountTransaction;
 use App\Models\PurchasePayment;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
@@ -78,7 +81,7 @@ class SupplierPaymentService
      */
     public function apply(PurchasePayment $payment): void
     {
-        $payment->loadMissing('allocations');
+        $payment->loadMissing(['allocations.supplierInvoice', 'supplier', 'account']);
 
         foreach ($payment->allocations as $allocation) {
             $this->moveInvoicePaid($allocation, 1);
@@ -88,8 +91,9 @@ class SupplierPaymentService
 
         $this->moveSupplierDue($payment->supplier_id, -$amount);
 
-        if ($payment->account_id) {
+        if ($payment->account_id && $amount > 0) {
             $this->balances->debit($payment->account_id, $amount);
+            $this->recordExpenseTransaction($payment, $amount);
         }
     }
 
@@ -109,9 +113,87 @@ class SupplierPaymentService
 
         $this->moveSupplierDue($payment->supplier_id, $amount);
 
-        if ($payment->account_id) {
+        if ($payment->account_id && $amount > 0) {
             $this->balances->credit($payment->account_id, $amount);
+            $this->cancelExpenseTransaction($payment);
         }
+    }
+
+    /**
+     * Record a completed Finance Expense transaction for a supplier payment.
+     */
+    private function recordExpenseTransaction(PurchasePayment $payment, float $amount): void
+    {
+        $reference = 'SPAY-'.$payment->id;
+
+        $alreadyRecorded = AccountTransaction::query()
+            ->where('reference_no', $reference)
+            ->where('type', AccountTransactionType::Expense)
+            ->where('status', AccountEntryStatus::Completed)
+            ->exists();
+
+        if ($alreadyRecorded) {
+            return;
+        }
+
+        $invoiceNumbers = $payment->allocations
+            ->map(fn (SupplierPaymentAllocation $allocation): ?string => $allocation->supplierInvoice?->invoice_no)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $firstLocationId = $payment->allocations
+            ->map(fn (SupplierPaymentAllocation $allocation): ?int => $allocation->supplierInvoice?->location_id)
+            ->filter()
+            ->first();
+
+        $supplierName = $payment->supplier?->name ?? 'Supplier';
+        $noteParts = ["Supplier payment to {$supplierName}"];
+        if ($invoiceNumbers !== []) {
+            $noteParts[] = 'Invoices: '.implode(', ', $invoiceNumbers);
+        }
+        if (filled($payment->note)) {
+            $noteParts[] = (string) $payment->note;
+        }
+
+        AccountTransaction::create([
+            'account_id' => (int) $payment->account_id,
+            'location_id' => $payment->account?->location_id ?? $firstLocationId,
+            'type' => AccountTransactionType::Expense,
+            'category' => 'Supplier Payment',
+            'amount' => $amount,
+            'transaction_date' => $payment->payment_date?->toDateString() ?? now()->toDateString(),
+            'method' => filled($payment->method) ? strtolower(trim((string) $payment->method)) : 'cash',
+            'reference_no' => $reference,
+            'note' => implode(' — ', $noteParts),
+            'status' => AccountEntryStatus::Completed,
+            'created_by' => $payment->created_by,
+            'approved_by' => $payment->approved_by ?? $payment->created_by,
+            'approved_at' => $payment->approved_at ?? now(),
+        ]);
+    }
+
+    /**
+     * Cancel the linked Finance Expense transaction when a supplier payment is reversed.
+     */
+    private function cancelExpenseTransaction(PurchasePayment $payment): void
+    {
+        $linkedTx = AccountTransaction::query()
+            ->where('reference_no', 'SPAY-'.$payment->id)
+            ->where('type', AccountTransactionType::Expense)
+            ->where('status', AccountEntryStatus::Completed)
+            ->lockForUpdate()
+            ->first();
+
+        if ($linkedTx === null) {
+            return;
+        }
+
+        $linkedTx->update([
+            'status' => AccountEntryStatus::Cancelled,
+            'note' => trim((string) $linkedTx->note).' [Payment reversed]',
+        ]);
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\SalesOrder\ConfirmSalesOrderPaymentRequest;
 use App\Http\Requests\SalesOrder\StoreSalesOrderRequest;
 use App\Http\Requests\SalesOrder\UpdateSalesOrderRequest;
+use App\Models\AccountTransaction;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Product;
@@ -155,7 +156,11 @@ class SalesOrderController extends Controller
 
                 $invoice = null;
                 if ($confirmAndInvoice) {
-                    $invoice = SalesInvoiceService::generateFromOrder($order, $request->user()?->id);
+                    $invoice = SalesInvoiceService::generateFromOrder(
+                        $order,
+                        $request->user()?->id,
+                        $validated['payment_method']
+                    );
 
                     $order->update([
                         'payment_method' => $validated['payment_method'],
@@ -193,8 +198,18 @@ class SalesOrderController extends Controller
 
         $salesOrder->load(['items.unit.product.brand', 'items.unit.product.category', 'customer', 'location', 'branch', 'creator', 'invoices']);
 
+        $invoiceNumbers = $salesOrder->invoices->pluck('invoice_no')->filter()->values()->all();
+        $financeTransactions = $invoiceNumbers === []
+            ? collect()
+            : AccountTransaction::query()
+                ->with('account')
+                ->whereIn('reference_no', $invoiceNumbers)
+                ->latest('id')
+                ->get();
+
         return view('sales-orders.show', [
             'order' => $salesOrder,
+            'financeTransactions' => $financeTransactions,
         ]);
     }
 
@@ -306,7 +321,11 @@ class SalesOrderController extends Controller
 
         try {
             [$order, $invoice] = DB::transaction(function () use ($salesOrder, $validated, $request) {
-                $invoice = SalesInvoiceService::generateFromOrder($salesOrder, $request->user()?->id);
+                $invoice = SalesInvoiceService::generateFromOrder(
+                    $salesOrder,
+                    $request->user()?->id,
+                    $validated['payment_method']
+                );
 
                 $salesOrder->update([
                     'payment_method' => $validated['payment_method'],

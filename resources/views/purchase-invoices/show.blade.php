@@ -260,17 +260,28 @@
                         @include('purchase-invoices.partials.consolidated-status', ['order' => $order])
                     </dd>
                 </div>
-                <div class="sm:col-span-2 rounded-2xl bg-soft/50 border border-line/70 p-3.5">
-                    <dt class="text-[11px] font-semibold uppercase tracking-wider text-muted">About this receipt</dt>
-                    <dd class="mt-1 text-xs text-muted leading-relaxed">
-                        @if($order->purchase_status->value === 'cancelled')
-                            This receipt was cancelled and its stock was not kept.
-                        @elseif($isLegacyRecord)
-                            Legacy purchase kept for history. Its products and payments were recorded under the previous workflow.
-                        @else
-                            Products were received and added to stock when this receipt was saved. To record what is owed to the supplier, invoice these products from the Supplier Due section.
-                        @endif
-                    </dd>
+                <div class="sm:col-span-2 rounded-2xl bg-soft/50 border border-line/70 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <dt class="text-[11px] font-semibold uppercase tracking-wider text-muted">About this receipt</dt>
+                        <dd class="mt-1 text-xs text-muted leading-relaxed">
+                            @if($order->purchase_status->value === 'cancelled')
+                                This receipt was cancelled and its stock was not kept.
+                            @elseif($isLegacyRecord)
+                                Legacy purchase kept for history. Its products and payments were recorded under the previous workflow.
+                            @else
+                                Products were received and added to stock when this receipt was saved. To record what is owed to the supplier and post payments to Finance, invoice these products from Supplier Due.
+                            @endif
+                        </dd>
+                    </div>
+                    @if($order->purchase_status->value === 'received' && ! $isLegacyRecord && $invoicedLineCount < $order->items->count())
+                        @can('create', \App\Models\SupplierInvoice::class)
+                            <a href="{{ route('supplier-dues.create', ['supplier_id' => $order->supplier_id, 'date' => $order->order_date->toDateString()]) }}"
+                               class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors shrink-0 no-print">
+                                <x-icon name="wallet" class="size-3.5" />
+                                <span>Generate Supplier Invoice</span>
+                            </a>
+                        @endcan
+                    @endif
                 </div>
             </dl>
         </div>
@@ -287,16 +298,42 @@
             </div>
             <ul class="divide-y divide-line">
                 @foreach($supplierInvoices as $supplierInvoice)
-                    <li class="flex items-center justify-between gap-3 px-5 sm:px-6 py-3.5">
+                    <li class="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-3.5">
                         <div class="min-w-0">
-                            <p class="text-sm font-bold text-ink tabular-nums">{{ $supplierInvoice->invoice_no }}</p>
-                            <p class="text-xs text-muted tabular-nums">{{ $supplierInvoice->invoice_date?->format('d M Y') ?? '—' }}</p>
+                            <div class="flex items-center gap-2">
+                                <p class="text-sm font-bold text-ink tabular-nums">{{ $supplierInvoice->invoice_no }}</p>
+                                <x-status-badge :status="$supplierInvoice->payment_status->value" :label="$supplierInvoice->payment_status->label()" />
+                            </div>
+                            <p class="text-xs text-muted tabular-nums mt-0.5">
+                                {{ $supplierInvoice->invoice_date?->format('d M Y') ?? '—' }}
+                                · Paid {{ \App\Helpers\Money::format($supplierInvoice->paid_amount) }}
+                                · Due {{ \App\Helpers\Money::format($supplierInvoice->due_amount) }}
+                            </p>
                         </div>
-                        <a href="{{ route('supplier-dues.show', $supplierInvoice) }}"
-                           class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500/40 hover:text-brand-500 hover:bg-soft transition-colors no-print">
-                            <x-svg.eye class="size-3.5" />
-                            <span>View invoice</span>
-                        </a>
+                        <div class="flex items-center gap-2 no-print">
+                            @if((float) $supplierInvoice->due_amount > 0)
+                                @can('create', \App\Models\PurchasePayment::class)
+                                    <a href="{{ route('supplier-payments.create', ['invoice' => $supplierInvoice->id]) }}"
+                                       class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
+                                        <x-icon name="wallet" class="size-3.5" />
+                                        <span>Record Payment</span>
+                                    </a>
+                                @endcan
+                            @endif
+                            @if((float) $supplierInvoice->paid_amount > 0)
+                                @can('viewAny', \App\Models\AccountTransaction::class)
+                                    <a href="{{ route('transactions.index', ['search' => $supplierInvoice->invoice_no]) }}"
+                                       class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-soft px-3 py-1.5 text-xs font-semibold text-ink hover:border-brand-500/40 hover:text-brand-500 transition-colors">
+                                        <span>Finance Ledger</span>
+                                    </a>
+                                @endcan
+                            @endif
+                            <a href="{{ route('supplier-dues.show', $supplierInvoice) }}"
+                               class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500/40 hover:text-brand-500 hover:bg-soft transition-colors">
+                                <x-svg.eye class="size-3.5" />
+                                <span>View invoice</span>
+                            </a>
+                        </div>
                     </li>
                 @endforeach
             </ul>

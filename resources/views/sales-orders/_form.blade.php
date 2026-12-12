@@ -114,13 +114,15 @@
                     {{-- Customer Picker with datalist --}}
                     <div>
                         <label for="customer_name" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
-                            Customer<span class="text-danger">*</span>
+                            Customer Name<span class="text-danger">*</span>
                         </label>
                         <div class="relative">
-                            <input type="text" id="customer_name" name="customer_name" list="customer_options" autocomplete="off"
+                            <input type="text" id="customer_name" name="customer_name" list="customer_options" autocomplete="off" required
+                                   @input="clearClientError('customer_name')"
                                    value="{{ old('customer_name', $isEdit ? $order->customer?->name : '') }}"
                                    placeholder="Search an existing customer or type a new name..."
-                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_name') border-danger @enderror">
+                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_name') border-danger @enderror"
+                                   :class="clientErrors.customer_name ? 'border-danger ring-2 ring-danger/20' : ''">
                             <datalist id="customer_options">
                                 @foreach($customerDirectory as $customer)
                                     <option value="{{ $customer['name'] }}"></option>
@@ -129,6 +131,7 @@
                         </div>
                         <input type="hidden" id="customer_id" name="customer_id" value="{{ old('customer_id', $isEdit ? $order->customer_id : '') }}">
                         <p class="mt-1.5 text-xs text-muted">Search an existing customer or type a new name to add one.</p>
+                        <p x-show="clientErrors.customer_name" x-cloak x-text="clientErrors.customer_name" class="mt-1 text-xs font-semibold text-danger"></p>
                         @error('customer_id')
                             <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                         @enderror
@@ -144,12 +147,15 @@
                         </label>
                         <div class="relative">
                             <input type="text" id="mobile_no" name="mobile_no" required
+                                   @input="clearClientError('mobile_no')"
                                    value="{{ old('mobile_no', $isEdit ? ($order->customer?->mobile ?? $order->customer?->tel_no) : '') }}"
                                    placeholder="e.g. 018XXXXXXXX"
-                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('mobile_no') border-danger @enderror">
+                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('mobile_no') border-danger @enderror"
+                                   :class="clientErrors.mobile_no ? 'border-danger ring-2 ring-danger/20' : ''">
                             <x-icon name="phone" class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                         </div>
                         <p class="mt-1.5 text-xs text-muted">Auto-filled for existing customers. Saved back to their profile.</p>
+                        <p x-show="clientErrors.mobile_no" x-cloak x-text="clientErrors.mobile_no" class="mt-1 text-xs font-semibold text-danger"></p>
                         @error('mobile_no')
                             <p class="mt-1 text-xs font-medium text-danger">{{ $message }}</p>
                         @enderror
@@ -647,6 +653,214 @@
             </div>
         </div>
     </div>
+
+    {{-- Executive Confirm Order & Payment Modal --}}
+    <div x-show="showConfirmModal"
+         x-cloak
+         @keydown.escape.window="closeConfirmModal()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="confirm-order-modal-title">
+
+        {{-- Backdrop --}}
+        <div x-show="showConfirmModal"
+             x-transition:enter="ease-out duration-200"
+             x-transition:enter-start="opacity-0"
+             x-transition:enter-end="opacity-100"
+             x-transition:leave="ease-in duration-150"
+             x-transition:leave-start="opacity-100"
+             x-transition:leave-end="opacity-0"
+             @click="closeConfirmModal()"
+             class="fixed inset-0 bg-ink/50 backdrop-blur-xs"></div>
+
+        {{-- Modal Panel --}}
+        <div x-show="showConfirmModal"
+             x-transition:enter="ease-out duration-200"
+             x-transition:enter-start="opacity-0 translate-y-3 sm:scale-95"
+             x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100"
+             x-transition:leave="ease-in duration-150"
+             x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
+             x-transition:leave-end="opacity-0 translate-y-2 sm:scale-95"
+             @click.stop
+             class="relative w-full max-w-xl rounded-3xl border border-line bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+
+            {{-- Modal Header --}}
+            <div class="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 border-b border-line bg-surface">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                        <x-icon name="wallet" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <h3 id="confirm-order-modal-title" class="text-base sm:text-lg font-bold text-ink truncate"
+                            x-text="isEditOrder ? 'Save Order Changes' : 'Confirm Order & Payment'"></h3>
+                        <p class="text-xs text-muted mt-0.5"
+                           x-text="isEditOrder ? 'Review updated items before saving this draft order.' : 'Verify customer, items, and full payment to post invoice & Finance entry.'"></p>
+                    </div>
+                </div>
+                <button type="button"
+                        @click="closeConfirmModal()"
+                        :disabled="isSubmitting"
+                        class="flex size-8 shrink-0 items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer disabled:opacity-40"
+                        aria-label="Close modal">
+                    <x-svg.x class="size-4" />
+                </button>
+            </div>
+
+            {{-- Modal Body (Scrollable) --}}
+            <div class="px-5 sm:px-6 py-4 space-y-4 overflow-y-auto custom-scrollbar">
+
+                {{-- Customer & Branch Summary Strip --}}
+                <div class="rounded-2xl border border-line bg-soft/60 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-500/15 text-brand-600 font-extrabold text-sm"
+                             x-text="(modalCustomerName || 'C').charAt(0).toUpperCase()"></div>
+                        <div class="min-w-0">
+                            <p class="text-[10px] font-bold uppercase tracking-wider text-muted">Customer</p>
+                            <p class="text-sm font-bold text-ink truncate" x-text="modalCustomerName"></p>
+                            <p class="text-xs text-muted tabular-nums truncate">
+                                <span x-text="modalCustomerMobile"></span>
+                                <span x-show="modalCustomerEmail" x-text="' · ' + modalCustomerEmail"></span>
+                            </p>
+                        </div>
+                    </div>
+                    <div class="inline-flex items-center gap-1.5 self-start sm:self-center rounded-xl border border-line bg-surface px-3 py-1.5 text-xs shrink-0">
+                        <span class="size-2 rounded-full bg-success"></span>
+                        <span class="text-muted">Branch:</span>
+                        <span class="font-bold text-ink" x-text="branchName"></span>
+                    </div>
+                </div>
+
+                {{-- Order Items Table --}}
+                <div class="rounded-2xl border border-line overflow-hidden">
+                    <div class="max-h-44 overflow-y-auto custom-scrollbar">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="sticky top-0 bg-canvas/90 backdrop-blur-xs border-b border-line text-[10px] font-bold uppercase tracking-wider text-muted">
+                                <tr>
+                                    <th class="py-2.5 px-3.5">Product</th>
+                                    <th class="py-2.5 px-2.5 text-center w-14">Qty</th>
+                                    <th class="py-2.5 px-2.5 text-right w-24">Rate</th>
+                                    <th class="py-2.5 px-3.5 text-right w-28">Subtotal</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-line bg-surface">
+                                <template x-for="(item, idx) in rows" :key="item.unit_id">
+                                    <tr>
+                                        <td class="py-2.5 px-3.5">
+                                            <div class="font-semibold text-ink" x-text="item.product_name"></div>
+                                            <div x-show="item.specs_text" class="text-[10px] text-muted truncate max-w-[260px]" x-text="item.specs_text"></div>
+                                        </td>
+                                        <td class="py-2.5 px-2.5 text-center font-bold text-ink tabular-nums" x-text="item.quantity"></td>
+                                        <td class="py-2.5 px-2.5 text-right text-muted tabular-nums" x-text="formatMoney(item.unit_price)"></td>
+                                        <td class="py-2.5 px-3.5 text-right font-bold text-ink tabular-nums"
+                                            x-text="formatMoney(Math.max(0, ((parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0)) - (parseFloat(item.discount) || 0)))"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {{-- Grand Total Bar --}}
+                    <div class="border-t border-line bg-brand-500/8 px-4 py-3 flex items-center justify-between gap-3">
+                        <div>
+                            <p class="text-xs font-bold text-ink">
+                                Grand Total
+                                <span class="font-medium text-muted"
+                                      x-text="`(${rows.length} ${rows.length === 1 ? 'item' : 'items'}, ${totalUnits} ${totalUnits === 1 ? 'unit' : 'units'})`"></span>
+                            </p>
+                            <p x-show="discountTotal > 0 || taxAmount > 0" class="text-[11px] text-muted tabular-nums mt-0.5">
+                                <span x-show="discountTotal > 0" x-text="'Discount: -' + formatMoney(discountTotal)"></span>
+                                <span x-show="discountTotal > 0 && taxAmount > 0"> · </span>
+                                <span x-show="taxAmount > 0" x-text="'Tax (' + taxRate + '%): +' + formatMoney(taxAmount)"></span>
+                            </p>
+                        </div>
+                        <span class="text-xl font-extrabold text-brand-500 tabular-nums whitespace-nowrap" x-text="formatMoney(grandTotal)"></span>
+                    </div>
+                </div>
+
+                {{-- Payment Capture Section (Create Only) --}}
+                <template x-if="!isEditOrder">
+                    <div class="rounded-2xl border border-line bg-soft/40 p-4 space-y-3.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold uppercase tracking-wider text-ink">Payment Method <span class="text-danger">*</span></span>
+                            <span class="text-[11px] text-muted">Posts automatically to Finance Ledger</span>
+                        </div>
+
+                        {{-- Tactile Payment Method Pill Grid --}}
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <template x-for="[methodKey, methodLabel] in Object.entries(paymentMethods)" :key="methodKey">
+                                <button type="button"
+                                        @click="paymentMethod = methodKey; modalError = ''"
+                                        class="btn-scale rounded-xl border px-2.5 py-2 text-xs font-semibold text-center transition-all cursor-pointer truncate"
+                                        :class="paymentMethod === methodKey
+                                            ? 'border-brand-500 bg-brand-500 text-on-brand shadow-xs'
+                                            : 'border-line bg-surface text-ink hover:border-brand-500/40 hover:bg-soft'">
+                                    <span x-text="methodLabel"></span>
+                                </button>
+                            </template>
+                        </div>
+
+                        {{-- Amount Received Input --}}
+                        <div class="pt-1">
+                            <div class="flex items-center justify-between gap-2 mb-1.5">
+                                <label for="modal_amount_received" class="text-xs font-bold uppercase tracking-wider text-ink">
+                                    Amount Received (BDT) <span class="text-danger">*</span>
+                                </label>
+                                <span x-show="isExactPayment"
+                                      class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-bold text-success ring-1 ring-success/20">
+                                    <span class="size-1.5 rounded-full bg-success"></span>
+                                    Exact Full Payment
+                                </span>
+                                <button type="button"
+                                        x-show="!isExactPayment"
+                                        @click="amountReceived = expectedTotal.toFixed(2); modalError = ''"
+                                        class="text-[11px] font-bold text-brand-500 hover:underline cursor-pointer">
+                                    Set Exact (<span x-text="formatMoney(expectedTotal)"></span>)
+                                </button>
+                            </div>
+                            <div class="relative">
+                                <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-muted">৳</span>
+                                <input id="modal_amount_received"
+                                       type="number"
+                                       step="0.01"
+                                       min="0"
+                                       x-model="amountReceived"
+                                       @input="modalError = ''"
+                                       class="w-full rounded-xl border bg-surface pl-8 pr-3.5 py-2.5 text-sm font-extrabold text-ink tabular-nums shadow-2xs focus:outline-hidden focus:ring-3 transition-all"
+                                       :class="isExactPayment ? 'border-success/50 focus:border-success focus:ring-success/20' : 'border-danger/50 focus:border-danger focus:ring-danger/20'">
+                            </div>
+                            <p class="mt-1.5 text-[11px] text-muted">
+                                Full payment (<span class="font-semibold text-ink tabular-nums" x-text="formatMoney(expectedTotal)"></span>) is required to issue stock and generate the settled PAID e-Invoice.
+                            </p>
+                        </div>
+
+                        {{-- Inline Modal Validation Alert --}}
+                        <div x-show="modalError" x-cloak class="rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-xs font-semibold text-danger flex items-center gap-2">
+                            <x-icon name="alert-triangle" class="size-4 shrink-0" />
+                            <span x-text="modalError"></span>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            {{-- Modal Footer --}}
+            <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 px-5 sm:px-6 py-4 border-t border-line bg-soft/30">
+                <button type="button"
+                        @click="closeConfirmModal()"
+                        :disabled="isSubmitting"
+                        class="btn-scale inline-flex items-center justify-center rounded-2xl border border-line bg-surface hover:bg-soft px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink transition-colors cursor-pointer disabled:opacity-40">
+                    Back to Edit
+                </button>
+                <button type="button"
+                        @click="submitConfirmedOrder()"
+                        :disabled="isSubmitting"
+                        class="btn-scale inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 px-5 py-2.5 text-xs sm:text-sm font-bold text-on-brand shadow-sm transition-all cursor-pointer">
+                    <x-icon name="check" class="size-4" x-show="!isSubmitting" />
+                    <span x-text="isSubmitting ? 'Processing...' : (isEditOrder ? 'Save Changes' : 'Confirm & Generate Invoice')"></span>
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script type="application/json" id="customer-contact-directory">@json($customerDirectory)</script>
@@ -756,8 +970,19 @@ function orderForm(state) {
         isEditOrder: !!state.isEditOrder,
         paymentMethods: state.paymentMethods || {},
         confirmAndInvoice: false,
-        paymentMethod: state.oldPaymentMethod || '',
+        paymentMethod: state.oldPaymentMethod || 'cash',
         amountReceived: state.oldAmountReceived || '',
+        showConfirmModal: false,
+        isSubmitting: false,
+        modalError: '',
+        modalCustomerName: '',
+        modalCustomerMobile: '',
+        modalCustomerEmail: '',
+        pendingForm: null,
+        clientErrors: {
+            customer_name: '',
+            mobile_no: ''
+        },
         searchQuery: '',
         catalogue: initialCatalogue,
         isCatalogueLoaded: initialCatalogue.length > 0,
@@ -841,6 +1066,28 @@ function orderForm(state) {
 
         get grandTotal() {
             return Math.max(0, this.subtotal + this.taxAmount);
+        },
+
+        get expectedTotal() {
+            return Math.max(0, Math.round(this.grandTotal * 100) / 100);
+        },
+
+        get isExactPayment() {
+            const parsed = parseFloat(this.amountReceived);
+            if (isNaN(parsed)) return false;
+            return Math.abs(Math.round(parsed * 100) / 100 - this.expectedTotal) <= 0.01;
+        },
+
+        clearClientError(field) {
+            if (this.clientErrors[field]) {
+                this.clientErrors[field] = '';
+            }
+        },
+
+        closeConfirmModal() {
+            if (this.isSubmitting) return;
+            this.showConfirmModal = false;
+            this.modalError = '';
         },
 
         get hasStockErrors() {
@@ -989,14 +1236,15 @@ function orderForm(state) {
         },
 
         /**
-         * Validate the order and open a SweetAlert2 confirmation popup.
-         * On create, the popup captures payment method and full amount received
-         * so confirming immediately creates the settled invoice in one step.
+         * Validate customer details, stock, and form fields before opening the
+         * system-styled Confirm Order & Payment modal.
          */
         async validateBeforeSubmit(event) {
             event.preventDefault();
 
             const form = event.currentTarget?.form || event.target?.closest('form');
+            this.clientErrors.customer_name = '';
+            this.clientErrors.mobile_no = '';
 
             if (!this.hasBranch) {
                 this.showNotice('warning', 'Branch Required', 'No branch is assigned to your account, so you cannot create sales orders.');
@@ -1016,153 +1264,79 @@ function orderForm(state) {
                 return false;
             }
 
+            const nameEl = document.getElementById('customer_name');
+            const mobileEl = document.getElementById('mobile_no');
+            const emailEl = document.getElementById('customer_email');
+            const customerName = (nameEl?.value || '').trim();
+            const mobileNo = (mobileEl?.value || '').trim();
+            const customerEmail = (emailEl?.value || '').trim();
+
+            if (!customerName) {
+                this.clientErrors.customer_name = 'Customer Name is required.';
+                nameEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                nameEl?.focus();
+                return false;
+            }
+
+            if (!mobileNo) {
+                this.clientErrors.mobile_no = 'Mobile No. is required.';
+                mobileEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                mobileEl?.focus();
+                return false;
+            }
+
             if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) {
                 return false;
             }
 
-            const customerName = (document.getElementById('customer_name')?.value || '').trim() || 'Walk-in customer';
-            const mobileNo = (document.getElementById('mobile_no')?.value || '').trim();
-            const expectedTotal = Math.max(0, Math.round(this.grandTotal * 100) / 100);
+            this.pendingForm = form;
+            this.modalCustomerName = customerName;
+            this.modalCustomerMobile = mobileNo;
+            this.modalCustomerEmail = customerEmail;
+            this.modalError = '';
 
-            if (typeof window.Swal === 'undefined') {
-                if (!window.confirm(`${this.isEditOrder ? 'Save changes' : 'Create order'} for ${customerName} — Total ${this.formatMoney(expectedTotal)}?`)) {
-                    return false;
+            if (!this.isEditOrder) {
+                if (!this.paymentMethod || !Object.prototype.hasOwnProperty.call(this.paymentMethods, this.paymentMethod)) {
+                    this.paymentMethod = Object.prototype.hasOwnProperty.call(this.paymentMethods, 'cash')
+                        ? 'cash'
+                        : (Object.keys(this.paymentMethods)[0] || 'cash');
                 }
-                form?.submit();
-                return true;
+                this.amountReceived = this.expectedTotal.toFixed(2);
             }
 
-            const itemsHtml = this.rows.map(i => {
-                const qty = parseFloat(i.quantity) || 0;
-                const price = parseFloat(i.unit_price) || 0;
-                const disc = parseFloat(i.discount) || 0;
-                const lineTotal = Math.max(0, (qty * price) - disc);
-                return `
-                    <tr style="border-bottom: 1px solid #e2e8f0;">
-                        <td style="padding: 6px 8px; text-align: left; font-weight: 600;">${this.escapeHtml(i.product_name)}</td>
-                        <td style="padding: 6px 8px; text-align: center;">${qty}</td>
-                        <td style="padding: 6px 8px; text-align: right; font-weight: 700;">${this.escapeHtml(this.formatMoney(lineTotal))}</td>
-                    </tr>`;
-            }).join('');
+            this.showConfirmModal = true;
+            return false;
+        },
 
-            const summaryHtml = `
-                <div style="text-align: left; font-size: 13px; color: #0f172a;">
-                    <div style="display:flex; justify-content:space-between; gap:8px; padding:8px 10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:10px;">
-                        <div>
-                            <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Customer</div>
-                            <div style="font-weight:700;">${this.escapeHtml(customerName)}${mobileNo ? ' · ' + this.escapeHtml(mobileNo) : ''}</div>
-                        </div>
-                        <div style="text-align:right;">
-                            <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Branch</div>
-                            <div style="font-weight:700;">${this.escapeHtml(this.branchName)}</div>
-                        </div>
-                    </div>
+        async submitConfirmedOrder() {
+            if (this.isSubmitting) {
+                return;
+            }
 
-                    <div style="max-height:150px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:10px;">
-                        <table style="width:100%; border-collapse:collapse; font-size:12px;">
-                            <thead>
-                                <tr style="background:#f1f5f9; color:#475569; font-size:11px; text-transform:uppercase;">
-                                    <th style="padding:6px 8px; text-align:left;">Product</th>
-                                    <th style="padding:6px 8px; text-align:center;">Qty</th>
-                                    <th style="padding:6px 8px; text-align:right;">Subtotal</th>
-                                </tr>
-                            </thead>
-                            <tbody>${itemsHtml}</tbody>
-                        </table>
-                    </div>
+            this.modalError = '';
 
-                    <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; margin-bottom:${this.isEditOrder ? '0' : '12px'};">
-                        <span style="font-weight:700; color:#1e3a8a;">Grand Total (${this.rows.length} item${this.rows.length === 1 ? '' : 's'}, ${this.totalUnits} unit${this.totalUnits === 1 ? '' : 's'})</span>
-                        <span style="font-size:16px; font-weight:800; color:#1d4ed8;">${this.escapeHtml(this.formatMoney(expectedTotal))}</span>
-                    </div>`;
+            if (!this.isEditOrder) {
+                const method = String(this.paymentMethod || '').trim();
+                const amount = parseFloat(this.amountReceived);
 
-            if (this.isEditOrder) {
-                const res = await window.Swal.fire({
-                    icon: 'question',
-                    title: 'Save Changes?',
-                    html: summaryHtml + '</div>',
-                    showCancelButton: true,
-                    confirmButtonText: 'Save Changes',
-                    cancelButtonText: 'Cancel',
-                    confirmButtonColor: '#2563eb',
-                    width: '540px',
-                });
-
-                if (res.isConfirmed) {
-                    form?.submit();
+                if (!method) {
+                    this.modalError = 'Please select a payment method.';
+                    return;
                 }
 
-                return res.isConfirmed;
+                if (isNaN(amount) || Math.abs(Math.round(amount * 100) / 100 - this.expectedTotal) > 0.01) {
+                    this.modalError = `Amount received must equal ${this.formatMoney(this.expectedTotal)}.`;
+                    return;
+                }
+
+                this.confirmAndInvoice = true;
+                this.paymentMethod = method;
+                this.amountReceived = amount.toFixed(2);
             }
 
-            const methodOptions = Object.entries(this.paymentMethods)
-                .map(([value, label]) => `<option value="${this.escapeHtml(value)}" ${this.paymentMethod === value ? 'selected' : ''}>${this.escapeHtml(label)}</option>`)
-                .join('');
-
-            const initialAmount = this.amountReceived !== '' ? this.amountReceived : expectedTotal.toFixed(2);
-
-            const paymentHtml = summaryHtml + `
-                    <div style="border:1px solid #cbd5e1; border-radius:10px; padding:10px 12px; background:#ffffff;">
-                        <div style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:8px;">Confirm Payment &amp; Generate Invoice</div>
-                        <div style="margin-bottom:8px;">
-                            <label for="swal-payment-method" style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:4px;">Payment Method <span style="color:#dc2626;">*</span></label>
-                            <select id="swal-payment-method" data-native-select style="display:block; width:100%; margin:0; padding:8px 10px; font-size:13px; color:#0f172a; background-color:#ffffff; border:1px solid #cbd5e1; border-radius:8px;">
-                                <option value="">— Select Payment Method —</option>
-                                ${methodOptions}
-                            </select>
-                        </div>
-                        <div>
-                            <label for="swal-amount-received" style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:4px;">Amount Received (BDT) <span style="color:#dc2626;">*</span></label>
-                            <input id="swal-amount-received" type="number" step="0.01" min="0" value="${this.escapeHtml(initialAmount)}" class="swal2-input" style="width:100%; margin:0; padding:8px 10px; font-size:14px; font-weight:700; border:1px solid #cbd5e1; border-radius:8px; height:auto;">
-                            <div style="font-size:11px; color:#64748b; margin-top:4px;">Full payment required (${this.escapeHtml(this.formatMoney(expectedTotal))}) to complete sale &amp; generate invoice.</div>
-                        </div>
-                    </div>
-                </div>`;
-
-            const result = await window.Swal.fire({
-                title: 'Confirm Order & Payment',
-                html: paymentHtml,
-                icon: 'info',
-                showCancelButton: true,
-                confirmButtonText: 'Confirm & Generate Invoice',
-                cancelButtonText: 'Back to Edit',
-                confirmButtonColor: '#2563eb',
-                width: '580px',
-                focusConfirm: false,
-                preConfirm: () => {
-                    const methodEl = document.getElementById('swal-payment-method');
-                    const amountEl = document.getElementById('swal-amount-received');
-                    const method = (methodEl?.value || '').trim();
-                    const amount = parseFloat(amountEl?.value || '');
-
-                    if (!method) {
-                        window.Swal.showValidationMessage('Please select a payment method.');
-                        return false;
-                    }
-
-                    if (isNaN(amount) || Math.abs(Math.round(amount * 100) / 100 - expectedTotal) > 0.01) {
-                        window.Swal.showValidationMessage(`Amount received must equal ${this.formatMoney(expectedTotal)}.`);
-                        return false;
-                    }
-
-                    return {
-                        payment_method: method,
-                        amount_received: amount.toFixed(2),
-                    };
-                },
-            });
-
-            if (!result.isConfirmed || !result.value) {
-                return false;
-            }
-
-            this.confirmAndInvoice = true;
-            this.paymentMethod = result.value.payment_method;
-            this.amountReceived = result.value.amount_received;
-
+            this.isSubmitting = true;
             await this.$nextTick();
-            form?.submit();
-            return true;
+            this.pendingForm?.submit();
         },
 
         showNotice(icon, title, message, asHtml = false) {

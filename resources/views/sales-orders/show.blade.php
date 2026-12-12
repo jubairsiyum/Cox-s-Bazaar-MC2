@@ -273,6 +273,34 @@
                     </ul>
                 </div>
             @endif
+
+            @if(isset($financeTransactions) && $financeTransactions->isNotEmpty())
+                <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">
+                    <div class="flex items-center justify-between gap-2 pb-4 mb-4 border-b border-line">
+                        <h2 class="text-base font-bold text-ink">Finance Ledger</h2>
+                        @can('viewAny', \App\Models\AccountTransaction::class)
+                            <a href="{{ route('transactions.index', ['search' => $order->invoices->first()?->invoice_no]) }}"
+                               class="text-xs font-semibold text-brand-500 hover:underline">
+                                View in Finance
+                            </a>
+                        @endcan
+                    </div>
+                    <ul class="space-y-3">
+                        @foreach($financeTransactions as $tx)
+                            <li class="rounded-2xl border border-line bg-soft/50 p-3 text-xs space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-bold text-ink tabular-nums">{{ $tx->reference_no }}</span>
+                                    <span class="font-bold text-success tabular-nums">+{{ \App\Helpers\Money::format($tx->amount) }}</span>
+                                </div>
+                                <div class="flex items-center justify-between gap-2 text-muted">
+                                    <span>{{ $tx->account?->name ?? '—' }} · {{ $tx->category }}</span>
+                                    <x-status-badge :status="$tx->status->value" :label="$tx->status->label()" />
+                                </div>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
         </div>
     </div>
 </div>

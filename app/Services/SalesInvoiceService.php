@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\AccountEntryStatus;
+use App\Enums\AccountTransactionType;
 use App\Enums\AccountType;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
@@ -11,12 +13,14 @@ use App\Enums\SalesOrderStatus;
 use App\Enums\StockTransferStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Account;
+use App\Models\AccountTransaction;
 use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\ProductUnit;
 use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\Unit;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -36,6 +40,13 @@ use Illuminate\Support\Facades\DB;
  */
 class SalesInvoiceService
 {
+    /**
+     * Payment methods that should route into a Bank account when one is available.
+     *
+     * @var list<string>
+     */
+    private const BANK_PAYMENT_METHODS = ['bank', 'card', 'cheque', 'bkash', 'nagad', 'rocket'];
+
     /**
      * Recompute the header totals from the stored line items.
      *
@@ -80,7 +91,7 @@ class SalesInvoiceService
      *
      * @throws InsufficientStockException
      */
-    public static function generateFromOrder(SalesOrder $order, ?int $createdBy = null): SalesInvoice
+    public static function generateFromOrder(SalesOrder $order, ?int $createdBy = null, ?string $paymentMethod = null): SalesInvoice
     {
         $order->load('items.unit');
 
@@ -151,7 +162,7 @@ class SalesInvoiceService
         // in full so it never reads "Payment Due".
         $invoice->update(['paid_amount' => (float) $invoice->grand_total]);
 
-        self::post($invoice);
+        self::post($invoice, $paymentMethod ?? $order->payment_method);
 
         if ($allocatedUnitIds !== []) {
             ProductUnit::query()
@@ -170,9 +181,9 @@ class SalesInvoiceService
      *
      * @throws InsufficientStockException
      */
-    public static function post(SalesInvoice $invoice): void
+    public static function post(SalesInvoice $invoice, ?string $paymentMethod = null): void
     {
-        DB::transaction(function () use ($invoice): void {
+        DB::transaction(function () use ($invoice, $paymentMethod): void {
             // Concurrency & idempotency: lock invoice and prevent double posting
             $locked = SalesInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
             if ($locked->status !== SalesInvoiceStatus::Draft) {
@@ -195,7 +206,7 @@ class SalesInvoiceService
                 abort_unless(MoneyMath::comp((string) $locked->paid_amount, '0.00') === 0, 422, 'Use the Field Sales workflow to record the initial payment and cash custody correctly.');
             }
 
-            $locked->load('items.unit');
+            $locked->load(['items.unit', 'location', 'customer', 'salesOrder']);
 
             // Sort units by ID to ensure deadlock-free consistent locking
             $sortedItems = $locked->items->sortBy('unit_id');
@@ -224,11 +235,22 @@ class SalesInvoiceService
                 'posted_at' => now(),
             ]);
 
-            // Credit the branch cash till when cash is paid for the sale
+            // Credit the receiving account and record a completed Income entry in Finance
             $paidAmount = round((float) $locked->paid_amount, 2);
             if ($locked->dsr_profile_id === null && $locked->location_id !== null && $paidAmount > 0) {
-                $branchTill = self::resolveBranchCashTill((int) $locked->location_id, $locked->location?->name);
-                app(AccountBalanceService::class)->credit($branchTill, $paidAmount);
+                $effectiveMethod = strtolower(trim((string) ($paymentMethod ?? $locked->salesOrder?->payment_method ?? 'cash')));
+                if ($effectiveMethod === '') {
+                    $effectiveMethod = 'cash';
+                }
+
+                $receivingAccount = self::resolveReceivingAccount(
+                    (int) $locked->location_id,
+                    $effectiveMethod,
+                    $locked->location?->name
+                );
+
+                app(AccountBalanceService::class)->credit($receivingAccount, $paidAmount);
+                self::recordIncomeTransaction($locked, $receivingAccount, $paidAmount, $effectiveMethod);
             }
 
             self::syncLinkedOrder($locked);
@@ -280,18 +302,41 @@ class SalesInvoiceService
                 'due_amount' => 0,
             ]);
 
-            // Reverse cash from the branch cash till only if the invoice had been posted and collected cash.
+            // Reverse balance from the receiving account and cancel the linked Finance entry.
             if ($wasPosted && $locked->dsr_profile_id === null && $locked->location_id !== null && $paidAmount > 0) {
-                $branchTill = Account::query()
-                    ->where('location_id', $locked->location_id)
-                    ->where('type', AccountType::Cash)
+                $linkedTx = AccountTransaction::query()
+                    ->where('reference_no', $locked->invoice_no)
+                    ->where('type', AccountTransactionType::Income)
+                    ->where('status', AccountEntryStatus::Completed)
                     ->lockForUpdate()
                     ->first();
 
-                if ($branchTill !== null) {
-                    $reversal = min((float) $branchTill->current_balance, $paidAmount);
-                    if ($reversal > 0) {
-                        app(AccountBalanceService::class)->adjust($branchTill, -$reversal);
+                if ($linkedTx !== null) {
+                    $account = Account::query()->whereKey($linkedTx->account_id)->lockForUpdate()->first();
+                    if ($account !== null) {
+                        $reversal = min((float) $account->current_balance, $paidAmount);
+                        if ($reversal > 0) {
+                            app(AccountBalanceService::class)->adjust($account, -$reversal);
+                        }
+                    }
+
+                    $suffix = filled($reason) ? " [Voided: {$reason}]" : ' [Voided]';
+                    $linkedTx->update([
+                        'status' => AccountEntryStatus::Cancelled,
+                        'note' => trim((string) $linkedTx->note).$suffix,
+                    ]);
+                } else {
+                    $branchTill = Account::query()
+                        ->where('location_id', $locked->location_id)
+                        ->where('type', AccountType::Cash)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($branchTill !== null) {
+                        $reversal = min((float) $branchTill->current_balance, $paidAmount);
+                        if ($reversal > 0) {
+                            app(AccountBalanceService::class)->adjust($branchTill, -$reversal);
+                        }
                     }
                 }
             }
@@ -299,6 +344,90 @@ class SalesInvoiceService
             self::syncLinkedOrder($locked);
             $invoice->refresh();
         });
+    }
+
+    /**
+     * Resolve the account that receives payment for a posted sale: electronic
+     * methods route into an active Bank account (branch-scoped first, then
+     * shared head-office) when available, falling back to the branch cash till.
+     */
+    private static function resolveReceivingAccount(int $locationId, string $paymentMethod, ?string $locationName = null): Account
+    {
+        if (in_array($paymentMethod, self::BANK_PAYMENT_METHODS, true)) {
+            $branchBank = Account::query()
+                ->where('location_id', $locationId)
+                ->where('type', AccountType::Bank)
+                ->where('status', 'active')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($branchBank !== null) {
+                return $branchBank;
+            }
+
+            $sharedBank = Account::query()
+                ->whereNull('location_id')
+                ->where('type', AccountType::Bank)
+                ->where('status', 'active')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($sharedBank !== null) {
+                return $sharedBank;
+            }
+        }
+
+        return self::resolveBranchCashTill($locationId, $locationName);
+    }
+
+    /**
+     * Record a completed Finance Income transaction for a posted paid sale.
+     */
+    private static function recordIncomeTransaction(
+        SalesInvoice $invoice,
+        Account $account,
+        float $amount,
+        string $method,
+    ): void {
+        $alreadyRecorded = AccountTransaction::query()
+            ->where('reference_no', $invoice->invoice_no)
+            ->where('type', AccountTransactionType::Income)
+            ->where('status', AccountEntryStatus::Completed)
+            ->exists();
+
+        if ($alreadyRecorded) {
+            return;
+        }
+
+        $actorId = $invoice->created_by ?? Auth::id();
+        $customerName = $invoice->customer?->name;
+
+        $noteParts = [];
+        if ($invoice->salesOrder !== null) {
+            $noteParts[] = "Sales Order {$invoice->salesOrder->order_no}";
+        }
+        $noteParts[] = "Invoice {$invoice->invoice_no}";
+        if (filled($customerName)) {
+            $noteParts[] = "Customer: {$customerName}";
+        }
+
+        AccountTransaction::create([
+            'account_id' => $account->id,
+            'location_id' => $invoice->location_id,
+            'type' => AccountTransactionType::Income,
+            'category' => $invoice->sales_order_id !== null ? 'Sales Order' : 'Sales',
+            'amount' => $amount,
+            'transaction_date' => $invoice->invoice_date?->toDateString() ?? now()->toDateString(),
+            'method' => $method,
+            'reference_no' => $invoice->invoice_no,
+            'note' => implode(' — ', $noteParts),
+            'status' => AccountEntryStatus::Completed,
+            'created_by' => $actorId,
+            'approved_by' => $actorId,
+            'approved_at' => now(),
+        ]);
     }
 
     /**
