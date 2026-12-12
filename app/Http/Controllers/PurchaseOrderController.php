@@ -12,6 +12,7 @@ use App\Http\Requests\PurchaseOrder\UpdatePurchaseOrderRequest;
 use App\Models\Brand;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
@@ -159,21 +160,32 @@ class PurchaseOrderController extends Controller
                     'received_at' => now(),
                 ]);
 
-                $this->saveItems($order, $items);
+                $imeisByItemId = $this->saveItems($order, $items);
                 $this->recalculate($order);
 
-                PurchaseReceiptService::receive($order);
+                PurchaseReceiptService::receive($order, $imeisByItemId);
 
-                return $order;
+                return [$order, $imeisByItemId];
             });
         } catch (RuntimeException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
+        [$order, $imeisByItemId] = $order;
+        $totalUnits = (int) $order->items()->sum('quantity');
+        $scannedCount = array_sum(array_map('count', $imeisByItemId));
+        $pendingCount = max(0, $totalUnits - $scannedCount);
+
         AuditService::created($order, "Purchase '{$order->reference_no}' received and stock added.");
 
+        $message = match (true) {
+            $scannedCount > 0 && $pendingCount === 0 => "Purchase '{$order->reference_no}' received. All {$scannedCount} units were added directly to stock with IMEI 1.",
+            $scannedCount > 0 => "Purchase '{$order->reference_no}' received. {$scannedCount} units added to stock with IMEI 1 and {$pendingCount} pending IMEI units.",
+            default => "Purchase '{$order->reference_no}' received. Stock was added as pending IMEI units. Enter the IMEIs from the Products section, then invoice it from Supplier Due.",
+        };
+
         return redirect()->route('purchase-invoices.index')
-            ->with('success', "Purchase '{$order->reference_no}' received. Stock was added as pending IMEI units. Enter the IMEIs from the Products section, then invoice it from Supplier Due.");
+            ->with('success', $message);
     }
 
     /**
@@ -541,6 +553,11 @@ class PurchaseOrderController extends Controller
                 ? (float) $row['unit_price']
                 : (float) ($product?->purchase_price ?? 0);
 
+            $imeis = array_values(array_filter(array_map(
+                static fn (mixed $v): ?string => is_string($v) ? ProductUnit::normalizeImei($v) : null,
+                (array) ($row['imeis'] ?? [])
+            )));
+
             return [
                 'unit_id' => $unit?->id,
                 'brand_name' => (string) ($row['brand_name'] ?? $product?->brand?->name ?? ''),
@@ -549,6 +566,7 @@ class PurchaseOrderController extends Controller
                 'color' => (string) ($row['color'] ?? $product?->color ?? ''),
                 'quantity' => max(1, (int) ($row['quantity'] ?? 1)),
                 'unit_price' => $unitPrice,
+                'imeis' => $imeis,
             ];
         })->values()->all();
     }
@@ -578,17 +596,21 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * Persist the line items of a purchase with computed subtotals.
+     * Persist the line items of a purchase with computed subtotals, and return
+     * normalized IMEI 1 lists keyed by each created PurchaseOrderItem id.
      *
      * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, list<string>>
      */
-    private function saveItems(PurchaseOrder $order, array $items): void
+    private function saveItems(PurchaseOrder $order, array $items): array
     {
+        $imeisByItemId = [];
+
         foreach ($items as $item) {
             $quantity = (int) $item['quantity'];
             $unitPrice = round((float) $item['unit_price'], 2);
 
-            $order->items()->create([
+            $created = $order->items()->create([
                 'product_id' => $this->optionalId($item['product_id'] ?? null),
                 'unit_id' => $this->optionalId($item['unit_id'] ?? null),
                 'brand_id' => $this->optionalId($item['brand_id'] ?? null),
@@ -600,7 +622,18 @@ class PurchaseOrderController extends Controller
                 'unit_price' => $unitPrice,
                 'subtotal' => round($quantity * $unitPrice, 2),
             ]);
+
+            $normalizedImeis = array_values(array_filter(array_map(
+                static fn (mixed $v): ?string => is_string($v) ? ProductUnit::normalizeImei($v) : null,
+                (array) ($item['imeis'] ?? [])
+            )));
+
+            if ($normalizedImeis !== []) {
+                $imeisByItemId[$created->id] = $normalizedImeis;
+            }
         }
+
+        return $imeisByItemId;
     }
 
     /**

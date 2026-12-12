@@ -8,6 +8,7 @@ use App\Enums\ProductUnitStatus;
 use App\Models\Brand;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\Unit;
@@ -30,9 +31,12 @@ class PurchaseReceiptService
 {
     /**
      * Post the receipt of every line of the order: catalog products, stock and
-     * one pending IMEI unit per received piece.
+     * one unit per received piece (InStock with IMEI 1 for scanned units,
+     * PendingImei for remaining unscanned pieces).
+     *
+     * @param  array<int, list<string>>  $imeisByItemId
      */
-    public static function receive(PurchaseOrder $order): void
+    public static function receive(PurchaseOrder $order, array $imeisByItemId = []): void
     {
         $order->load('items');
 
@@ -59,12 +63,35 @@ class PurchaseReceiptService
 
             StockService::restock($stockRow, $quantity, $order, self::note($order, 'received'), $locationId);
 
-            $item->productUnits()->createMany(array_fill(0, $quantity, [
-                'product_id' => $product->id,
-                'location_id' => $locationId,
-                'status' => ProductUnitStatus::PendingImei,
-                'created_by' => self::actorId($order),
-            ]));
+            $scannedImeis = array_values(array_filter(array_map(
+                static fn (string $raw): ?string => ProductUnit::normalizeImei($raw),
+                array_slice($imeisByItemId[$item->id] ?? [], 0, $quantity)
+            )));
+
+            $unitPayloads = [];
+
+            foreach ($scannedImeis as $imei1) {
+                $unitPayloads[] = [
+                    'product_id' => $product->id,
+                    'location_id' => $locationId,
+                    'status' => ProductUnitStatus::InStock,
+                    'imei_1' => $imei1,
+                    'imei_2' => null,
+                    'created_by' => self::actorId($order),
+                ];
+            }
+
+            $pendingCount = max(0, $quantity - count($scannedImeis));
+            for ($i = 0; $i < $pendingCount; $i++) {
+                $unitPayloads[] = [
+                    'product_id' => $product->id,
+                    'location_id' => $locationId,
+                    'status' => ProductUnitStatus::PendingImei,
+                    'created_by' => self::actorId($order),
+                ];
+            }
+
+            $item->productUnits()->createMany($unitPayloads);
         }
     }
 
@@ -126,6 +153,17 @@ class PurchaseReceiptService
             ->first();
 
         if ($existing !== null) {
+            $updates = [];
+            if ((float) ($existing->purchase_price ?? 0) <= 0.0 && (float) $item->unit_price > 0.0) {
+                $updates['purchase_price'] = $item->unit_price;
+            }
+            if ($existing->status !== 'active') {
+                $updates['status'] = 'active';
+            }
+            if ($updates !== []) {
+                $existing->update($updates);
+            }
+
             return $existing;
         }
 

@@ -68,15 +68,44 @@ class ProductController extends Controller
             ->when($request->filled('category_id'), fn ($q) => $q->where('category_id', $request->integer('category_id')));
 
         // Super Admin: the catalog, defaulting to the Main Warehouse branch,
-        // with a branch filter to switch between branches.
+        // with a branch filter to switch between branches. Includes both
+        // products assigned to the selected branch AND products that hold
+        // available stock there (e.g. received via Purchase Order or Transfer).
         if (BranchScope::isUnrestricted($user)) {
             $selectedLocationId = $request->filled('location_id')
                 ? $request->integer('location_id')
                 : Location::mainWarehouse()?->id;
 
+            $quantitiesByUnit = $selectedLocationId !== null
+                ? StockService::availableQuantitiesByUnitAt($selectedLocationId)
+                : [];
+
+            $unitProductIds = $quantitiesByUnit === []
+                ? collect()
+                : Unit::query()->whereIn('id', array_keys($quantitiesByUnit))->pluck('product_id', 'id');
+
+            $stockedProductIds = $unitProductIds
+                ->filter(fn ($productId, $unitId): bool => ($quantitiesByUnit[$unitId] ?? 0) > 0)
+                ->values()
+                ->map(fn ($productId): int => (int) $productId)
+                ->all();
+
+            $branchQtyByProduct = $unitProductIds
+                ->mapWithKeys(fn ($productId, $unitId): array => [
+                    (int) $productId => $quantitiesByUnit[(int) $unitId] ?? 0,
+                ])
+                ->all();
+
             return view('products.index', [
                 'products' => (clone $catalogQuery)
-                    ->when($selectedLocationId !== null, fn ($q) => $q->where('location_id', $selectedLocationId))
+                    ->when($selectedLocationId !== null, function (Builder $q) use ($selectedLocationId, $stockedProductIds): void {
+                        $q->where(function (Builder $scope) use ($selectedLocationId, $stockedProductIds): void {
+                            $scope->where('location_id', $selectedLocationId);
+                            if ($stockedProductIds !== []) {
+                                $scope->orWhereIn('id', $stockedProductIds);
+                            }
+                        });
+                    })
                     ->latest('id')
                     ->paginate($perPage)
                     ->withQueryString(),
@@ -86,7 +115,7 @@ class ProductController extends Controller
                 'locations' => Location::active()->orderBy('name')->get(),
                 'selectedLocationId' => $selectedLocationId,
                 'catalogScopeIds' => null,
-                'branchQtyByProduct' => [],
+                'branchQtyByProduct' => $branchQtyByProduct,
                 'crossBranchResults' => collect(),
                 'printProducts' => $this->printableProducts($user),
             ]);

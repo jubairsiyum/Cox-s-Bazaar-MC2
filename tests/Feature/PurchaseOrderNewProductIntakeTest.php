@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
+use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Database\Seeders\SettingsSeeder;
 
@@ -164,4 +165,179 @@ it('refuses to delete a receipt when one of its units already has an IMEI', func
         ->and($order->fresh()->purchase_status->value)->toBe('received')
         ->and($product->stockRow->fresh()->quantity)->toBe(4)
         ->and(ProductUnit::query()->where('product_id', $product->id)->count())->toBe(4);
+});
+
+it('renders the IMEI 1 scanner on purchase order create without IMEI 2', function () {
+    actingAsSuperAdmin();
+
+    $this->get(route('purchase-orders.create'))
+        ->assertOk()
+        ->assertSee('Products Received')
+        ->assertSee('Add Product')
+        ->assertSee('IMEI 1 Scanner')
+        ->assertSee('Add IMEI 1')
+        ->assertDontSee('IMEI 2');
+});
+
+it('creates InStock units with IMEI 1 for scanned devices and PendingImei for remaining quantity', function () {
+    actingAsSuperAdmin();
+
+    [$supplier, $location] = intakeSupplierAndLocation();
+
+    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location, [
+        'items' => [
+            [
+                'brand_name' => 'Samsung',
+                'model' => 'Galaxy A55',
+                'storage' => '8GB/256GB',
+                'color' => 'Iceblue',
+                'quantity' => 3,
+                'unit_price' => 38000,
+                'imeis' => ['351234-567890-111', '351234567890222'],
+            ],
+        ],
+    ]))->assertRedirect(route('purchase-invoices.index'));
+
+    $product = Product::query()->sole();
+    $units = ProductUnit::query()->where('product_id', $product->id)->orderBy('id')->get();
+
+    expect($units)->toHaveCount(3)
+        ->and($units->where('status', ProductUnitStatus::InStock)->pluck('imei_1')->all())
+        ->toBe(['351234567890111', '351234567890222'])
+        ->and($units->where('status', ProductUnitStatus::InStock)->pluck('imei_2')->unique()->all())
+        ->toBe([null])
+        ->and($units->where('status', ProductUnitStatus::PendingImei)->count())
+        ->toBe(1);
+});
+
+it('rejects excess, duplicate, and already-registered IMEI 1 codes on purchase order create', function () {
+    actingAsSuperAdmin();
+
+    [$supplier, $location] = intakeSupplierAndLocation();
+
+    // Pre-existing IMEI in inventory
+    $existingProduct = Product::factory()->create();
+    ProductUnit::create([
+        'product_id' => $existingProduct->id,
+        'location_id' => $location->id,
+        'status' => ProductUnitStatus::InStock,
+        'imei_1' => '359999888877771',
+    ]);
+
+    // 1. More IMEIs than quantity
+    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location, [
+        'items' => [
+            [
+                'brand_name' => 'Realme',
+                'model' => 'C67',
+                'quantity' => 1,
+                'unit_price' => 15000,
+                'imeis' => ['351111111111111', '352222222222222'],
+            ],
+        ],
+    ]))->assertSessionHasErrors('items.0.imeis');
+
+    // 2. Duplicate IMEI within the same order
+    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location, [
+        'items' => [
+            [
+                'brand_name' => 'Realme',
+                'model' => 'C67',
+                'quantity' => 2,
+                'unit_price' => 15000,
+                'imeis' => ['351111111111111', '351111-111111-111'],
+            ],
+        ],
+    ]))->assertSessionHasErrors('items.0.imeis.1');
+
+    // 3. IMEI already registered in inventory
+    $this->post(route('purchase-orders.store'), intakePayload($supplier, $location, [
+        'items' => [
+            [
+                'brand_name' => 'Realme',
+                'model' => 'C67',
+                'quantity' => 1,
+                'unit_price' => 15000,
+                'imeis' => ['359999888877771'],
+            ],
+        ],
+    ]))->assertSessionHasErrors('items.0.imeis.0');
+
+    expect(PurchaseOrder::count())->toBe(0);
+});
+
+it('wires received purchase order products directly into Inventory Products, Stocks, and POS across branches', function () {
+    $warehouse = Location::factory()->warehouse()->create(['name' => 'Main Warehouse']);
+    $branch = Location::factory()->brandShop()->create(['name' => 'Cox Flagship Outlet']);
+    $supplier = Supplier::factory()->create(['opening_balance' => 0, 'purchase_due' => 0, 'purchase_return_due' => 0]);
+
+    $admin = actingAsSuperAdmin();
+
+    // 1. Purchase Order received at Main Warehouse with IMEI 1 scanned
+    $this->actingAs($admin)->post(route('purchase-orders.store'), intakePayload($supplier, $warehouse, [
+        'items' => [
+            [
+                'brand_name' => 'Vivo',
+                'model' => 'V40',
+                'storage' => '12GB/256GB',
+                'color' => 'Ganges Blue',
+                'quantity' => 2,
+                'unit_price' => 42000,
+                'imeis' => ['357777000000101', '357777000000102'],
+            ],
+        ],
+    ]))->assertRedirect(route('purchase-invoices.index'));
+
+    // Visible immediately in Inventory >> Products (Main Warehouse default)
+    $this->actingAs($admin)
+        ->get(route('products.index'))
+        ->assertOk()
+        ->assertSee('Vivo V40');
+
+    // Visible immediately in Inventory >> Stocks
+    $this->actingAs($admin)
+        ->get(route('stocks.index'))
+        ->assertOk()
+        ->assertSee('Vivo V40');
+
+    // Immediately scannable on POS by IMEI 1
+    $this->actingAs($admin)
+        ->getJson(route('pos.lookup-imei', ['imei' => '357777000000101', 'location_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('product_unit.imei_1', '357777000000101');
+
+    // 2. Receive the SAME product into a Brand Shop via another Purchase Order
+    $this->actingAs($admin)->post(route('purchase-orders.store'), intakePayload($supplier, $branch, [
+        'items' => [
+            [
+                'brand_name' => 'Vivo',
+                'model' => 'V40',
+                'storage' => '12GB/256GB',
+                'color' => 'Ganges Blue',
+                'quantity' => 1,
+                'unit_price' => 42000,
+                'imeis' => ['357777000000201'],
+            ],
+        ],
+    ]))->assertRedirect(route('purchase-invoices.index'));
+
+    // Visible in Inventory >> Products when Super Admin filters by Branch B
+    $this->actingAs($admin)
+        ->get(route('products.index', ['location_id' => $branch->id]))
+        ->assertOk()
+        ->assertSee('Vivo V40');
+
+    // Visible in Inventory >> Products for Branch B's Outlet Manager
+    $branchManager = User::factory()->create([
+        'branch_id' => $branch->id,
+        'status' => 'active',
+        'email_verified_at' => now(),
+    ]);
+    $branchManager->assignRole('Outlet Manager');
+
+    $this->actingAs($branchManager)
+        ->get(route('products.index'))
+        ->assertOk()
+        ->assertSee('Vivo V40');
 });
