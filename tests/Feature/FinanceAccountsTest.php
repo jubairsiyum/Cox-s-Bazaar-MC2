@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Models\Account;
 use App\Models\AccountTransaction;
+use App\Models\AccountTransfer;
 use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 
@@ -155,5 +156,61 @@ it('renders the account screens with the shared page furniture', function () {
         ->assertSee('Total Cash Balance')
         ->assertSee('Active Accounts')
         ->assertSee('Counter Cash Box')
+        ->assertSee('Export All Accounts CSV')
         ->assertSee('Delete');
+});
+
+it('exports all cash and bank accounts together with transactions and transfers as a professional CSV', function () {
+    actingAsSuperAdmin();
+
+    $cash = Account::factory()->cash()->withBalance(15000)->create([
+        'name' => 'Main Cash Till',
+        'opening_balance' => 10000,
+    ]);
+    $bank = Account::factory()->bank()->withBalance(85000)->create([
+        'name' => 'Islami Bank HQ',
+        'bank_name' => 'Islami Bank Bangladesh',
+        'account_number' => '2050123456789',
+        'opening_balance' => 80000,
+    ]);
+
+    AccountTransaction::factory()->completed()->income()->create([
+        'account_id' => $cash->id,
+        'category' => 'Sales Order',
+        'amount' => 12000,
+        'reference_no' => 'INV-9001',
+    ]);
+    AccountTransaction::factory()->completed()->expense()->create([
+        'account_id' => $bank->id,
+        'category' => 'Supplier Payment',
+        'amount' => 5000,
+        'reference_no' => 'SPAY-77',
+    ]);
+    AccountTransfer::factory()->completed()->create([
+        'from_account_id' => $cash->id,
+        'to_account_id' => $bank->id,
+        'amount' => 7000,
+        'reference_no' => 'TRF-501',
+    ]);
+
+    $response = $this->get(route('accounts.export'));
+    $response->assertOk();
+    expect((string) $response->headers->get('content-type'))->toContain('text/csv');
+
+    $csv = $response->streamedContent();
+    expect($csv)->toContain('CASH & BANK ACCOUNTS CONSOLIDATED REPORT')
+        ->and($csv)->toContain('SECTION 1: CASH & BANK ACCOUNTS SUMMARY')
+        ->and($csv)->toContain('SECTION 2: ACCOUNT TRANSACTIONS (INCOME & EXPENSE)')
+        ->and($csv)->toContain('SECTION 3: ACCOUNT TRANSFERS')
+        ->and($csv)->toContain('Main Cash Till')
+        ->and($csv)->toContain('Islami Bank HQ')
+        ->and($csv)->toContain('2050123456789')
+        ->and($csv)->toContain('INV-9001')
+        ->and($csv)->toContain('SPAY-77')
+        ->and($csv)->toContain('TRF-501')
+        ->and($csv)->toContain('100000.00');
+
+    $this->get(route('bank-accounts.index'))
+        ->assertOk()
+        ->assertSee('Export All Accounts CSV');
 });

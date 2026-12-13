@@ -324,6 +324,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
         Route::get('retailers', [RetailerController::class, 'index'])->name('retailers.index');
+        Route::get('retailers/ledger/export', [RetailerLedgerController::class, 'exportAll'])->name('retailers.ledger.export');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/pdf-view', [CustomerController::class, 'pdfView'])->name('customers.pdf-view');
         Route::get('customers/print-view', [CustomerController::class, 'printView'])->name('customers.print-view');
@@ -353,6 +354,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
         Route::get('retailers/{retailer}', [RetailerController::class, 'show'])->name('retailers.show');
         Route::get('retailers/{retailer}/ledger', [RetailerLedgerController::class, 'show'])->name('retailers.ledger');
+        Route::get('retailers/{retailer}/ledger/export', [RetailerLedgerController::class, 'export'])->name('retailers.ledger.single-export');
     });
 
     /*
@@ -413,6 +415,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:inventory.view'])->group(function () {
         Route::get('stocks', [StockController::class, 'index'])->name('stocks.index');
+        Route::get('stocks/export', [StockController::class, 'exportCsv'])->name('stocks.export');
         Route::get('stocks/{unit}/movements', [StockController::class, 'movements'])->name('stocks.movements');
     });
 
@@ -561,6 +564,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
 |--------------------------------------------------------------------------
 */
 Route::middleware(['auth', 'verified'])->group(function () {
+    /*
+    | Cash & Bank Accounts consolidated CSV export
+    */
+    Route::middleware('permission:finance.view|finance.manage|cash-accounts.manage|bank-accounts.manage')->group(function () {
+        Route::get('accounts/export', [AccountController::class, 'exportCsv'])->name('accounts.export');
+    });
+
     /*
     | Cash accounts
     */
