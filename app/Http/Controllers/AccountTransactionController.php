@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\AccountEntryStatus;
+use App\Enums\AccountTransactionType;
 use App\Exceptions\InsufficientAccountBalanceException;
 use App\Helpers\Money;
 use App\Http\Requests\AccountTransaction\StoreAccountTransactionRequest;
@@ -12,11 +13,14 @@ use App\Http\Requests\AccountTransaction\UpdateAccountTransactionRequest;
 use App\Models\Account;
 use App\Models\AccountTransaction;
 use App\Models\AccountTransfer;
+use App\Models\Location;
 use App\Models\PaymentMethod;
 use App\Models\TransactionCategory;
 use App\Services\AccountBalanceService;
 use App\Services\AuditService;
 use App\Services\BranchScope;
+use App\Services\CsvExportService;
+use App\Services\MoneyMath;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -24,6 +28,7 @@ use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * The merged "Transactions" section (docs/modules.md Module 07): income and
@@ -185,6 +190,203 @@ class AccountTransactionController extends Controller
         $paginator->setCollection($hydrated);
 
         return $paginator;
+    }
+
+    /**
+     * Export the filtered (or full) unified Finance Transactions ledger as a professional CSV.
+     */
+    public function exportCsv(Request $request): StreamedResponse
+    {
+        $this->authorize('viewAny', AccountTransaction::class);
+
+        $user = $request->user();
+        $type = $request->string('type')->toString();
+        $dateFrom = $request->filled('date_from') ? $request->string('date_from')->toString() : null;
+        $dateToExclusive = $request->filled('date_to')
+            ? Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()
+            : null;
+
+        $txBase = BranchScope::scopeQuery(AccountTransaction::query(), $user)
+            ->with(['account', 'location', 'creator', 'approver'])
+            ->search($request->string('search')->toString())
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
+            ->when($request->filled('account_id'), fn ($q) => $q->where('account_id', (int) $request->input('account_id')))
+            ->when($request->filled('category'), fn ($q) => $q->where('category', $request->string('category')->toString()))
+            ->when($dateFrom !== null, fn ($q) => $q->where('transaction_date', '>=', $dateFrom))
+            ->when($dateToExclusive !== null, fn ($q) => $q->where('transaction_date', '<', $dateToExclusive));
+
+        $trBase = AccountTransfer::query()
+            ->with(['fromAccount', 'toAccount', 'creator', 'approver'])
+            ->search($request->string('search')->toString())
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')->toString()))
+            ->when($request->filled('account_id'), function ($q) use ($request): void {
+                $accId = (int) $request->input('account_id');
+                $q->where(fn ($qq) => $qq->where('from_account_id', $accId)->orWhere('to_account_id', $accId));
+            })
+            ->when($request->filled('category'), fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($dateFrom !== null, fn ($q) => $q->where('transfer_date', '>=', $dateFrom))
+            ->when($dateToExclusive !== null, fn ($q) => $q->where('transfer_date', '<', $dateToExclusive));
+
+        if (BranchScope::isRestricted($user)) {
+            $branchId = BranchScope::locationId($user);
+            if ($branchId === null) {
+                $trBase->whereRaw('1 = 0');
+            } else {
+                $trBase->where(function ($q) use ($branchId): void {
+                    $q->where('location_id', $branchId)
+                        ->orWhereHas('toAccount', fn ($tq) => $tq->where('location_id', $branchId));
+                });
+            }
+        }
+
+        $entries = collect();
+        if ($type !== 'transfer') {
+            $txRows = (clone $txBase)
+                ->when(in_array($type, ['income', 'expense'], true), fn ($q) => $q->where('type', $type))
+                ->orderByDesc('transaction_date')
+                ->orderByDesc('id')
+                ->get();
+            foreach ($txRows as $tx) {
+                $entries->push([
+                    'sort_date' => $tx->transaction_date?->format('Y-m-d') ?? '',
+                    'sort_id' => $tx->id,
+                    'kind' => 'transaction',
+                    'model' => $tx,
+                ]);
+            }
+        }
+        if ($type === '' || $type === 'transfer') {
+            $trRows = (clone $trBase)->orderByDesc('transfer_date')->orderByDesc('id')->get();
+            foreach ($trRows as $tr) {
+                $entries->push([
+                    'sort_date' => $tr->transfer_date?->format('Y-m-d') ?? '',
+                    'sort_id' => $tr->id,
+                    'kind' => 'transfer',
+                    'model' => $tr,
+                ]);
+            }
+        }
+
+        $entries = $entries
+            ->sortByDesc(fn (array $row): string => $row['sort_date'].'-'.str_pad((string) $row['sort_id'], 10, '0', STR_PAD_LEFT))
+            ->values();
+
+        $activeFilters = [];
+        if ($request->filled('search')) {
+            $activeFilters[] = 'Search: '.$request->string('search')->toString();
+        }
+        if ($type !== '') {
+            $activeFilters[] = 'Type: '.ucfirst($type);
+        }
+        if ($request->filled('status')) {
+            $activeFilters[] = 'Status: '.ucfirst($request->string('status')->toString());
+        }
+        if ($request->filled('category')) {
+            $activeFilters[] = 'Category: '.$request->string('category')->toString();
+        }
+        if ($request->filled('account_id')) {
+            $accName = Account::query()->whereKey((int) $request->input('account_id'))->value('name');
+            if ($accName !== null) {
+                $activeFilters[] = 'Account: '.$accName;
+            }
+        }
+        if ($dateFrom !== null || $request->filled('date_to')) {
+            $activeFilters[] = 'Period: '.($dateFrom ?? 'Start').' to '.($request->filled('date_to') ? $request->string('date_to')->toString() : 'Today');
+        }
+
+        $scopeLabel = BranchScope::isRestricted($user)
+            ? (Location::query()->whereKey(BranchScope::locationId($user))->value('name') ?? 'Assigned Branch')
+            : 'All Branches & Shared HQ';
+
+        $filename = 'finance_transactions_'.($activeFilters !== [] ? 'filtered_' : 'all_').now()->format('Y-m-d_His').'.csv';
+
+        return CsvExportService::stream(
+            $filename,
+            'FINANCE TRANSACTIONS LEDGER REPORT',
+            [
+                ['Generated At', now()->format('d M Y, h:i A'), 'Generated By', (string) ($user?->name ?? 'System')],
+                ['Branch Scope', $scopeLabel, 'Active Filters', $activeFilters !== [] ? implode(' | ', $activeFilters) : 'None (All Entries)'],
+                ['Total Entries', (string) $entries->count()],
+            ],
+            function ($out) use ($entries): void {
+                fputcsv($out, [
+                    '#',
+                    'Date',
+                    'Reference No',
+                    'Entry Type',
+                    'Account / Route',
+                    'Category',
+                    'Method',
+                    'Amount (BDT)',
+                    'Status',
+                    'Recorded By',
+                    'Approved By',
+                    'Note',
+                ]);
+
+                $completedIncome = '0.00';
+                $completedExpense = '0.00';
+                $completedTransfer = '0.00';
+
+                foreach ($entries as $idx => $entry) {
+                    if ($entry['kind'] === 'transfer') {
+                        /** @var AccountTransfer $tr */
+                        $tr = $entry['model'];
+                        $amt = MoneyMath::clean((string) $tr->amount);
+                        if ($tr->status === AccountEntryStatus::Completed) {
+                            $completedTransfer = MoneyMath::add($completedTransfer, $amt);
+                        }
+
+                        fputcsv($out, [
+                            (string) ($idx + 1),
+                            $tr->transfer_date?->format('Y-m-d') ?? '',
+                            CsvExportService::safe($tr->reference_no ?? ''),
+                            'Transfer',
+                            CsvExportService::safe(($tr->fromAccount?->name ?? '—').' -> '.($tr->toAccount?->name ?? '—')),
+                            'Account Transfer',
+                            CsvExportService::safe($tr->method ?? ''),
+                            $amt,
+                            $tr->status->label(),
+                            CsvExportService::safe($tr->creator?->name ?? ''),
+                            CsvExportService::safe($tr->approver?->name ?? ''),
+                            CsvExportService::safe($tr->note ?? ''),
+                        ]);
+
+                        continue;
+                    }
+
+                    /** @var AccountTransaction $tx */
+                    $tx = $entry['model'];
+                    $amt = MoneyMath::clean((string) $tx->amount);
+                    if ($tx->status === AccountEntryStatus::Completed) {
+                        if ($tx->type === AccountTransactionType::Income) {
+                            $completedIncome = MoneyMath::add($completedIncome, $amt);
+                        } else {
+                            $completedExpense = MoneyMath::add($completedExpense, $amt);
+                        }
+                    }
+
+                    fputcsv($out, [
+                        (string) ($idx + 1),
+                        $tx->transaction_date?->format('Y-m-d') ?? '',
+                        CsvExportService::safe($tx->reference_no ?? ''),
+                        $tx->type->label(),
+                        CsvExportService::safe($tx->account?->name ?? ''),
+                        CsvExportService::safe($tx->category ?? ''),
+                        CsvExportService::safe($tx->method ?? ''),
+                        $amt,
+                        $tx->status->label(),
+                        CsvExportService::safe($tx->creator?->name ?? ''),
+                        CsvExportService::safe($tx->approver?->name ?? ''),
+                        CsvExportService::safe($tx->note ?? ''),
+                    ]);
+                }
+
+                fputcsv($out, []);
+                fputcsv($out, ['SUMMARY (COMPLETED ENTRIES)']);
+                fputcsv($out, ['Completed Income (BDT)', $completedIncome, 'Completed Expense (BDT)', $completedExpense, 'Net Cashflow (BDT)', MoneyMath::sub($completedIncome, $completedExpense), 'Completed Transfers (BDT)', $completedTransfer]);
+            }
+        );
     }
 
     /**
