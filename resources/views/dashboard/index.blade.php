@@ -234,7 +234,7 @@
 
     {{-- ── 1. Top 4 Metric KPI Stat Cards (Scoped) ── --}}
     <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         <x-dashboard.stat-card 
           title="Today's Sales" 
           :amount="$todaySales" 
@@ -245,7 +245,7 @@
           style="--i:1; --stagger:160ms; --d:80ms"
         />
       </div>
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         @if ($isOutletScope || ($isSingleWarehouseScope ?? false))
           <x-dashboard.stat-card 
             title="Today's Collection" 
@@ -271,7 +271,7 @@
           />
         @endif
       </div>
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         @if ($isOutletScope)
           <x-dashboard.stat-card 
             title="Payable to HQ" 
@@ -298,7 +298,7 @@
           />
         @endif
       </div>
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         <x-dashboard.stat-card 
           title="Total Stock Value" 
           :amount="$totalStockValue" 
@@ -328,7 +328,7 @@
 
     {{-- ── 2. Middle Row: Sales vs. Collection Trend (+ Field Distribution & SR for HQ / Warehouse only) ── --}}
     <div class="grid gap-5 {{ $isOutletScope ? 'grid-cols-1' : 'xl:grid-cols-3' }} items-stretch">
-      <div class="{{ $isOutletScope ? '' : 'xl:col-span-2' }} flex flex-col">
+      <div class="{{ $isOutletScope ? '' : 'xl:col-span-2' }} flex flex-col min-w-0">
         @if ($dynamicChartPeriods)
           <x-dashboard.sales-chart 
             class="rv" 
@@ -341,7 +341,7 @@
         @endif
       </div>
       @unless ($isOutletScope)
-        <div class="xl:col-span-1 flex flex-col">
+        <div class="xl:col-span-1 flex flex-col min-w-0">
           <x-dashboard.distribution-summary 
             class="rv" 
             style="--i:5; --stagger:130ms; --d:100ms" 
@@ -356,7 +356,7 @@
 
     {{-- ── 3. Third Row: Target Pie Chart (50%) + Brand Sales Share (50%) ── --}}
     <div class="grid gap-5 lg:grid-cols-2 items-stretch">
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         <x-dashboard.target-chart 
           class="rv" 
           style="--i:2; --d:40ms" 
@@ -366,7 +366,7 @@
           :branchName="$activeScopeLocation ? $activeScopeLocation->name : null"
         />
       </div>
-      <div class="flex flex-col">
+      <div class="flex flex-col min-w-0">
         @if ($dynamicBrandShares !== null)
           <x-dashboard.brand-share-chart
             class="rv"
@@ -401,7 +401,7 @@
     </div>
 
     {{-- ── 5. Bottom Row: Recent Invoices & Orders (Scoped) ── --}}
-    <div>
+    <div class="min-w-0">
       <x-dashboard.recent-invoices 
         class="rv" 
         style="--i:1; --d:40ms" 

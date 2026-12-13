@@ -104,7 +104,7 @@
   $topNames = $topBrands->pluck('name')->all();
 @endphp
 
-<section {{ $attributes->merge(['class' => 'h-full rounded-3xl bg-surface p-6 shadow-card flex flex-col justify-between']) }}
+<section {{ $attributes->merge(['class' => 'h-full min-w-0 rounded-3xl bg-surface p-4 sm:p-6 shadow-card flex flex-col justify-between']) }}
   x-data="{
     view: 'chart',
     mode: 'share',
@@ -217,7 +217,7 @@
     }
   }">
 
-  <div class="flex-1 flex flex-col">
+  <div class="flex-1 flex flex-col min-w-0">
     {{-- Card Header: Title + View Switcher (Trend / All N) + Metric Toggle (Share % / Volume ৳) --}}
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
@@ -312,7 +312,7 @@
       {{-- =================================================================
            VIEW 1: TREND CHART (Fixed-Height Top 4 Strip + Searchable Picker)
       ================================================================= --}}
-      <div x-show="view === 'chart'" class="flex-1 flex flex-col">
+      <div x-show="view === 'chart'" class="flex-1 flex flex-col min-w-0">
         {{-- Top 4 Brand Pills (Always 1 neat row even with 18+ brands) --}}
         <div class="mt-4 grid {{ $topGridClass }} gap-2.5">
           @foreach ($topBrands as $b)
@@ -400,7 +400,7 @@
                 x-transition:leave="transition ease-in duration-100"
                 x-transition:leave-start="opacity-100 scale-100"
                 x-transition:leave-end="opacity-0 scale-95"
-                class="absolute right-0 z-50 mt-2 w-72 rounded-2xl border border-line bg-surface p-2 shadow-card">
+                class="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-2xl border border-line bg-surface p-2 shadow-card">
                 {{-- Popover Search Input --}}
                 <div class="relative mb-2">
                   <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5 text-muted">
@@ -457,7 +457,7 @@
         </div>
 
         {{-- ApexCharts Area Chart with reserved-height skeleton --}}
-        <div class="mt-3 custom-scrollbar max-w-full overflow-x-auto flex-1">
+        <div class="mt-3 custom-scrollbar w-full max-w-full overflow-x-auto flex-1">
           <div class="relative min-w-[400px] sm:min-w-full min-h-[275px]" data-chart-wrapper aria-busy="true">
             <div data-chart-skeleton class="h-[275px] w-full rounded-2xl bg-soft/60 p-4 flex flex-col justify-between animate-pulse">
               <div class="flex justify-between">
@@ -486,7 +486,7 @@
       {{-- =================================================================
            VIEW 2: ALL STOCKED BRANDS LEADERBOARD (Scales effortlessly to 18-50+ brands)
       ================================================================= --}}
-      <div x-show="view === 'list'" x-cloak class="mt-4 flex-1 flex flex-col">
+      <div x-show="view === 'list'" x-cloak class="mt-4 flex-1 flex flex-col min-w-0">
         {{-- Compact Search + Top-4 Share Summary --}}
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div class="relative flex-1 min-w-[180px]">

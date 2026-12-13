@@ -27,7 +27,7 @@
 ],
 ])
 
-<section {{ $attributes->merge(['class' => 'h-full flex flex-col justify-between rounded-3xl bg-surface p-6 shadow-card']) }}
+<section {{ $attributes->merge(['class' => 'h-full min-w-0 flex flex-col justify-between rounded-3xl bg-surface p-4 sm:p-6 shadow-card']) }}
   x-data="{
     period: '7d',
     view: 'both',
@@ -101,7 +101,7 @@
         <p class="text-xs text-muted">Revenue invoiced vs. cash & bank collected</p>
       </div>
 
-      <div class="flex items-center gap-3 sm:gap-4">
+      <div class="flex flex-wrap items-center gap-2 sm:gap-4">
         {{-- Interactive View Toggles (All / Sales / Collections) --}}
         <div class="flex items-center gap-1 rounded-full border border-line bg-surface p-1 text-xs">
           <button type="button"
@@ -165,7 +165,7 @@
       </div>
 
       {{-- Interactive Bars Container with single global tooltip --}}
-      <div class="relative flex h-56 flex-1 items-end justify-between gap-1 sm:gap-3 border-b border-line pb-2"
+      <div class="relative flex h-56 flex-1 min-w-0 items-end justify-between gap-1 sm:gap-3 border-b border-line pb-2"
         @mouseleave="active = null">
 
         {{-- Single Floating Tooltip: impossible to get stuck, smoothly glides between bars --}}

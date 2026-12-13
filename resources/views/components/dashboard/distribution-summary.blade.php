@@ -14,7 +14,7 @@
   $pct = min(max(round(($placedUnits / max($dispatchedUnits, 1)) * 100), 0), 100);
 @endphp
 
-<section {{ $attributes->merge(['class' => 'relative overflow-hidden rounded-3xl bg-surface p-6 shadow-card flex flex-col justify-between h-full']) }} x-data>
+<section {{ $attributes->merge(['class' => 'relative min-w-0 overflow-hidden rounded-3xl bg-surface p-4 sm:p-6 shadow-card flex flex-col justify-between h-full']) }} x-data>
   <div>
     {{-- Header --}}
     <div class="flex items-start justify-between">

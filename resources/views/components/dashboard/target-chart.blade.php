@@ -60,11 +60,11 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
     };
     @endphp
 
-    <section {{ $attributes->merge(['class' => 'h-full flex flex-col justify-between rounded-3xl bg-surface p-6 shadow-card border border-line/60']) }}
+    <section {{ $attributes->merge(['class' => 'h-full min-w-0 overflow-hidden flex flex-col justify-between rounded-3xl bg-surface p-4 sm:p-6 shadow-card border border-line/60']) }}
         x-data="{ activeSlice: null, view: 'pie' }">
 
         {{-- Card Header --}}
-        <div>
+        <div class="min-w-0">
             <div class="flex items-center justify-between gap-3 flex-wrap">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="grid size-9 shrink-0 place-items-center rounded-2xl bg-brand-500/10 text-brand-500">
@@ -177,7 +177,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
                 </div>
 
                 {{-- Right: Numerical Breakdown & Day-over-Day Stats (7 cols) --}}
-                <div class="sm:col-span-7 space-y-3">
+                <div class="sm:col-span-7 min-w-0 space-y-3">
                     {{-- Quota vs Achieved Row --}}
                     <div class="rounded-2xl bg-soft/40 p-3.5 border border-line/50 space-y-2 text-xs">
                         <div class="flex items-center justify-between">
@@ -212,7 +212,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
 
                     {{-- Day-over-Day Growth Pill --}}
                     <div class="rounded-2xl bg-soft/40 p-3.5 border border-line/50 text-xs space-y-1.5">
-                        <div class="flex items-center justify-between">
+                        <div class="flex flex-wrap items-center justify-between gap-1.5">
                             <span class="text-muted font-medium">Today vs Yesterday:</span>
                             <div class="inline-flex items-center gap-1 font-bold tabular-nums {{ $isDodPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-danger' }}">
                                 <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $isDodPositive ? 'bg-emerald-500/10' : 'bg-danger/10' }}">
@@ -221,7 +221,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
                                 <span>({{ $isDodPositive ? '+৳ ' : '-৳ ' }}<span x-count="{{ abs((float) $dodDiff) }}">{{ number_format(abs((float) $dodDiff)) }}</span>)</span>
                             </div>
                         </div>
-                        <div class="flex items-center justify-between text-[11px] text-muted">
+                        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted">
                             <span>Today: ৳ <span x-count="{{ $todaySales }}">{{ number_format($todaySales) }}</span></span>
                             <span>Yesterday: ৳ <span x-count="{{ $yesterdaySales }}">{{ number_format($yesterdaySales) }}</span></span>
                         </div>
@@ -229,7 +229,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
 
                     {{-- Run-Rate Pace or Outlet Distribution --}}
                     @if (! $isSuperAdmin && isset($requiredDailySales) && $remainingAmount > 0 && $daysRemaining > 0)
-                    <div class="flex items-center justify-between rounded-xl bg-brand-500/5 px-3 py-2 border border-brand-500/15 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-brand-500/5 px-3 py-2 border border-brand-500/15 text-xs">
                         <div class="flex items-center gap-1.5 text-brand-600 dark:text-brand-400 font-semibold">
                             <x-icon name="sparkles" class="size-3.5" />
                             <span>Required Pace:</span>
@@ -239,7 +239,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
                         </span>
                     </div>
                     @elseif ($isSuperAdmin)
-                    <div class="flex items-center justify-between rounded-xl bg-soft/30 px-3 py-2 border border-line/40 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-soft/30 px-3 py-2 border border-line/40 text-xs">
                         <span class="text-muted font-medium">Configured Outlets:</span>
                         <span class="font-bold text-ink tabular-nums">
                             {{ $configuredCount }} of {{ $totalCount }} active branches
@@ -280,7 +280,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
 
             @if (!empty($dailyDays))
                 <div class="mt-5 pt-4 border-t border-line/60">
-                    <div class="flex items-center justify-between gap-3 mb-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
                         <div class="flex items-center gap-2">
                             <span class="text-xs font-bold text-ink">Daily Sales Trajectory</span>
                             <span class="text-[11px] text-muted font-medium">({{ $monthName }})</span>
@@ -292,7 +292,7 @@ $status = $targetAmount <= 0 ? 'not_set' : ($achievedSales>= $targetAmount ? 'ac
                     </div>
 
                     {{-- ApexCharts Smooth Gradient Area Chart (Line Chart 5) with reserved-height skeleton --}}
-                    <div class="relative w-full min-h-[195px]" data-chart-wrapper aria-busy="true">
+                    <div class="relative w-full min-w-0 overflow-hidden min-h-[195px]" data-chart-wrapper aria-busy="true">
                         <div data-chart-skeleton class="h-[195px] w-full rounded-2xl bg-soft/60 p-4 flex flex-col justify-between animate-pulse">
                             <div class="h-3 w-28 rounded-full bg-line/80"></div>
                             <div class="h-24 w-full rounded-xl bg-line/50"></div>
