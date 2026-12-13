@@ -168,7 +168,7 @@ $themeOptions = [
                 {{-- Light / Dark Segmented Toggle --}}
                 <div class="inline-flex items-center rounded-xl bg-soft p-1 border border-line" role="group" aria-label="Color scheme selection">
                     <button type="button"
-                            @click="$store.theme.setDark(false)"
+                            @click="$store.theme.setDark(false, $event)"
                             :class="!$store.theme.dark ? 'bg-surface text-ink shadow-sm font-semibold' : 'text-muted hover:text-ink'"
                             class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-all cursor-pointer"
                             aria-label="Light mode">
@@ -176,7 +176,7 @@ $themeOptions = [
                         <span>Light</span>
                     </button>
                     <button type="button"
-                            @click="$store.theme.setDark(true)"
+                            @click="$store.theme.setDark(true, $event)"
                             :class="$store.theme.dark ? 'bg-surface text-ink shadow-sm font-semibold' : 'text-muted hover:text-ink'"
                             class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-all cursor-pointer"
                             aria-label="Dark mode">
@@ -196,7 +196,7 @@ $themeOptions = [
                 <p class="text-xs text-muted">Click any theme card to apply immediately</p>
             </div>
             <button type="button"
-                    @click="$store.theme.setTheme('swift'); $store.toast?.show('Reset to default Swift theme', 'success', 2000)"
+                    @click="$store.theme.setTheme('swift', $event); $store.toast?.show('Reset to default Swift theme', 'success', 2000)"
                     x-show="$store.theme.name !== 'swift'"
                     x-cloak
                     class="inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-brand-500 transition-colors cursor-pointer">
@@ -210,7 +210,7 @@ $themeOptions = [
                      :class="$store.theme.name === '{{ $theme['id'] }}' 
                             ? 'border-brand-500 bg-surface shadow-xl ring-4 ring-brand-500/15 translate-y-[-2px]' 
                             : 'border-line bg-surface/90 hover:border-brand-500/40 hover:shadow-lg hover:translate-y-[-1px]'"
-                     @click="$store.theme.setTheme('{{ $theme['id'] }}'); $store.toast?.show('Theme changed to {{ $theme['name'] }}', 'success', 2200)"
+                     @click="$store.theme.setTheme('{{ $theme['id'] }}', $event); $store.toast?.show('Theme changed to {{ $theme['name'] }}', 'success', 2200)"
                      tabindex="0"
                      role="button"
                      aria-label="Select {{ $theme['name'] }} theme"

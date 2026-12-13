@@ -81,10 +81,30 @@ html.motion .rv.in .step  { animation: m-up 0.6s var(--m-ease) backwards;
   background: linear-gradient(105deg, transparent 38%, color-mix(in srgb, var(--m-accent) 12%, transparent) 50%, transparent 62%); }
 html.motion .rv.in.sheen::after { animation: m-sheen 1.5s var(--m-ease-io) 0.7s backwards; }
 
-/* Theme switch: View Transition (GPU crossfade); fallback class for old browsers */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.4s; }
-html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
-  transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease, fill 0.4s ease, stroke 0.4s ease !important; }
+/* Theme switch: Feathered/blurred-edge circular View Transition reveal (real content, zero flicker) */
+html.theme-transition::view-transition-old(root),
+html.theme-transition::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html.theme-transition::view-transition-old(root) {
+  z-index: 1;
+}
+html.theme-transition::view-transition-new(root) {
+  z-index: 9999;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='1'/%3E%3Cstop offset='66%25' stop-color='white' stop-opacity='1'/%3E%3Cstop offset='84%25' stop-color='white' stop-opacity='0.45'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='50' fill='url(%23g)'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='1'/%3E%3Cstop offset='66%25' stop-color='white' stop-opacity='1'/%3E%3Cstop offset='84%25' stop-color='white' stop-opacity='0.45'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='50' fill='url(%23g)'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 0px 0px;
+  mask-size: 0px 0px;
+}
+html.theme-no-transition,
+html.theme-no-transition *,
+html.theme-no-transition *::before,
+html.theme-no-transition *::after {
+  transition: none !important;
+}
 
 /* ===== Section Title Wipe Animation ===== */
 /* Clean left-to-right clip-path wipe with subtle drift */

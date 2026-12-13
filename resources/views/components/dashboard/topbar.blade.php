@@ -44,7 +44,7 @@
 
   <div class="ml-auto flex items-center gap-2.5 sm:gap-3">
     {{-- Dark mode toggle --}}
-    <button @click="$store.theme.toggle()"
+    <button @click="$store.theme.toggle($event)"
             class="grid size-11 place-items-center rounded-full bg-surface text-muted shadow-card transition-[transform,background-color] duration-200 hover:text-ink active:scale-[0.97]"
             aria-label="Toggle theme">
       <span x-show="!$store.theme.dark && $store.theme.resolvedTheme !== 'dark'"><x-icon name="moon" class="size-5" /></span>

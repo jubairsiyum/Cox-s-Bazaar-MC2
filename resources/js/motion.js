@@ -29,14 +29,115 @@ export function initReveal(root = document) {
   document.documentElement.classList.add('motion-ready');
 }
 
-/* Theme/dark switch: pass the function that changes the class/attribute (must change DOM synchronously) */
-let t;
-export function themeSwitch(apply) {
+/* Theme/dark switch: circular reveal from clicked button with zero border flicker */
+function resolveThemeOrigin(event) {
+  const target = event?.currentTarget instanceof Element
+    ? event.currentTarget
+    : (event?.target instanceof Element
+        ? event.target.closest('button, a, input, [role="button"]') || event.target
+        : (document.activeElement instanceof Element && document.activeElement !== document.body
+            ? document.activeElement
+            : null));
+
+  if (target) {
+    const rect = target.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+  }
+
+  if (typeof event?.clientX === 'number' && typeof event?.clientY === 'number' && (event.clientX || event.clientY)) {
+    return { x: event.clientX, y: event.clientY };
+  }
+
+  return { x: window.innerWidth - 40, y: 40 };
+}
+
+let activeThemeTransition = null;
+
+export function themeSwitch(apply, event = null, onAfter = null) {
   const root = document.documentElement;
-  if (reduced()) return apply();
-  if (document.startViewTransition) return document.startViewTransition(apply);
-  root.classList.add('theme-fade'); apply();
-  clearTimeout(t); t = setTimeout(() => root.classList.remove('theme-fade'), 450);
+
+  const runWithoutTransitions = (fn) => {
+    root.classList.add('theme-no-transition');
+    fn();
+    void root.offsetHeight;
+    requestAnimationFrame(() => root.classList.remove('theme-no-transition'));
+  };
+
+  if (reduced() || typeof document.startViewTransition !== 'function') {
+    runWithoutTransitions(() => {
+      apply();
+      onAfter?.();
+    });
+    return;
+  }
+
+  if (activeThemeTransition) {
+    try { activeThemeTransition.skipTransition(); } catch (e) {}
+    activeThemeTransition = null;
+  }
+
+  const { x, y } = resolveThemeOrigin(event);
+  const endRadius = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y)
+  );
+  // Solid 66% inner core covers endRadius completely when endSize = endRadius / 0.32
+  const endSize = Math.ceil(endRadius / 0.32);
+
+  root.classList.add('theme-transition', 'theme-no-transition');
+
+  let transition;
+  try {
+    transition = document.startViewTransition(() => {
+      apply();
+    });
+  } catch (e) {
+    root.classList.remove('theme-transition', 'theme-no-transition');
+    runWithoutTransitions(() => {
+      apply();
+      onAfter?.();
+    });
+    return;
+  }
+
+  activeThemeTransition = transition;
+
+  transition.ready.then(() => {
+    root.animate(
+      [
+        {
+          maskSize: '0px 0px',
+          maskPosition: `${x}px ${y}px`,
+          webkitMaskSize: '0px 0px',
+          webkitMaskPosition: `${x}px ${y}px`,
+        },
+        {
+          maskSize: `${endSize}px ${endSize}px`,
+          maskPosition: `${x - endSize / 2}px ${y - endSize / 2}px`,
+          webkitMaskSize: `${endSize}px ${endSize}px`,
+          webkitMaskPosition: `${x - endSize / 2}px ${y - endSize / 2}px`,
+        },
+      ],
+      {
+        duration: 900,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'forwards',
+        pseudoElement: '::view-transition-new(root)',
+      }
+    );
+  }).catch(() => {});
+
+  transition.finished.finally(() => {
+    if (activeThemeTransition === transition) {
+      activeThemeTransition = null;
+    }
+    root.classList.remove('theme-transition', 'theme-no-transition');
+    onAfter?.();
+  });
+
+  return transition;
 }
 
 export function registerMotion(Alpine) {

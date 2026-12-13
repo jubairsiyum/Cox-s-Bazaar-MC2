@@ -43,7 +43,7 @@
     <div class="fixed top-5 right-5 z-20">
         <button
             type="button"
-            @click="$store.theme.toggle()"
+            @click="$store.theme.toggle($event)"
             aria-label="Toggle dark/light theme"
             class="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface text-muted shadow-card transition hover:bg-soft hover:text-ink"
         >

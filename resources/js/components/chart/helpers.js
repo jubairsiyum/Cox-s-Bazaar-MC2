@@ -63,17 +63,12 @@ export function mountChart(el, build) {
         if (chart) {
             const dark = isDark();
             const opts = build(dark);
-            if (isReducedMotion() && opts.chart) {
+            if (opts.chart) {
                 opts.chart.animations = { enabled: false };
             }
-            chart.updateOptions(opts);
+            chart.updateOptions(opts, false, false);
         }
     };
-
-    new MutationObserver(update).observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['class', 'data-theme'],
-    });
 
     window.addEventListener('theme-changed', update);
 

@@ -167,34 +167,43 @@ const read  = (k) => { try { return localStorage.getItem(k); } catch (e) { retur
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const notify = () => window.dispatchEvent(new CustomEvent('theme-changed'));
 
+const applyDarkState = (isDark) => {
+  document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.setAttribute('data-color-scheme', isDark ? 'dark' : 'light');
+};
+
 Alpine.store('theme', {
   dark: document.documentElement.classList.contains('dark'),
-  toggle() {
+  toggle(event = null) {
+    const next = !this.dark;
     themeSwitch(() => {
-      this.dark = !this.dark;
-      document.documentElement.classList.toggle('dark', this.dark);
-      write('theme', this.dark ? 'dark' : 'light');
+      this.dark = next;
+      applyDarkState(next);
       notify();
+    }, event, () => {
+      write('theme', next ? 'dark' : 'light');
     });
   },
-  setDark(isDark) {
+  setDark(isDark, event = null) {
     if (this.dark === isDark) return;
     themeSwitch(() => {
       this.dark = isDark;
-      document.documentElement.classList.toggle('dark', isDark);
-      write('theme', isDark ? 'dark' : 'light');
+      applyDarkState(isDark);
       notify();
+    }, event, () => {
+      write('theme', isDark ? 'dark' : 'light');
     });
   },
   themes: THEMES,
   name: document.documentElement.dataset.theme || DEFAULT_THEME,
-  setTheme(n) {
+  setTheme(n, event = null) {
     if (!THEMES.includes(n)) return;
     themeSwitch(() => {
       this.name = n;
       document.documentElement.dataset.theme = n;
-      write('color-theme', n);
       notify();
+    }, event, () => {
+      write('color-theme', n);
     });
   },
 });
