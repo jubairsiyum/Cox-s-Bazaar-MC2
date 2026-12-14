@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\AccountEntryStatus;
 use App\Enums\AccountTransactionType;
 use App\Enums\AccountType;
+use App\Enums\PaymentMethod;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
@@ -91,8 +92,12 @@ class SalesInvoiceService
      *
      * @throws InsufficientStockException
      */
-    public static function generateFromOrder(SalesOrder $order, ?int $createdBy = null, ?string $paymentMethod = null): SalesInvoice
-    {
+    public static function generateFromOrder(
+        SalesOrder $order,
+        ?int $createdBy = null,
+        ?string $paymentMethod = null,
+        ?float $paidAmount = null
+    ): SalesInvoice {
         $order->load('items.unit');
 
         $allocatedUnitIds = [];
@@ -105,7 +110,10 @@ class SalesInvoiceService
                     continue;
                 }
 
-                $availableUnits = ProductUnit::query()
+                $qtyNeeded = max(1, (int) $item->quantity);
+                $requestedUnitIds = array_values(array_unique(array_filter(array_map('intval', (array) ($item->product_unit_ids ?? [])))));
+
+                $baseUnitQuery = fn () => ProductUnit::query()
                     ->where('product_id', $productId)
                     ->where('location_id', (int) $order->location_id)
                     ->where('status', ProductUnitStatus::InStock->value)
@@ -113,11 +121,28 @@ class SalesInvoiceService
                     ->whereDoesntHave('transferItems.transfer', fn ($q) => $q->whereIn('status', [
                         StockTransferStatus::Draft->value,
                         StockTransferStatus::InTransit->value,
-                    ]))
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->take(max(1, (int) $item->quantity))
-                    ->get();
+                    ]));
+
+                $availableUnits = collect();
+                if ($requestedUnitIds !== []) {
+                    $availableUnits = $baseUnitQuery()
+                        ->whereIn('id', $requestedUnitIds)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->take($qtyNeeded)
+                        ->get();
+                }
+
+                $remaining = $qtyNeeded - $availableUnits->count();
+                if ($remaining > 0) {
+                    $extraUnits = $baseUnitQuery()
+                        ->when($availableUnits->isNotEmpty(), fn ($q) => $q->whereNotIn('id', $availableUnits->pluck('id')->all()))
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->take($remaining)
+                        ->get();
+                    $availableUnits = $availableUnits->concat($extraUnits);
+                }
 
                 foreach ($availableUnits as $pu) {
                     $allocatedUnitIds[] = $pu->id;
@@ -141,6 +166,7 @@ class SalesInvoiceService
             'location_id' => $order->location_id,
             'branch_id' => $order->branch_id,
             'status' => SalesInvoiceStatus::Draft,
+            'cart_discount' => (float) ($order->cart_discount ?? 0),
             'tax_rate' => (float) $order->tax_rate,
             'note' => $note,
             'created_by' => $createdBy,
@@ -158,11 +184,18 @@ class SalesInvoiceService
 
         self::recalculate($invoice, (float) $order->tax_rate);
 
-        // Full payment is captured before the invoice is generated: settle it
-        // in full so it never reads "Payment Due".
-        $invoice->update(['paid_amount' => (float) $invoice->grand_total]);
+        $initialPaid = $paidAmount !== null
+            ? min((float) $invoice->grand_total, max(0.0, round($paidAmount, 2)))
+            : (float) $invoice->grand_total;
 
-        self::post($invoice, $paymentMethod ?? $order->payment_method);
+        $invoice->update(['paid_amount' => $initialPaid]);
+
+        $effectivePostMethod = $paymentMethod ?? $order->payment_method;
+        if ($effectivePostMethod === PaymentMethod::Due->value && $initialPaid > 0) {
+            $effectivePostMethod = PaymentMethod::Cash->value;
+        }
+
+        self::post($invoice, $effectivePostMethod);
 
         if ($allocatedUnitIds !== []) {
             ProductUnit::query()

@@ -51,6 +51,13 @@
                 <x-icon name="enquiries" class="size-4" />
                 <span>Print Invoice</span>
             </a>
+            @if($invoice->status->value === 'posted' && (float) $invoice->due_amount > 0 && auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']))
+                <a href="{{ route('customer-collections.create', ['customer' => $invoice->customer_id, 'invoice' => $invoice->id]) }}"
+                   class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-warning hover:bg-warning/90 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors">
+                    <x-icon name="wallet" class="size-4" />
+                    <span>Collect Due (৳{{ number_format((float) $invoice->due_amount, 2) }})</span>
+                </a>
+            @endif
             {{-- Edit only for draft invoices: the rule lives in the policy, but
                  the Super Admin's Gate bypass makes @can always true, so the
                  document state is checked explicitly too. --}}

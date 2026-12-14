@@ -483,7 +483,11 @@ function initBarcodeScanner() {
     };
 
     document.addEventListener("keydown", (event) => {
-        const isBarcodeInput = event.target && (event.target.id === "barcode" || event.target.id === "pos_imei_scanner");
+        const isBarcodeInput = event.target && (
+            event.target.id === "barcode"
+            || event.target.id === "pos_imei_scanner"
+            || event.target.id === "sales_order_imei_scanner"
+        );
 
         if (event.key === "Enter") {
             if (buffer.length >= 4) {

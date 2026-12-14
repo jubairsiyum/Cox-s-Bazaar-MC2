@@ -2,6 +2,7 @@
     $isEdit = $order->exists;
     $dateValue = old('order_date', $isEdit ? $order->order_date->format('Y-m-d\TH:i') : now()->format('Y-m-d\TH:i'));
     $taxRateValue = old('tax_rate', $isEdit ? $order->tax_rate : 0);
+    $cartDiscountValue = (float) old('cart_discount', $isEdit ? ($order->cart_discount ?? 0) : 0);
     $branchLocation = $branchLocation ?? null;
     $branchName = $branchName ?? ($branchLocation?->name ?? 'No branch assigned');
     $hasBranch = $branchLocation !== null;
@@ -10,7 +11,15 @@
     $locations = $locations ?? collect();
     $defaultLocationId = $defaultLocationId ?? ($branchLocation?->id ?? null);
     $customerDirectory = $customers
-        ->map(fn ($customer) => ['id' => (int) $customer->id, 'name' => $customer->name, 'mobile' => $customer->mobile, 'tel_no' => $customer->tel_no, 'email' => $customer->email])
+        ->map(fn ($customer) => [
+            'id' => (int) $customer->id,
+            'name' => $customer->name,
+            'mobile' => $customer->mobile,
+            'tel_no' => $customer->tel_no,
+            'email' => $customer->email,
+            'outstanding_due' => (float) ($customer->outstanding_due ?? 0),
+            'open_invoices_count' => (int) ($customer->open_invoices_count ?? 0),
+        ])
         ->values()
         ->all();
     $paymentMethodOptions = \App\Enums\PaymentMethod::options();
@@ -19,17 +28,21 @@
 <div x-data="orderForm({
         rows: @js($rows),
         taxRate: @js((float) $taxRateValue),
+        discountMode: @js($cartDiscountValue > 0 ? 'amount' : 'percent'),
+        discountValue: @js($cartDiscountValue),
         branchName: @js($branchName),
         hasBranch: @js($hasBranch),
         isEditOrder: @js($isEdit),
         paymentMethods: @js($paymentMethodOptions),
         oldPaymentMethod: @js(old('payment_method', '')),
         oldAmountReceived: @js(old('amount_received', '')),
+        customers: @js($customerDirectory),
         initialUnits: @js($initialUnits),
         locationId: @js($defaultLocationId),
         locations: @js($locations->map(fn ($l) => ['id' => (int) $l->id, 'name' => $l->name])->values())
     })"
     x-init="init()"
+    @barcode-scanned.window="handleHardwareScan($event.detail?.code)"
     class="space-y-6">
 
     @if($canSelectLocation && $locations->isNotEmpty())
@@ -37,8 +50,10 @@
     @endif
 
     <input type="hidden" name="confirm_and_invoice" :value="confirmAndInvoice ? '1' : '0'">
+    <input type="hidden" name="cart_discount" :value="cartDiscount">
     <input type="hidden" name="payment_method" :value="paymentMethod">
     <input type="hidden" name="amount_received" :value="amountReceived">
+    <input type="hidden" name="previous_due_paid" :value="effectivePreviousDuePaid">
 
     {{-- Error Banner --}}
     @if ($errors->any())
@@ -250,6 +265,7 @@
                     {{-- Search Input --}}
                     <div class="relative">
                         <input type="text"
+                               id="sales_order_imei_scanner"
                                x-ref="searchInput"
                                x-model="searchQuery"
                                @input.debounce.250ms="onSearchInput()"
@@ -258,7 +274,7 @@
                                placeholder="Search product or scan barcode / IMEI..."
                                :placeholder="hasBranch ? 'Search product or scan barcode / IMEI...' : '⚠️ No branch assigned to your account...'"
                                :disabled="!hasBranch"
-                               class="w-full rounded-2xl border border-line bg-surface px-4 py-3 pl-11 pr-28 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 disabled:bg-soft disabled:cursor-not-allowed transition-all">
+                               class="w-full rounded-2xl border border-line bg-surface px-4 py-3 pl-11 pr-36 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 disabled:bg-soft disabled:cursor-not-allowed transition-all">
 
                         {{-- Search / Spinner Icon --}}
                         <div class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">
@@ -279,10 +295,27 @@
                                     class="p-1 rounded-lg text-muted hover:text-ink hover:bg-soft transition-colors cursor-pointer" title="Clear">
                                 <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                             </button>
-                            <span class="hidden sm:inline-flex items-center rounded-lg border border-line bg-soft px-2 py-0.5 text-[11px] font-semibold text-muted">
-                                Barcode / Text
-                            </span>
+                            <button type="button"
+                                    @click="openScanner()"
+                                    :disabled="!hasBranch"
+                                    class="inline-flex items-center gap-1 rounded-lg border border-brand-500/30 bg-brand-500/10 px-2.5 py-1 text-[11px] font-semibold text-brand-500 hover:bg-brand-500 hover:text-on-brand disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                    title="Open Barcode / IMEI Scanner">
+                                <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"/>
+                                </svg>
+                                <span>Scan IMEI</span>
+                            </button>
                         </div>
+                    </div>
+
+                    {{-- Scan Feedback Banner --}}
+                    <div x-show="scanFeedback.message !== ''" x-cloak
+                         class="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all"
+                         :class="scanFeedback.type === 'success'
+                             ? 'border-success/30 bg-success/10 text-success'
+                             : 'border-danger/30 bg-danger/10 text-danger'">
+                        <span x-text="scanFeedback.message"></span>
+                        <button type="button" @click="scanFeedback = { type: '', message: '' }" class="opacity-70 hover:opacity-100 cursor-pointer">&times;</button>
                     </div>
 
                     {{-- Available Products at this branch (always listed, filtered while typing) --}}
@@ -390,7 +423,21 @@
                                     <td class="py-3.5 px-4">
                                         <div class="font-bold text-sm text-ink" x-text="row.product_name"></div>
                                         <div x-show="row.specs_text" class="text-[11px] text-muted mt-0.5" x-text="row.specs_text"></div>
-                                        <template x-if="row.imeis && row.imeis.length > 0">
+                                        <template x-if="row.selected_units && row.selected_units.length > 0">
+                                            <div class="mt-1.5 flex flex-wrap gap-1">
+                                                <template x-for="(pu, pIdx) in row.selected_units" :key="pu.id">
+                                                    <span class="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink">
+                                                        <span x-text="'IMEI: ' + pu.label"></span>
+                                                        <button type="button"
+                                                                @click="removeSelectedUnit(row, index, pIdx)"
+                                                                class="text-muted hover:text-danger font-bold cursor-pointer leading-none"
+                                                                title="Remove scanned IMEI">&times;</button>
+                                                        <input type="hidden" :name="`items[${index}][product_unit_ids][${pIdx}]`" :value="pu.id">
+                                                    </span>
+                                                </template>
+                                            </div>
+                                        </template>
+                                        <template x-if="(!row.selected_units || row.selected_units.length === 0) && row.imeis && row.imeis.length > 0">
                                             <div class="mt-1 flex flex-wrap gap-1">
                                                 <template x-for="imei in row.imeis.slice(0, 3)" :key="imei">
                                                     <span class="inline-flex items-center rounded border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
@@ -654,6 +701,56 @@
         </div>
     </div>
 
+    {{-- IMEI / Barcode Scanner Modal --}}
+    <div x-show="showScannerModal"
+         x-cloak
+         @keydown.escape.window="closeScanner()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+         role="dialog"
+         aria-modal="true">
+        <div x-show="showScannerModal"
+             x-transition.opacity
+             @click="closeScanner()"
+             class="fixed inset-0 bg-ink/50 backdrop-blur-xs"></div>
+
+        <div x-show="showScannerModal"
+             x-transition
+             class="relative z-10 w-full max-w-md rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between gap-3 border-b border-line pb-3">
+                <div>
+                    <h3 class="text-base font-bold text-ink">Scan IMEI / Barcode</h3>
+                    <p class="text-xs text-muted" x-text="scannerStatus"></p>
+                </div>
+                <button type="button" @click="closeScanner()"
+                        class="rounded-xl p-1.5 text-muted hover:bg-soft hover:text-ink cursor-pointer">
+                    <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <div class="overflow-hidden rounded-2xl border border-line bg-black/90 aspect-video flex items-center justify-center">
+                <video x-ref="scannerVideo" class="w-full h-full object-cover" playsinline muted></video>
+            </div>
+
+            <div x-show="scanFeedback.message !== ''"
+                 class="rounded-xl border px-3 py-2 text-xs font-semibold"
+                 :class="scanFeedback.type === 'success' ? 'border-success/30 bg-success/10 text-success' : 'border-danger/30 bg-danger/10 text-danger'"
+                 x-text="scanFeedback.message"></div>
+
+            <div class="flex items-center gap-2">
+                <input type="text"
+                       x-ref="modalScannerInput"
+                       x-model="scannerInputValue"
+                       @keydown.enter.prevent="submitModalScanner()"
+                       placeholder="Scan with USB/Bluetooth scanner or type IMEI..."
+                       class="flex-1 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-muted focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                <button type="button" @click="submitModalScanner()"
+                        class="rounded-xl bg-brand-500 hover:bg-brand-600 px-4 py-2 text-xs font-semibold text-on-brand cursor-pointer">
+                    Add
+                </button>
+            </div>
+        </div>
+    </div>
+
     {{-- Executive Confirm Order & Payment Modal --}}
     <div x-show="showConfirmModal"
          x-cloak
@@ -760,6 +857,50 @@
                         </table>
                     </div>
 
+                    {{-- Order Discount (% or ৳) --}}
+                    <div class="border-t border-line bg-soft/70 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                        <div class="flex items-center gap-2">
+                            <label for="so_modal_discount_value" class="text-xs font-bold uppercase tracking-wider text-ink cursor-pointer">
+                                Order Discount
+                            </label>
+                            <span class="inline-flex items-center rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line">
+                                % or ৳
+                            </span>
+                            <button type="button"
+                                    x-show="discountValue > 0"
+                                    x-cloak
+                                    @click="clearDiscount()"
+                                    title="Clear discount"
+                                    aria-label="Clear discount"
+                                    class="inline-flex items-center gap-0.5 rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-bold text-danger hover:bg-danger/20 transition-colors cursor-pointer">
+                                <span>&times;</span>
+                                <span>Clear</span>
+                            </button>
+                        </div>
+                        <div class="flex items-center justify-between sm:justify-end gap-2.5">
+                            <span x-show="cartDiscount > 0"
+                                  x-cloak
+                                  class="inline-flex items-center rounded-full bg-danger/10 px-2.5 py-1 text-xs font-bold text-danger ring-1 ring-danger/20 tabular-nums"
+                                  x-text="'-' + formatMoney(cartDiscount)"></span>
+                            <div class="inline-flex items-center rounded-xl border-2 border-brand-500/35 bg-surface overflow-hidden shadow-xs focus-within:border-brand-500 focus-within:ring-3 focus-within:ring-brand-500/20 transition-all">
+                                <input type="number" id="so_modal_discount_value" step="0.01" min="0"
+                                       x-model.number="discountValue"
+                                       @input="syncExpectedPaymentAmount()"
+                                       aria-label="Order Discount"
+                                       placeholder="0.00"
+                                       class="w-28 sm:w-32 bg-transparent px-3 py-2 text-sm font-bold text-ink text-right tabular-nums placeholder:text-muted/60 focus:outline-hidden">
+                                <div class="flex items-center border-l border-line bg-soft p-1 gap-0.5">
+                                    <button type="button" @click="setDiscountMode('percent')"
+                                            class="rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors cursor-pointer"
+                                            :class="discountMode === 'percent' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:text-ink hover:bg-surface'">%</button>
+                                    <button type="button" @click="setDiscountMode('amount')"
+                                            class="rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors cursor-pointer"
+                                            :class="discountMode === 'amount' ? 'bg-brand-500 text-on-brand shadow-2xs' : 'text-muted hover:text-ink hover:bg-surface'">৳</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     {{-- Grand Total Bar --}}
                     <div class="border-t border-line bg-brand-500/8 px-4 py-3 flex items-center justify-between gap-3">
                         <div>
@@ -768,9 +909,9 @@
                                 <span class="font-medium text-muted"
                                       x-text="`(${rows.length} ${rows.length === 1 ? 'item' : 'items'}, ${totalUnits} ${totalUnits === 1 ? 'unit' : 'units'})`"></span>
                             </p>
-                            <p x-show="discountTotal > 0 || taxAmount > 0" class="text-[11px] text-muted tabular-nums mt-0.5">
-                                <span x-show="discountTotal > 0" x-text="'Discount: -' + formatMoney(discountTotal)"></span>
-                                <span x-show="discountTotal > 0 && taxAmount > 0"> · </span>
+                            <p x-show="totalSavings > 0 || taxAmount > 0" class="text-[11px] text-muted tabular-nums mt-0.5">
+                                <span x-show="totalSavings > 0" x-text="'Discount: -' + formatMoney(totalSavings)"></span>
+                                <span x-show="totalSavings > 0 && taxAmount > 0"> · </span>
                                 <span x-show="taxAmount > 0" x-text="'Tax (' + taxRate + '%): +' + formatMoney(taxAmount)"></span>
                             </p>
                         </div>
@@ -790,32 +931,86 @@
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             <template x-for="[methodKey, methodLabel] in Object.entries(paymentMethods)" :key="methodKey">
                                 <button type="button"
-                                        @click="paymentMethod = methodKey; modalError = ''"
+                                        @click="selectPaymentMethod(methodKey)"
                                         class="btn-scale rounded-xl border px-2.5 py-2 text-xs font-semibold text-center transition-all cursor-pointer truncate"
                                         :class="paymentMethod === methodKey
-                                            ? 'border-brand-500 bg-brand-500 text-on-brand shadow-xs'
+                                            ? (methodKey === 'due' ? 'border-warning bg-warning text-white shadow-xs' : 'border-brand-500 bg-brand-500 text-on-brand shadow-xs')
                                             : 'border-line bg-surface text-ink hover:border-brand-500/40 hover:bg-soft'">
                                     <span x-text="methodLabel"></span>
                                 </button>
                             </template>
                         </div>
 
+                        {{-- Retailer Due Summary (visible when Due is selected or customer has existing due) --}}
+                        <div x-show="isDueMethod || previousCustomerDue > 0"
+                             x-cloak
+                             class="rounded-xl border border-warning/30 bg-warning/10 p-3 space-y-1.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-ink">Retailer / Customer Due Tracker</span>
+                                <span x-show="previousOpenInvoices > 0"
+                                      class="rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-muted ring-1 ring-line"
+                                      x-text="previousOpenInvoices + (previousOpenInvoices === 1 ? ' open invoice' : ' open invoices')"></span>
+                            </div>
+                            <div class="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                                <div class="rounded-lg bg-surface/80 px-2.5 py-1.5 border border-line">
+                                    <p class="text-muted">Previous Due</p>
+                                    <p class="font-bold text-ink tabular-nums" x-text="formatMoney(previousCustomerDue)"></p>
+                                </div>
+                                <div class="rounded-lg bg-surface/80 px-2.5 py-1.5 border border-line">
+                                    <p class="text-muted">This Invoice Due</p>
+                                    <p class="font-bold text-warning tabular-nums" x-text="formatMoney(thisInvoiceDue)"></p>
+                                </div>
+                                <div class="rounded-lg bg-surface/80 px-2.5 py-1.5 border border-warning/40">
+                                    <p class="text-muted">Remaining Total Due</p>
+                                    <p class="font-extrabold text-danger tabular-nums" x-text="formatMoney(cumulativeCustomerDue)"></p>
+                                </div>
+                            </div>
+
+                            {{-- Option to settle previous due together with this new purchase --}}
+                            <div x-show="previousCustomerDue > 0" class="pt-2 border-t border-warning/25 space-y-2">
+                                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                                    <input type="checkbox"
+                                           x-model="settlePreviousDue"
+                                           @change="onToggleSettlePreviousDue()"
+                                           class="size-4 rounded border-line text-brand-500 focus:ring-brand-500">
+                                    <span class="font-semibold text-ink">Pay previous due together with this order</span>
+                                </label>
+                                <div x-show="settlePreviousDue" x-cloak class="flex items-center justify-between gap-2 bg-surface/90 rounded-lg px-2.5 py-2 border border-line">
+                                    <span class="text-[11px] text-muted">Previous due paying now (max <span class="font-semibold text-ink tabular-nums" x-text="formatMoney(previousCustomerDue)"></span>):</span>
+                                    <input type="number"
+                                           step="0.01"
+                                           min="0"
+                                           :max="previousCustomerDue"
+                                           x-model="previousDuePayAmount"
+                                           @input="syncExpectedPaymentAmount()"
+                                           class="w-28 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-bold text-ink text-right tabular-nums focus:border-brand-500 focus:outline-hidden">
+                                </div>
+                            </div>
+                        </div>
+
                         {{-- Amount Received Input --}}
                         <div class="pt-1">
                             <div class="flex items-center justify-between gap-2 mb-1.5">
                                 <label for="modal_amount_received" class="text-xs font-bold uppercase tracking-wider text-ink">
-                                    Amount Received (BDT) <span class="text-danger">*</span>
+                                    <span x-text="isDueMethod ? 'Down Payment Received Now (BDT)' : 'Amount Received (BDT)'"></span>
+                                    <span class="text-danger">*</span>
                                 </label>
-                                <span x-show="isExactPayment"
+                                <span x-show="!isDueMethod && isExactPayment"
                                       class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-bold text-success ring-1 ring-success/20">
                                     <span class="size-1.5 rounded-full bg-success"></span>
                                     Exact Full Payment
                                 </span>
+                                <span x-show="isDueMethod"
+                                      x-cloak
+                                      class="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-bold text-warning ring-1 ring-warning/30">
+                                    <span class="size-1.5 rounded-full bg-warning"></span>
+                                    Credit / Due Sale
+                                </span>
                                 <button type="button"
-                                        x-show="!isExactPayment"
-                                        @click="amountReceived = expectedTotal.toFixed(2); modalError = ''"
+                                        x-show="!isDueMethod && !isExactPayment"
+                                        @click="amountReceived = totalPayableNow.toFixed(2); modalError = ''"
                                         class="text-[11px] font-bold text-brand-500 hover:underline cursor-pointer">
-                                    Set Exact (<span x-text="formatMoney(expectedTotal)"></span>)
+                                    Set Exact (<span x-text="formatMoney(totalPayableNow)"></span>)
                                 </button>
                             </div>
                             <div class="relative">
@@ -827,10 +1022,13 @@
                                        x-model="amountReceived"
                                        @input="modalError = ''"
                                        class="w-full rounded-xl border bg-surface pl-8 pr-3.5 py-2.5 text-sm font-extrabold text-ink tabular-nums shadow-2xs focus:outline-hidden focus:ring-3 transition-all"
-                                       :class="isExactPayment ? 'border-success/50 focus:border-success focus:ring-success/20' : 'border-danger/50 focus:border-danger focus:ring-danger/20'">
+                                       :class="isValidPayment ? 'border-success/50 focus:border-success focus:ring-success/20' : 'border-danger/50 focus:border-danger focus:ring-danger/20'">
                             </div>
-                            <p class="mt-1.5 text-[11px] text-muted">
-                                Full payment (<span class="font-semibold text-ink tabular-nums" x-text="formatMoney(expectedTotal)"></span>) is required to issue stock and generate the settled PAID e-Invoice.
+                            <p class="mt-1.5 text-[11px] text-muted" x-show="!isDueMethod">
+                                Full payment (<span class="font-semibold text-ink tabular-nums" x-text="formatMoney(totalPayableNow)"></span><span x-show="effectivePreviousDuePaid > 0" x-cloak> = <span x-text="formatMoney(expectedTotal)"></span> order + <span x-text="formatMoney(effectivePreviousDuePaid)"></span> previous due</span>) is required.
+                            </p>
+                            <p class="mt-1.5 text-[11px] text-muted" x-show="isDueMethod" x-cloak>
+                                Leave as <span class="font-semibold text-ink">0.00</span> for full Due, or enter a partial payment received now. Remaining due (<span class="font-semibold text-danger tabular-nums" x-text="formatMoney(thisInvoiceDue)"></span>) will be tracked against this invoice &amp; retailer.
                             </p>
                         </div>
 
@@ -945,7 +1143,8 @@ function orderForm(state) {
         stock: parseFloat(unit.quantity ?? unit.stock) || 0,
         sale_price: parseFloat(unit.sale_price) || 0,
         barcode: unit.barcode || '',
-        imeis: Array.isArray(unit.imeis) ? unit.imeis : []
+        imeis: Array.isArray(unit.imeis) ? unit.imeis : [],
+        product_units: Array.isArray(unit.product_units) ? unit.product_units : []
     });
 
     const initialCatalogue = Array.isArray(state.initialUnits) ? state.initialUnits.map(mapUnit) : [];
@@ -957,12 +1156,15 @@ function orderForm(state) {
             unit: r.unit || 'Pcs',
             specs_text: r.specs_text || '',
             imeis: Array.isArray(r.imeis) ? r.imeis : [],
+            selected_units: Array.isArray(r.selected_units) ? r.selected_units : [],
             stock: typeof r.stock !== 'undefined' ? parseFloat(r.stock) : (parseFloat(r.quantity) || 1),
             quantity: parseFloat(r.quantity) || 1,
             unit_price: parseFloat(r.unit_price) || 0,
             discount: parseFloat(r.discount) || 0
         })),
         taxRate: parseFloat(state.taxRate) || 0,
+        discountMode: state.discountMode === 'amount' ? 'amount' : 'percent',
+        discountValue: parseFloat(state.discountValue) || 0,
         locationId: state.locationId ? String(state.locationId) : '',
         locations: Array.isArray(state.locations) ? state.locations : [],
         branchName: state.branchName || 'No branch assigned',
@@ -978,6 +1180,11 @@ function orderForm(state) {
         modalCustomerName: '',
         modalCustomerMobile: '',
         modalCustomerEmail: '',
+        customers: Array.isArray(state.customers) ? state.customers : [],
+        previousCustomerDue: 0,
+        previousOpenInvoices: 0,
+        settlePreviousDue: false,
+        previousDuePayAmount: 0,
         pendingForm: null,
         clientErrors: {
             customer_name: '',
@@ -988,6 +1195,12 @@ function orderForm(state) {
         isCatalogueLoaded: initialCatalogue.length > 0,
         isSearching: false,
         barcodeUnit: null,
+        scanFeedback: { type: '', message: '' },
+        showScannerModal: false,
+        scannerStatus: '',
+        scannerStream: null,
+        scannerTimer: null,
+        scannerInputValue: '',
 
         init() {
             if (this.hasBranch) {
@@ -1060,22 +1273,106 @@ function orderForm(state) {
             return this.rows.reduce((sum, row) => sum + (parseFloat(row.discount) || 0), 0);
         },
 
+        get cartDiscount() {
+            const value = parseFloat(this.discountValue) || 0;
+            if (value <= 0) return 0;
+            const amount = this.discountMode === 'percent' ? (this.subtotal * value / 100) : value;
+            return Math.min(this.subtotal, Math.round(amount * 100) / 100);
+        },
+
+        get totalSavings() {
+            return Math.round((this.discountTotal + this.cartDiscount) * 100) / 100;
+        },
+
+        get taxableBase() {
+            return Math.max(0, Math.round((this.subtotal - this.cartDiscount) * 100) / 100);
+        },
+
         get taxAmount() {
-            return (this.subtotal * (parseFloat(this.taxRate) || 0)) / 100;
+            return Math.round((this.taxableBase * (parseFloat(this.taxRate) || 0) / 100) * 100) / 100;
         },
 
         get grandTotal() {
-            return Math.max(0, this.subtotal + this.taxAmount);
+            return Math.max(0, Math.round((this.taxableBase + this.taxAmount) * 100) / 100);
+        },
+
+        setDiscountMode(mode) {
+            this.discountMode = mode === 'amount' ? 'amount' : 'percent';
+            this.syncExpectedPaymentAmount();
+        },
+
+        clearDiscount() {
+            this.discountValue = 0;
+            this.syncExpectedPaymentAmount();
+        },
+
+        syncExpectedPaymentAmount() {
+            if (this.isEditOrder) return;
+            this.amountReceived = this.isDueMethod
+                ? this.effectivePreviousDuePaid.toFixed(2)
+                : this.totalPayableNow.toFixed(2);
         },
 
         get expectedTotal() {
             return Math.max(0, Math.round(this.grandTotal * 100) / 100);
         },
 
+        get effectivePreviousDuePaid() {
+            if (!this.settlePreviousDue || this.previousCustomerDue <= 0) return 0;
+            const val = parseFloat(this.previousDuePayAmount);
+            if (isNaN(val) || val <= 0) return 0;
+            return Math.min(this.previousCustomerDue, Math.round(val * 100) / 100);
+        },
+
+        get totalPayableNow() {
+            return Math.max(0, Math.round((this.expectedTotal + this.effectivePreviousDuePaid) * 100) / 100);
+        },
+
+        get isDueMethod() {
+            return this.paymentMethod === 'due';
+        },
+
         get isExactPayment() {
             const parsed = parseFloat(this.amountReceived);
             if (isNaN(parsed)) return false;
-            return Math.abs(Math.round(parsed * 100) / 100 - this.expectedTotal) <= 0.01;
+            return Math.abs(Math.round(parsed * 100) / 100 - this.totalPayableNow) <= 0.01;
+        },
+
+        get isValidPayment() {
+            const parsed = parseFloat(this.amountReceived);
+            if (isNaN(parsed)) return false;
+            const rounded = Math.round(parsed * 100) / 100;
+            if (this.isDueMethod) {
+                return rounded >= this.effectivePreviousDuePaid && rounded <= this.totalPayableNow + 0.01;
+            }
+            return Math.abs(rounded - this.totalPayableNow) <= 0.01;
+        },
+
+        get thisInvoiceDue() {
+            if (!this.isDueMethod) return 0;
+            const parsed = parseFloat(this.amountReceived);
+            const paid = isNaN(parsed) ? 0 : Math.max(0, Math.round(parsed * 100) / 100);
+            const paidForNewOrder = Math.max(0, paid - this.effectivePreviousDuePaid);
+            return Math.max(0, Math.round((this.expectedTotal - paidForNewOrder) * 100) / 100);
+        },
+
+        get cumulativeCustomerDue() {
+            return Math.max(0, Math.round((this.previousCustomerDue - this.effectivePreviousDuePaid + this.thisInvoiceDue) * 100) / 100);
+        },
+
+        onToggleSettlePreviousDue() {
+            this.previousDuePayAmount = this.settlePreviousDue ? this.previousCustomerDue.toFixed(2) : 0;
+            this.syncExpectedPaymentAmount();
+        },
+
+        selectPaymentMethod(methodKey) {
+            this.paymentMethod = methodKey;
+            this.modalError = '';
+            if (methodKey === 'due') {
+                this.amountReceived = this.effectivePreviousDuePaid.toFixed(2);
+            } else {
+                this.amountReceived = this.totalPayableNow.toFixed(2);
+            }
         },
 
         clearClientError(field) {
@@ -1110,22 +1407,159 @@ function orderForm(state) {
             this.scanOrAddExactMatch();
         },
 
+        async handleHardwareScan(code) {
+            const trimmed = String(code || '').trim();
+            if (!trimmed || !this.hasBranch) return;
+            this.searchQuery = trimmed;
+            await this.scanOrAddExactMatch();
+        },
+
+        async openScanner() {
+            if (!this.hasBranch) return;
+            this.showScannerModal = true;
+            this.scannerInputValue = '';
+            this.scannerStatus = 'Ready — point camera at barcode/IMEI or scan with your scanner.';
+            this.$nextTick(() => this.$refs.modalScannerInput?.focus());
+
+            if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+                this.scannerStatus = 'Camera unavailable in this browser. Use your USB/Bluetooth scanner or type IMEI below.';
+                return;
+            }
+
+            try {
+                this.scannerStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'environment' },
+                    audio: false
+                });
+                await this.$nextTick();
+                const video = this.$refs.scannerVideo;
+                if (video) {
+                    video.srcObject = this.scannerStream;
+                    await video.play();
+                }
+
+                if ('BarcodeDetector' in window) {
+                    const detector = new window.BarcodeDetector({
+                        formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code', 'itf']
+                    });
+                    this.scannerStatus = 'Camera active — hold IMEI barcode in front of the camera.';
+                    this.scannerTimer = setInterval(async () => {
+                        if (!this.showScannerModal || !video || video.readyState < 2) return;
+                        try {
+                            const codes = await detector.detect(video);
+                            if (codes.length > 0 && codes[0].rawValue) {
+                                const detected = String(codes[0].rawValue).trim();
+                                if (detected) {
+                                    await this.handleHardwareScan(detected);
+                                }
+                            }
+                        } catch (e) {
+                            // Ignore transient frame decode errors
+                        }
+                    }, 350);
+                } else {
+                    this.scannerStatus = 'Camera preview active (auto-decode requires Chrome/Edge). You can also scan with a USB/Bluetooth scanner below.';
+                }
+            } catch (err) {
+                this.scannerStatus = 'Camera permission denied or no camera found. Scan with your USB/Bluetooth scanner or type IMEI below.';
+            }
+        },
+
+        closeScanner() {
+            this.showScannerModal = false;
+            if (this.scannerTimer) {
+                clearInterval(this.scannerTimer);
+                this.scannerTimer = null;
+            }
+            if (this.scannerStream) {
+                this.scannerStream.getTracks().forEach(t => t.stop());
+                this.scannerStream = null;
+            }
+            if (this.$refs.scannerVideo) {
+                this.$refs.scannerVideo.srcObject = null;
+            }
+            this.$nextTick(() => this.$refs.searchInput?.focus());
+        },
+
+        async submitModalScanner() {
+            const code = String(this.scannerInputValue || '').trim();
+            if (!code) return;
+            this.scannerInputValue = '';
+            await this.handleHardwareScan(code);
+            this.$nextTick(() => this.$refs.modalScannerInput?.focus());
+        },
+
         async scanOrAddExactMatch() {
             const term = this.searchQuery.trim();
             if (term === '' || !this.hasBranch) return;
 
-            // Typed / scanned barcode that is already listed: add it directly.
+            this.scanFeedback = { type: '', message: '' };
+            const normalizedImei = term.replace(/[\s\-]+/g, '').toLowerCase();
+
+            // 1. Check loaded catalogue for an exact IMEI 1 or IMEI 2 match.
+            if (normalizedImei !== '') {
+                for (const unit of this.catalogue) {
+                    const matchedPu = (unit.product_units || []).find(pu =>
+                        String(pu.imei_1 || '').replace(/[\s\-]+/g, '').toLowerCase() === normalizedImei
+                        || String(pu.imei_2 || '').replace(/[\s\-]+/g, '').toLowerCase() === normalizedImei
+                    );
+                    if (matchedPu) {
+                        this.addScannedProductUnit(unit, matchedPu);
+                        return;
+                    }
+                }
+            }
+
+            // 2. Typed / scanned product barcode that is already listed: add it directly.
             const direct = this.filteredUnits.find(unit => String(unit.barcode || '').toLowerCase() === term.toLowerCase());
             if (direct) {
                 this.addRow(direct);
                 return;
             }
 
+            // 3. Query exact IMEI lookup endpoint (covers products beyond initial catalogue limit).
+            const imeiLookup = await this.lookupImei(term);
+            if (imeiLookup.handled) {
+                if (imeiLookup.success && imeiLookup.unit && imeiLookup.product_unit) {
+                    this.addScannedProductUnit(mapUnit(imeiLookup.unit), imeiLookup.product_unit);
+                } else {
+                    this.scanFeedback = { type: 'error', message: imeiLookup.message || `IMEI ${term} is not available.` };
+                    this.searchQuery = '';
+                    this.$nextTick(() => this.$refs.searchInput?.focus());
+                }
+                return;
+            }
+
+            // 4. Fall back to general product search.
             const found = await this.fetchUnits(term);
             this.barcodeUnit = found.length > 0 ? found[0] : null;
 
             if (found.length === 1) {
                 this.addRow(found[0]);
+            } else if (found.length === 0) {
+                this.scanFeedback = { type: 'error', message: `No product or in-stock IMEI found for "${term}".` };
+                this.searchQuery = '';
+                this.$nextTick(() => this.$refs.searchInput?.focus());
+            }
+        },
+
+        async lookupImei(imei) {
+            try {
+                const params = new URLSearchParams({ imei: imei || '' });
+                if (this.locationId) {
+                    params.set('location_id', this.locationId);
+                }
+                const url = @js(route('sales-orders.lookup-imei')) + '?' + params.toString();
+                const res = await fetch(url, {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await res.json();
+                if (res.status === 404) {
+                    return { handled: false };
+                }
+                return { handled: true, ...data };
+            } catch (error) {
+                return { handled: false };
             }
         },
 
@@ -1185,6 +1619,76 @@ function orderForm(state) {
             }
         },
 
+        addScannedProductUnit(unit, pu) {
+            const stock = parseFloat(unit.stock) || 0;
+            if (stock <= 0) {
+                this.scanFeedback = { type: 'error', message: `"${unit.display_name}" is out of stock at ${this.branchName}.` };
+                this.searchQuery = '';
+                this.$nextTick(() => this.$refs.searchInput?.focus());
+                return;
+            }
+
+            const puId = Number(pu.id);
+            const alreadyScanned = this.rows.some(r => (r.selected_units || []).some(s => Number(s.id) === puId));
+            if (alreadyScanned) {
+                this.scanFeedback = { type: 'error', message: `IMEI ${pu.label} is already scanned in this order.` };
+                this.searchQuery = '';
+                this.$nextTick(() => this.$refs.searchInput?.focus());
+                return;
+            }
+
+            let targetRow = this.rows.find(row => Number(row.unit_id) === Number(unit.id));
+            if (targetRow) {
+                const selected = Array.isArray(targetRow.selected_units) ? targetRow.selected_units : [];
+                if (selected.length >= stock || (selected.length >= targetRow.quantity && targetRow.quantity >= stock)) {
+                    this.scanFeedback = { type: 'error', message: `Cannot add more: "${targetRow.product_name}" has only ${stock} ${targetRow.unit} available at ${this.branchName}.` };
+                    this.searchQuery = '';
+                    this.$nextTick(() => this.$refs.searchInput?.focus());
+                    return;
+                }
+
+                selected.push(pu);
+                targetRow.selected_units = selected;
+                targetRow.stock = stock;
+                targetRow.imeis = Array.isArray(unit.imeis) ? unit.imeis : targetRow.imeis;
+                if (selected.length > targetRow.quantity) {
+                    targetRow.quantity = selected.length;
+                }
+            } else {
+                targetRow = {
+                    unit_id: unit.id,
+                    product_name: unit.display_name,
+                    unit: unit.unit,
+                    specs_text: this.productSpecsText(unit),
+                    imeis: Array.isArray(unit.imeis) ? unit.imeis : [],
+                    selected_units: [pu],
+                    stock: stock,
+                    quantity: 1,
+                    unit_price: parseFloat(unit.sale_price) || 0,
+                    discount: 0
+                };
+                this.rows.push(targetRow);
+            }
+
+            this.scanFeedback = {
+                type: 'success',
+                message: `Added ${unit.display_name} (IMEI: ${pu.label}) — Qty: ${targetRow.quantity}/${stock}`
+            };
+            this.barcodeUnit = null;
+            this.searchQuery = '';
+            this.$nextTick(() => this.$refs.searchInput?.focus());
+        },
+
+        removeSelectedUnit(row, rowIndex, puIndex) {
+            if (!Array.isArray(row.selected_units)) return;
+            row.selected_units.splice(puIndex, 1);
+            if (row.quantity > 1) {
+                row.quantity--;
+            } else if (row.selected_units.length === 0) {
+                this.rows.splice(rowIndex, 1);
+            }
+        },
+
         addRow(unit) {
             const stock = parseFloat(unit.stock) || 0;
             if (stock <= 0) {
@@ -1206,6 +1710,7 @@ function orderForm(state) {
                     unit: unit.unit,
                     specs_text: this.productSpecsText(unit),
                     imeis: Array.isArray(unit.imeis) ? unit.imeis : [],
+                    selected_units: [],
                     stock: stock,
                     quantity: 1,
                     unit_price: parseFloat(unit.sale_price) || 0,
@@ -1295,13 +1800,22 @@ function orderForm(state) {
             this.modalCustomerEmail = customerEmail;
             this.modalError = '';
 
+            const selectedCustomerId = Number(document.getElementById('customer_id')?.value || 0);
+            const matchedCustomer = selectedCustomerId > 0
+                ? this.customers.find(c => Number(c.id) === selectedCustomerId)
+                : this.customers.find(c => String(c.name || '').trim().toLowerCase() === customerName.toLowerCase());
+            this.previousCustomerDue = matchedCustomer ? (parseFloat(matchedCustomer.outstanding_due) || 0) : 0;
+            this.previousOpenInvoices = matchedCustomer ? (parseInt(matchedCustomer.open_invoices_count, 10) || 0) : 0;
+            this.settlePreviousDue = false;
+            this.previousDuePayAmount = 0;
+
             if (!this.isEditOrder) {
                 if (!this.paymentMethod || !Object.prototype.hasOwnProperty.call(this.paymentMethods, this.paymentMethod)) {
                     this.paymentMethod = Object.prototype.hasOwnProperty.call(this.paymentMethods, 'cash')
                         ? 'cash'
                         : (Object.keys(this.paymentMethods)[0] || 'cash');
                 }
-                this.amountReceived = this.expectedTotal.toFixed(2);
+                this.amountReceived = this.isDueMethod ? '0.00' : this.totalPayableNow.toFixed(2);
             }
 
             this.showConfirmModal = true;
@@ -1324,8 +1838,14 @@ function orderForm(state) {
                     return;
                 }
 
-                if (isNaN(amount) || Math.abs(Math.round(amount * 100) / 100 - this.expectedTotal) > 0.01) {
-                    this.modalError = `Amount received must equal ${this.formatMoney(this.expectedTotal)}.`;
+                const roundedAmount = Math.round(amount * 100) / 100;
+                if (this.isDueMethod) {
+                    if (isNaN(amount) || roundedAmount < this.effectivePreviousDuePaid || roundedAmount > this.totalPayableNow + 0.01) {
+                        this.modalError = `Amount received must be between ${this.formatMoney(this.effectivePreviousDuePaid)} and ${this.formatMoney(this.totalPayableNow)}.`;
+                        return;
+                    }
+                } else if (isNaN(amount) || Math.abs(roundedAmount - this.totalPayableNow) > 0.01) {
+                    this.modalError = `Amount received must equal ${this.formatMoney(this.totalPayableNow)}.`;
                     return;
                 }
 

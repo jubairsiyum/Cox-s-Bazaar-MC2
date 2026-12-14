@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Customer extends Model
@@ -23,7 +24,7 @@ class Customer extends Model
         return $this->hasManyThrough(DsrRetailer::class, Retailer::class, 'customer_id', 'retailer_id');
     }
 
-    public function retailer(): \Illuminate\Database\Eloquent\Relations\HasOne
+    public function retailer(): HasOne
     {
         return $this->hasOne(Retailer::class);
     }
@@ -77,6 +78,11 @@ class Customer extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function salesInvoices(): HasMany
+    {
+        return $this->hasMany(SalesInvoice::class);
     }
 
     public function isActive(): bool

@@ -15,6 +15,7 @@ class SalesOrderItem extends Model
     protected $fillable = [
         'sales_order_id',
         'unit_id',
+        'product_unit_ids',
         'quantity',
         'unit_price',
         'discount',
@@ -24,6 +25,7 @@ class SalesOrderItem extends Model
     protected function casts(): array
     {
         return [
+            'product_unit_ids' => 'array',
             'quantity' => 'integer',
             'unit_price' => 'decimal:2',
             'discount' => 'decimal:2',

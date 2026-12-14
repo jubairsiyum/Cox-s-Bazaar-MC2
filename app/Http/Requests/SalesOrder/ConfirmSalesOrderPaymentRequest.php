@@ -35,6 +35,7 @@ class ConfirmSalesOrderPaymentRequest extends FormRequest
         return [
             'payment_method' => ['required', 'string', Rule::enum(PaymentMethod::class)],
             'amount_received' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
+            'previous_due_paid' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
         ];
     }
 
@@ -53,11 +54,23 @@ class ConfirmSalesOrderPaymentRequest extends FormRequest
 
                 /** @var SalesOrder $order */
                 $order = $this->route('salesOrder');
+                $received = round((float) $this->input('amount_received'), 2);
+                $grandTotal = round((float) $order->grand_total, 2);
+                $previousDuePaid = max(0.0, round((float) ($this->input('previous_due_paid') ?? 0), 2));
+                $totalPayable = round($grandTotal + $previousDuePaid, 2);
+                $isDue = $this->input('payment_method') === PaymentMethod::Due->value;
 
-                if (abs(round((float) $this->input('amount_received'), 2) - round((float) $order->grand_total, 2)) > 0.01) {
+                if ($isDue) {
+                    if ($received < 0 || $received > $totalPayable + 0.01) {
+                        $validator->errors()->add(
+                            'amount_received',
+                            'For a Due sale, the received amount must be between '.Money::format(0).' and '.Money::format($totalPayable).'.'
+                        );
+                    }
+                } elseif (abs($received - $totalPayable) > 0.01) {
                     $validator->errors()->add(
                         'amount_received',
-                        'The received amount must equal the order total ('.Money::format($order->grand_total).'). Full payment is required — partial payments are not accepted.'
+                        'The received amount must equal '.Money::format($totalPayable).($previousDuePaid > 0 ? ' (order total + previous due settled).' : '. Full payment is required — partial payments are not accepted.')
                     );
                 }
             },

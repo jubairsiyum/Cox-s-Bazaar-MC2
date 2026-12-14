@@ -32,15 +32,19 @@ class StoreSalesOrderRequest extends FormRequest
             'mobile_no' => ['required', 'string', 'max:50'],
             'customer_email' => ['nullable', 'email', 'max:255'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'cart_discount' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.unit_id' => ['required', 'integer', 'distinct', 'exists:units,id'],
+            'items.*.product_unit_ids' => ['nullable', 'array'],
+            'items.*.product_unit_ids.*' => ['integer', 'distinct', 'exists:product_units,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'items.*.discount' => ['nullable', 'numeric', 'min:0'],
             'confirm_and_invoice' => ['nullable', 'boolean'],
             'payment_method' => ['required_if:confirm_and_invoice,1', 'nullable', 'string', Rule::enum(PaymentMethod::class)],
             'amount_received' => ['required_if:confirm_and_invoice,1', 'nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            'previous_due_paid' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
         ];
     }
 
@@ -81,13 +85,25 @@ class StoreSalesOrderRequest extends FormRequest
                         return max(0.0, round(($qty * $rate) - $discount, 2));
                     });
                     $taxRate = (float) ($this->input('tax_rate') ?? 0);
-                    $grandTotal = round($subtotal + ($subtotal * $taxRate / 100), 2);
+                    $cartDiscount = min($subtotal, max(0.0, round((float) ($this->input('cart_discount') ?? 0), 2)));
+                    $taxableBase = max(0.0, round($subtotal - $cartDiscount, 2));
+                    $grandTotal = round($taxableBase + ($taxableBase * $taxRate / 100), 2);
                     $received = round((float) $this->input('amount_received'), 2);
+                    $previousDuePaid = max(0.0, round((float) ($this->input('previous_due_paid') ?? 0), 2));
+                    $totalPayable = round($grandTotal + $previousDuePaid, 2);
+                    $isDue = $this->input('payment_method') === PaymentMethod::Due->value;
 
-                    if (abs($received - $grandTotal) > 0.01) {
+                    if ($isDue) {
+                        if ($received < 0 || $received > $totalPayable + 0.01) {
+                            $validator->errors()->add(
+                                'amount_received',
+                                'For a Due sale, the received amount must be between '.Money::format(0).' and '.Money::format($totalPayable).'.'
+                            );
+                        }
+                    } elseif (abs($received - $totalPayable) > 0.01) {
                         $validator->errors()->add(
                             'amount_received',
-                            'The received amount must equal the order total ('.Money::format($grandTotal).'). Full payment is required — partial payments are not accepted.'
+                            'The received amount must equal '.Money::format($totalPayable).($previousDuePaid > 0 ? ' (order total + previous due settled).' : '. Full payment is required — partial payments are not accepted.')
                         );
                     }
                 }
@@ -107,6 +123,7 @@ class StoreSalesOrderRequest extends FormRequest
             'mobile_no' => 'Mobile No',
             'customer_email' => 'Email',
             'tax_rate' => 'Tax Rate',
+            'cart_discount' => 'Discount',
             'items' => 'Products',
             'items.*.unit_id' => 'Product',
             'items.*.quantity' => 'Quantity',

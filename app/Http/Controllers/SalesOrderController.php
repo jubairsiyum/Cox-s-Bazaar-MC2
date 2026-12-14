@@ -4,29 +4,35 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\PaymentMethod;
 use App\Enums\ProductUnitStatus;
 use App\Enums\SalesInvoiceStatus;
 use App\Enums\SalesOrderStatus;
 use App\Enums\StockTransferStatus;
 use App\Exceptions\DayClosedException;
 use App\Exceptions\InsufficientStockException;
+use App\Helpers\Money;
 use App\Http\Requests\SalesOrder\ConfirmSalesOrderPaymentRequest;
 use App\Http\Requests\SalesOrder\StoreSalesOrderRequest;
 use App\Http\Requests\SalesOrder\UpdateSalesOrderRequest;
 use App\Models\AccountTransaction;
 use App\Models\Customer;
+use App\Models\CustomerCollection;
 use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductUnit;
+use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\StockMovement;
 use App\Models\Unit;
 use App\Services\AuditService;
 use App\Services\BranchScope;
+use App\Services\CustomerCollectionService;
 use App\Services\CustomerResolver;
 use App\Services\SalesInvoiceService;
 use App\Services\SalesScope;
 use App\Services\StockService;
+use App\Services\StockTransferService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -99,7 +105,7 @@ class SalesOrderController extends Controller
         $isUnrestricted = ! BranchScope::isRestricted($request->user());
 
         return view('sales-orders.create', [
-            'customers' => Customer::query()->active()->orderBy('name')->get(),
+            'customers' => self::customersWithDueSummary(),
             'branchLocation' => $branchLocation,
             'branchName' => self::branchName($branchLocation),
             'rows' => $this->oldItems(null, $branchLocation?->id),
@@ -130,7 +136,7 @@ class SalesOrderController extends Controller
         }
 
         try {
-            [$order, $invoice] = DB::transaction(function () use ($request, $validated, $locationId, $confirmAndInvoice): array {
+            [$order, $invoice, $settledCollection] = DB::transaction(function () use ($request, $validated, $locationId, $confirmAndInvoice): array {
                 $customer = CustomerResolver::resolveOrCreate(
                     self::customerId($validated),
                     $validated['customer_name'] ?? null,
@@ -147,42 +153,73 @@ class SalesOrderController extends Controller
                     'branch_id' => $request->user()?->branch?->branch_id,
                     'status' => SalesOrderStatus::Draft,
                     'tax_rate' => (float) ($validated['tax_rate'] ?? 0),
+                    'cart_discount' => (float) ($validated['cart_discount'] ?? 0),
                     'note' => $validated['note'] ?? null,
                     'created_by' => $request->user()?->id,
                 ]);
 
                 $this->saveItems($order, $validated['items']);
-                $this->recalculate($order, (float) ($validated['tax_rate'] ?? 0));
+                $this->recalculate($order, (float) ($validated['tax_rate'] ?? 0), (float) ($validated['cart_discount'] ?? 0));
 
                 $invoice = null;
+                $settledCollection = null;
                 if ($confirmAndInvoice) {
+                    $previousDuePaid = max(0.0, round((float) ($validated['previous_due_paid'] ?? 0), 2));
+                    $totalReceived = max(0.0, round((float) ($validated['amount_received'] ?? 0), 2));
+
+                    if ($previousDuePaid > 0) {
+                        $settledCollection = self::settlePreviousCustomerDue(
+                            $customer,
+                            $locationId,
+                            $request->user()?->branch?->branch_id,
+                            min($previousDuePaid, $totalReceived),
+                            $validated['payment_method'],
+                            $order->order_no,
+                            $request->user()?->id
+                        );
+                    }
+
+                    $settledAmount = $settledCollection !== null ? (float) $settledCollection->amount : 0.0;
+                    $newOrderPaid = max(0.0, round($totalReceived - $settledAmount, 2));
+
                     $invoice = SalesInvoiceService::generateFromOrder(
                         $order,
                         $request->user()?->id,
-                        $validated['payment_method']
+                        $validated['payment_method'],
+                        $newOrderPaid
                     );
 
                     $order->update([
                         'payment_method' => $validated['payment_method'],
-                        'paid_at' => now(),
+                        'paid_at' => (float) $invoice->due_amount <= 0.0 ? now() : null,
                     ]);
                 }
 
-                return [$order, $invoice];
+                return [$order, $invoice, $settledCollection];
             });
         } catch (InsufficientStockException|DayClosedException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
         AuditService::created($order, "Sales order '{$order->order_no}' created.");
+        if ($settledCollection !== null) {
+            AuditService::created($settledCollection, "Collection '{$settledCollection->collection_no}' settled previous due with order '{$order->order_no}'.");
+        }
 
         if ($invoice !== null) {
             AuditService::updated($order, ['status' => SalesOrderStatus::Draft->value], "Payment confirmed for sales order '{$order->order_no}'.");
             AuditService::created($invoice, "Sales invoice '{$invoice->invoice_no}' generated from sales order '{$order->order_no}'.");
             AuditService::posted($invoice, "Sales invoice '{$invoice->invoice_no}' posted. Stock issued.");
 
+            $msg = (float) $invoice->due_amount > 0
+                ? "Sale completed on Due! Invoice '{$invoice->invoice_no}' generated (Due: ".Money::format((float) $invoice->due_amount).').'
+                : "Sale completed! Invoice '{$invoice->invoice_no}' generated and paid in full.";
+            if ($settledCollection !== null) {
+                $msg .= ' Previous due settled: '.Money::format((float) $settledCollection->amount).'.';
+            }
+
             return redirect()->route('sales-invoices.show', $invoice)
-                ->with('success', "Sale completed! Invoice '{$invoice->invoice_no}' generated and paid in full.");
+                ->with('success', $msg);
         }
 
         return redirect()->route('sales-orders.show', $order)
@@ -229,7 +266,7 @@ class SalesOrderController extends Controller
 
         return view('sales-orders.edit', [
             'order' => $salesOrder,
-            'customers' => Customer::query()->active()->orderBy('name')->get(),
+            'customers' => self::customersWithDueSummary(),
             'branchLocation' => $salesOrder->location,
             'branchName' => self::branchName($salesOrder->location),
             'rows' => $this->oldItems($salesOrder, (int) $salesOrder->location_id),
@@ -266,10 +303,11 @@ class SalesOrderController extends Controller
                 'order_date' => $validated['order_date'],
                 'customer_id' => $customer->id,
                 'tax_rate' => (float) ($validated['tax_rate'] ?? 0),
+                'cart_discount' => (float) ($validated['cart_discount'] ?? 0),
                 'note' => $validated['note'] ?? null,
             ]);
 
-            $this->recalculate($salesOrder, (float) ($validated['tax_rate'] ?? 0));
+            $this->recalculate($salesOrder, (float) ($validated['tax_rate'] ?? 0), (float) ($validated['cart_discount'] ?? 0));
         });
 
         AuditService::updated($salesOrder, $original, "Sales order '{$salesOrder->order_no}' updated.");
@@ -320,30 +358,60 @@ class SalesOrderController extends Controller
         $original = $salesOrder->getOriginal();
 
         try {
-            [$order, $invoice] = DB::transaction(function () use ($salesOrder, $validated, $request) {
+            [$order, $invoice, $settledCollection] = DB::transaction(function () use ($salesOrder, $validated, $request) {
+                $previousDuePaid = max(0.0, round((float) ($validated['previous_due_paid'] ?? 0), 2));
+                $totalReceived = max(0.0, round((float) ($validated['amount_received'] ?? 0), 2));
+                $settledCollection = null;
+
+                if ($previousDuePaid > 0 && $salesOrder->customer !== null && $salesOrder->location_id !== null) {
+                    $settledCollection = self::settlePreviousCustomerDue(
+                        $salesOrder->customer,
+                        (int) $salesOrder->location_id,
+                        $salesOrder->branch_id !== null ? (int) $salesOrder->branch_id : null,
+                        min($previousDuePaid, $totalReceived),
+                        $validated['payment_method'],
+                        $salesOrder->order_no,
+                        $request->user()?->id
+                    );
+                }
+
+                $settledAmount = $settledCollection !== null ? (float) $settledCollection->amount : 0.0;
+                $newOrderPaid = max(0.0, round($totalReceived - $settledAmount, 2));
+
                 $invoice = SalesInvoiceService::generateFromOrder(
                     $salesOrder,
                     $request->user()?->id,
-                    $validated['payment_method']
+                    $validated['payment_method'],
+                    $newOrderPaid
                 );
 
                 $salesOrder->update([
                     'payment_method' => $validated['payment_method'],
-                    'paid_at' => now(),
+                    'paid_at' => (float) $invoice->due_amount <= 0.0 ? now() : null,
                 ]);
 
-                return [$salesOrder, $invoice];
+                return [$salesOrder, $invoice, $settledCollection];
             });
         } catch (InsufficientStockException|DayClosedException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
+        if ($settledCollection !== null) {
+            AuditService::created($settledCollection, "Collection '{$settledCollection->collection_no}' settled previous due with order '{$order->order_no}'.");
+        }
         AuditService::updated($order, $original, "Payment confirmed for sales order '{$order->order_no}'.");
         AuditService::created($invoice, "Sales invoice '{$invoice->invoice_no}' generated from sales order '{$order->order_no}'.");
         AuditService::posted($invoice, "Sales invoice '{$invoice->invoice_no}' posted. Stock issued.");
 
+        $msg = (float) $invoice->due_amount > 0
+            ? "Order confirmed on Due. Invoice '{$invoice->invoice_no}' generated (Due: ".Money::format((float) $invoice->due_amount).').'
+            : "Payment confirmed. Invoice '{$invoice->invoice_no}' generated — paid in full.";
+        if ($settledCollection !== null) {
+            $msg .= ' Previous due settled: '.Money::format((float) $settledCollection->amount).'.';
+        }
+
         return redirect()->route('sales-orders.show', $order)
-            ->with('success', "Payment confirmed. Invoice '{$invoice->invoice_no}' generated — paid in full.");
+            ->with('success', $msg);
     }
 
     /**
@@ -407,6 +475,123 @@ class SalesOrderController extends Controller
         return response()->json([
             'success' => true,
             'units' => self::resolveUnitsPayloadForLocation($location, $term, $unitIds, $limit),
+        ]);
+    }
+
+    /**
+     * Resolve an exact scanned/typed IMEI to a single in-stock device and its
+     * sellable unit at the active branch so scanning auto-adds and counts it.
+     */
+    public function lookupImei(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', SalesOrder::class);
+
+        $validated = $request->validate([
+            'imei' => ['required', 'string', 'max:30'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
+        ]);
+
+        $location = $this->branchLocation($request);
+        if ($location === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Select a selling branch first.',
+            ], 422);
+        }
+
+        $imei = ProductUnit::normalizeImei($validated['imei']);
+        if ($imei === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Enter or scan a valid IMEI.',
+            ], 422);
+        }
+
+        $productUnit = ProductUnit::query()
+            ->with([
+                'product.brand',
+                'product.category',
+                'product.stockRow',
+                'location:id,name',
+            ])
+            ->whereImei($imei)
+            ->first();
+
+        if ($productUnit === null) {
+            return response()->json([
+                'success' => false,
+                'message' => "No device found for IMEI {$imei}.",
+            ], 404);
+        }
+
+        $product = $productUnit->product;
+        $stockRow = $product?->stockRow;
+
+        if ($product === null || ! $product->isActive() || $stockRow === null) {
+            return response()->json([
+                'success' => false,
+                'message' => "The product for IMEI {$imei} is inactive or unavailable for sale.",
+            ], 422);
+        }
+
+        if ($productUnit->status === ProductUnitStatus::Sold) {
+            return response()->json([
+                'success' => false,
+                'message' => "IMEI {$imei} has already been sold.",
+            ], 422);
+        }
+
+        if ($productUnit->status === ProductUnitStatus::InTransit) {
+            return response()->json([
+                'success' => false,
+                'message' => "IMEI {$imei} is currently in transit.",
+            ], 422);
+        }
+
+        if (! StockTransferService::isInStockAt($productUnit, $location->id)) {
+            $currentLoc = $productUnit->location?->name;
+            $hint = $currentLoc ? " (currently at {$currentLoc})" : '';
+
+            return response()->json([
+                'success' => false,
+                'message' => "IMEI {$imei} is not in stock at {$location->name}{$hint}.",
+            ], 422);
+        }
+
+        $inOpenTransfer = $productUnit->transferItems()
+            ->whereHas('transfer', static fn (Builder $q) => $q->whereIn('status', [
+                StockTransferStatus::Draft->value,
+                StockTransferStatus::InTransit->value,
+            ]))
+            ->exists();
+
+        if ($inOpenTransfer) {
+            return response()->json([
+                'success' => false,
+                'message' => "IMEI {$imei} is reserved in an open stock transfer.",
+            ], 422);
+        }
+
+        $stockQty = self::resolveLocationStock($stockRow, $location->id);
+        if ($stockQty <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => "No saleable stock remaining for {$stockRow->displayName()} at {$location->name}.",
+            ], 422);
+        }
+
+        $stockRow->setRelation('product', $product);
+        $imeisByProduct = self::availableImeisByProduct(collect([$stockRow]), $location->id);
+
+        return response()->json([
+            'success' => true,
+            'product_unit' => [
+                'id' => (int) $productUnit->id,
+                'imei_1' => $productUnit->imei_1,
+                'imei_2' => $productUnit->imei_2,
+                'label' => self::formatImeiLabel($productUnit->imei_1, $productUnit->imei_2),
+            ],
+            'unit' => self::unitPayload(collect([$stockRow]), [$stockRow->id => $stockQty], $imeisByProduct)[0],
         ]);
     }
 
@@ -509,11 +694,23 @@ class SalesOrderController extends Controller
     }
 
     /**
-     * Batch-load available (InStock, not reserved in open transfers) IMEI codes
+     * Format a single or dual IMEI label for display.
+     */
+    private static function formatImeiLabel(?string $imei1, ?string $imei2): string
+    {
+        if (filled($imei1) && filled($imei2)) {
+            return $imei1.' / '.$imei2;
+        }
+
+        return (string) ($imei1 ?: $imei2);
+    }
+
+    /**
+     * Batch-load available (InStock, not reserved in open transfers) IMEI units
      * per product at the given location.
      *
      * @param  Collection<int, Unit>  $units
-     * @return array<int, list<string>>
+     * @return array<int, list<array{id: int, imei_1: ?string, imei_2: ?string, label: string}>>
      */
     private static function availableImeisByProduct($units, int $locationId): array
     {
@@ -534,15 +731,18 @@ class SalesOrderController extends Controller
                 StockTransferStatus::InTransit->value,
             ]))
             ->orderBy('id')
-            ->get(['product_id', 'imei_1', 'imei_2']);
+            ->get(['id', 'product_id', 'imei_1', 'imei_2']);
 
         $grouped = [];
         foreach ($productUnits as $pu) {
-            $label = filled($pu->imei_1) && filled($pu->imei_2)
-                ? $pu->imei_1.' / '.$pu->imei_2
-                : (string) ($pu->imei_1 ?: $pu->imei_2);
+            $label = self::formatImeiLabel($pu->imei_1, $pu->imei_2);
             if ($label !== '') {
-                $grouped[(int) $pu->product_id][] = $label;
+                $grouped[(int) $pu->product_id][] = [
+                    'id' => (int) $pu->id,
+                    'imei_1' => $pu->imei_1,
+                    'imei_2' => $pu->imei_2,
+                    'label' => $label,
+                ];
             }
         }
 
@@ -554,7 +754,7 @@ class SalesOrderController extends Controller
      *
      * @param  Collection<int, Unit>  $units
      * @param  array<int, int|float>  $quantities
-     * @param  array<int, list<string>>  $imeisByProduct
+     * @param  array<int, list<array{id: int, imei_1: ?string, imei_2: ?string, label: string}>>  $imeisByProduct
      * @return array<int, array<string, mixed>>
      */
     private static function unitPayload($units, array $quantities, array $imeisByProduct = []): array
@@ -562,6 +762,7 @@ class SalesOrderController extends Controller
         return $units->map(function (Unit $unit) use ($quantities, $imeisByProduct): array {
             $product = $unit->product;
             $productId = (int) ($product?->id ?? 0);
+            $productUnits = $imeisByProduct[$productId] ?? [];
 
             return [
                 'id' => (int) $unit->id,
@@ -577,7 +778,8 @@ class SalesOrderController extends Controller
                 'sale_price' => (float) ($product?->sale_price ?? 0),
                 'purchase_price' => (float) ($product?->purchase_price ?? 0),
                 'barcode' => $product?->barcode,
-                'imeis' => $imeisByProduct[$productId] ?? [],
+                'imeis' => array_column($productUnits, 'label'),
+                'product_units' => $productUnits,
             ];
         })->values()->all();
     }
@@ -818,8 +1020,11 @@ class SalesOrderController extends Controller
             $unitPrice = round((float) $item['unit_price'], 2);
             $discount = round((float) ($item['discount'] ?? 0), 2);
 
+            $productUnitIds = array_values(array_unique(array_filter(array_map('intval', (array) ($item['product_unit_ids'] ?? [])))));
+
             $order->items()->create([
                 'unit_id' => (int) $item['unit_id'],
+                'product_unit_ids' => $productUnitIds !== [] ? $productUnitIds : null,
                 'quantity' => $quantity,
                 'unit_price' => $unitPrice,
                 'discount' => $discount,
@@ -831,20 +1036,23 @@ class SalesOrderController extends Controller
     /**
      * Recompute the order totals from its stored line items.
      */
-    private function recalculate(SalesOrder $order, float $taxRate): void
+    private function recalculate(SalesOrder $order, float $taxRate, ?float $cartDiscount = null): void
     {
         $order->load('items');
 
-        $discount = round((float) $order->items->sum('discount'), 2);
+        $itemDiscount = round((float) $order->items->sum('discount'), 2);
         $subtotal = round((float) $order->items->sum('subtotal'), 2);
-        $taxAmount = round($subtotal * $taxRate / 100, 2);
+        $cart = min($subtotal, max(0.0, round($cartDiscount ?? (float) ($order->cart_discount ?? 0), 2)));
+        $taxableBase = max(0.0, round($subtotal - $cart, 2));
+        $taxAmount = round($taxableBase * $taxRate / 100, 2);
 
         $order->update([
             'subtotal' => $subtotal,
-            'discount_amount' => $discount,
+            'discount_amount' => round($itemDiscount + $cart, 2),
+            'cart_discount' => $cart,
             'tax_rate' => $taxRate,
             'tax_amount' => $taxAmount,
-            'grand_total' => round($subtotal + $taxAmount, 2),
+            'grand_total' => round($taxableBase + $taxAmount, 2),
         ]);
     }
 
@@ -861,6 +1069,7 @@ class SalesOrderController extends Controller
         if (is_array($items) && $items !== []) {
             return array_values(array_map(function (array $row) use ($locationId) {
                 $unit = Unit::query()->find((int) ($row['unit_id'] ?? 0));
+                $productUnitIds = array_values(array_unique(array_filter(array_map('intval', (array) ($row['product_unit_ids'] ?? [])))));
 
                 return [
                     'unit_id' => (int) ($row['unit_id'] ?? 0),
@@ -870,6 +1079,7 @@ class SalesOrderController extends Controller
                     'quantity' => (int) ($row['quantity'] ?? 1),
                     'unit_price' => (float) ($row['unit_price'] ?? 0),
                     'discount' => (float) ($row['discount'] ?? 0),
+                    'selected_units' => self::resolveSelectedUnitsPayload($productUnitIds),
                 ];
             }, $items));
         }
@@ -883,9 +1093,133 @@ class SalesOrderController extends Controller
                 'quantity' => (int) $item->quantity,
                 'unit_price' => (float) $item->unit_price,
                 'discount' => (float) $item->discount,
+                'selected_units' => self::resolveSelectedUnitsPayload((array) ($item->product_unit_ids ?? [])),
             ])->values()->all();
         }
 
         return [];
+    }
+
+    /**
+     * Hydrate selected ProductUnit chips for form re-population (old input / edit).
+     *
+     * @param  array<int, int>  $productUnitIds
+     * @return list<array{id: int, imei_1: ?string, imei_2: ?string, label: string}>
+     */
+    private static function resolveSelectedUnitsPayload(array $productUnitIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $productUnitIds))));
+        if ($ids === []) {
+            return [];
+        }
+
+        return ProductUnit::query()
+            ->whereIn('id', $ids)
+            ->orderBy('id')
+            ->get(['id', 'imei_1', 'imei_2'])
+            ->map(static fn (ProductUnit $pu): array => [
+                'id' => (int) $pu->id,
+                'imei_1' => $pu->imei_1,
+                'imei_2' => $pu->imei_2,
+                'label' => self::formatImeiLabel($pu->imei_1, $pu->imei_2),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Active customers with their current posted open-invoice due balance.
+     *
+     * @return Collection<int, Customer>
+     */
+    private static function customersWithDueSummary(): Collection
+    {
+        return Customer::query()
+            ->active()
+            ->withSum([
+                'salesInvoices as outstanding_due' => static fn (Builder $q) => $q
+                    ->where('status', SalesInvoiceStatus::Posted->value)
+                    ->where('due_amount', '>', 0),
+            ], 'due_amount')
+            ->withCount([
+                'salesInvoices as open_invoices_count' => static fn (Builder $q) => $q
+                    ->where('status', SalesInvoiceStatus::Posted->value)
+                    ->where('due_amount', '>', 0),
+            ])
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Allocate a customer's previous-due payment FIFO across their open posted
+     * invoices and record it as a CustomerCollection.
+     */
+    private static function settlePreviousCustomerDue(
+        Customer $customer,
+        int $locationId,
+        ?int $branchId,
+        float $amountToPay,
+        string $paymentMethod,
+        string $orderNo,
+        ?int $userId
+    ): ?CustomerCollection {
+        if ($amountToPay <= 0) {
+            return null;
+        }
+
+        $openInvoices = SalesInvoice::query()
+            ->where('customer_id', $customer->id)
+            ->where('status', SalesInvoiceStatus::Posted->value)
+            ->where('due_amount', '>', 0)
+            ->orderBy('invoice_date')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $remaining = round($amountToPay, 2);
+        $allocations = [];
+
+        foreach ($openInvoices as $openInvoice) {
+            if ($remaining <= 0) {
+                break;
+            }
+            $due = round((float) $openInvoice->due_amount, 2);
+            if ($due <= 0) {
+                continue;
+            }
+            $apply = min($due, $remaining);
+            $allocations[] = [
+                'sales_invoice_id' => $openInvoice->id,
+                'amount' => $apply,
+            ];
+            $remaining = round($remaining - $apply, 2);
+        }
+
+        if ($allocations === []) {
+            return null;
+        }
+
+        $appliedTotal = round(array_sum(array_column($allocations, 'amount')), 2);
+        $collectionMethod = $paymentMethod === PaymentMethod::Due->value ? PaymentMethod::Cash->value : $paymentMethod;
+
+        $collection = CustomerCollection::create([
+            'customer_id' => $customer->id,
+            'collection_source' => 'office',
+            'collection_date' => now(),
+            'amount' => $appliedTotal,
+            'method' => $collectionMethod,
+            'note' => "Settled together with Sales Order {$orderNo}",
+            'location_id' => $locationId,
+            'branch_id' => $branchId,
+            'created_by' => $userId,
+        ]);
+
+        foreach ($allocations as $row) {
+            $collection->allocations()->create($row);
+        }
+
+        CustomerCollectionService::applyAllocations($collection);
+
+        return $collection;
     }
 }

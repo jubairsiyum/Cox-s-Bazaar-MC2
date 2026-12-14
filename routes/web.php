@@ -18,6 +18,7 @@ use App\Http\Controllers\BranchStockRequestController;
 use App\Http\Controllers\BranchTargetController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
+use App\Http\Controllers\CustomerCollectionController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DayClosingController;
@@ -714,6 +715,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('sales-orders.search-units')
         ->middleware('permission:sales-orders.manage|sales-invoices.manage');
 
+    Route::get('sales-orders/lookup-imei', [$salesOrderController, 'lookupImei'])
+        ->name('sales-orders.lookup-imei')
+        ->middleware('permission:sales-orders.manage|sales-invoices.manage');
+
     Route::get('sales-orders/available-products', [$salesOrderController, 'availableProducts'])
         ->name('sales-orders.available-products')
         ->middleware('permission:sales-orders.manage|sales-invoices.manage');
@@ -786,12 +791,22 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     /*
-    | Collections — every distributor (sales) invoice in one list, generated
-    | from a sales order or rung up on the POS alike. The customer-collections
-    | payment screens are retired "for now" and all of their routes are gone.
+    | Collections — every distributor (sales) invoice in one list, plus
+    | Customer Collections for settling Due invoices later.
     */
     Route::middleware('permission:sales-invoices.view|sales-invoices.manage|customer-collections.manage')->group(function () use ($salesInvoiceController) {
         Route::get('collections', [$salesInvoiceController, 'distributorIndex'])->name('collections.index');
+    });
+
+    Route::middleware('permission:customer-collections.manage|sales-invoices.manage')->group(function () {
+        $customerCollectionController = CustomerCollectionController::class;
+        Route::get('customer-collections', [$customerCollectionController, 'index'])->name('customer-collections.index');
+        Route::get('customer-collections/create', [$customerCollectionController, 'create'])->name('customer-collections.create');
+        Route::get('customer-collections/customer-invoices', [$customerCollectionController, 'customerInvoices'])->name('customer-collections.customer-invoices');
+        Route::post('customer-collections', [$customerCollectionController, 'store'])->name('customer-collections.store');
+        Route::get('customer-collections/{customerCollection}', [$customerCollectionController, 'show'])->name('customer-collections.show');
+        Route::get('customer-collections/{customerCollection}/receipt', [$customerCollectionController, 'receipt'])->name('customer-collections.receipt');
+        Route::delete('customer-collections/{customerCollection}', [$customerCollectionController, 'destroy'])->name('customer-collections.destroy');
     });
 
     /*
