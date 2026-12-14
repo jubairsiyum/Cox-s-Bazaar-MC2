@@ -280,7 +280,7 @@
 
         {{-- Interactive Command Toolbar --}}
         <div class="px-5 sm:px-6 py-4 border-b border-line bg-canvas/40">
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+            <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5">
                 {{-- Left: Per Page + Search --}}
                 <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
                     <form method="GET" action="{{ route('stock-transfers.index') }}" class="flex items-center gap-2 shrink-0">
@@ -301,7 +301,7 @@
                         </label>
                     </form>
 
-                    <form method="GET" action="{{ route('stock-transfers.index') }}" class="relative flex-1 max-w-md">
+                    <form method="GET" action="{{ route('stock-transfers.index') }}" class="relative flex-1 min-w-[200px] max-w-md">
                         @if(request('per_page'))<input type="hidden" name="per_page" value="{{ request('per_page') }}">@endif
                         @if(request('branch'))<input type="hidden" name="branch" value="{{ request('branch') }}">@endif
                         @if(request('sort'))<input type="hidden" name="sort" value="{{ request('sort') }}">@endif

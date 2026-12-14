@@ -567,7 +567,7 @@
                                             @endif
                                         </div>
                                         @if($location->note)
-                                            <span class="block text-xs text-muted max-w-xs truncate">{{ $location->note }}</span>
+                                            <span class="block text-xs text-muted max-w-[180px] 2xl:max-w-xs truncate" title="{{ $location->note }}">{{ $location->note }}</span>
                                         @endif
                                     </div>
                                 </div>
@@ -589,11 +589,11 @@
                             <td class="py-4 px-5 text-start">
                                 <x-status-badge :status="$location->status" />
                             </td>
-                            <td class="py-4 px-5 text-start text-sm text-muted max-w-xs truncate">{{ $location->address ?: '—' }}</td>
-                            <td class="py-4 px-5 text-start text-sm text-muted tabular-nums whitespace-nowrap">{{ $location->phone ?: '—' }}</td>
+                            <td class="py-3.5 px-3 2xl:px-5 text-start text-sm text-muted max-w-[150px] xl:max-w-[180px] 2xl:max-w-xs truncate" title="{{ $location->address }}">{{ $location->address ?: '—' }}</td>
+                            <td class="py-3.5 px-3 2xl:px-5 text-start text-sm text-muted tabular-nums whitespace-nowrap">{{ $location->phone ?: '—' }}</td>
                             @can('branches.manage')
                                 <td class="py-4 px-5 text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center justify-end gap-2">
+                                    <x-table.action-menu :label="'Actions for ' . $location->name">
                                         @if(auth()->user()?->isSuperAdmin())
                                             <a href="{{ route('stock-transfers.create', ['to_location_id' => $location->id]) }}"
                                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3 py-1.5 text-xs font-semibold text-on-brand shadow-2xs hover:bg-brand-600 transition-colors">
@@ -616,7 +616,7 @@
                                                 <span>Delete</span>
                                             </button>
                                         @endcan
-                                    </div>
+                                    </x-table.action-menu>
                                 </td>
                             @endcan
                         </tr>

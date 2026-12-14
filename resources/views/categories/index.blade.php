@@ -493,7 +493,7 @@
                             {{-- Actions --}}
                             @can('categories.manage')
                                 <td x-show="columns.action" data-col="action" class="py-4 px-5 text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center justify-end gap-2">
+                                    <x-table.action-menu :label="'Actions for ' . $category->name">
                                         @can('update', $category)
                                             <a href="{{ route('categories.edit', $category) }}"
                                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors"
@@ -512,7 +512,7 @@
                                                 <span>Delete</span>
                                             </button>
                                         @endcan
-                                    </div>
+                                    </x-table.action-menu>
                                 </td>
                             @endcan
                         </tr>

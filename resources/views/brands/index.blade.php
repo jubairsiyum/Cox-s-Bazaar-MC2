@@ -765,7 +765,7 @@
                             {{-- Actions Column (View Products + Update ONLY — Delete intentionally disabled) --}}
                             @can('brands.manage')
                                 <td class="py-4 px-5 text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center justify-end gap-2">
+                                    <x-table.action-menu :label="'Actions for ' . $brand->name">
                                         <a href="{{ route('products.index', ['brand_id' => $brand->id]) }}"
                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-muted shadow-2xs hover:border-brand-500/40 hover:text-brand-500 hover:bg-soft transition-colors"
                                            title="View {{ $brand->name }} products">
@@ -782,7 +782,7 @@
                                                 <span>Update</span>
                                             </button>
                                         @endcan
-                                    </div>
+                                    </x-table.action-menu>
                                 </td>
                             @endcan
                         </tr>

@@ -498,7 +498,7 @@
 
                             {{-- Actions --}}
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for ' . $unit->displayName()">
                                     @can('update', $unit)
                                         <button type="button"
                                                 @click="openEdit(@js(['id' => $unit->id, 'productName' => $unit->product?->name ?? '', 'storage' => $unit->product?->storage ?? '', 'color' => $unit->product?->color ?? '', 'quantity' => (string) ((int) $unit->quantity), 'unit' => $unit->unit, 'note' => $unit->note]))"
@@ -518,7 +518,7 @@
                                             <span>Delete</span>
                                         </button>
                                     @endcan
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty

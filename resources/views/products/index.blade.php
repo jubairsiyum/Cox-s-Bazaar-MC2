@@ -288,7 +288,7 @@
 
         {{-- Interactive Command Toolbar --}}
         <div class="px-5 sm:px-6 py-4 border-b border-line bg-canvas/40">
-            <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5">
+            <div class="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-3.5">
                 {{-- Left: Per Page + Search --}}
                 <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
                     <form method="GET" action="{{ route('products.index') }}" class="flex items-center gap-2 shrink-0">
@@ -310,7 +310,7 @@
                     </form>
 
                     {{-- Search Form --}}
-                    <form method="GET" action="{{ route('products.index') }}" class="relative flex-1 max-w-md">
+                    <form method="GET" action="{{ route('products.index') }}" class="relative flex-1 min-w-[200px] max-w-md">
                         @if(request('per_page'))<input type="hidden" name="per_page" value="{{ request('per_page') }}">@endif
                         @if(request('status'))<input type="hidden" name="status" value="{{ request('status') }}">@endif
                         @if(request('brand_id'))<input type="hidden" name="brand_id" value="{{ request('brand_id') }}">@endif
@@ -472,7 +472,7 @@
                             </td>
 
                             {{-- Product + Photo / Brand Logo + Category + Variant --}}
-                            <td x-show="columns.product" class="py-4 px-5 text-start">
+                            <td x-show="columns.product" class="py-4 px-5 text-start min-w-[200px]">
                                 <div class="flex items-center gap-3">
                                     @if($product->photo)
                                         <x-thumbnail :src="$product->photo_url" :alt="$product->name . ' photo'" :label="$product->name" size="size-9 rounded-lg" class="group-hover:scale-105 transition-transform" />
@@ -485,7 +485,7 @@
                                     @endif
                                     <div class="min-w-0">
                                         <div class="flex items-center gap-1.5 flex-wrap">
-                                            <a href="{{ route('products.show', $product) }}" class="text-sm font-semibold text-ink group-hover:text-brand-500 hover:text-brand-500 transition-colors">
+                                            <a href="{{ route('products.show', $product) }}" class="text-[15px] sm:text-base font-bold text-ink leading-snug group-hover:text-brand-500 hover:text-brand-500 transition-colors">
                                                 {{ $product->name }}
                                             </a>
                                             @if($product->storage)
@@ -503,10 +503,14 @@
                                             {{ $product->brand?->name ?? 'Unbranded' }} · {{ $product->category?->name ?? 'Uncategorized' }}
                                         </div>
                                         @if($catalogScopeIds === null)
-                                            <div class="mt-1.5">
-                                                <span class="inline-flex items-center gap-1 rounded-md bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-500 ring-1 ring-brand-500/20">
-                                                    <x-icon name="warehouse" class="size-3" />
-                                                    {{ $product->location?->name ?? (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME) }}
+                                            @php
+                                                $productWarehouseName = $product->location?->name ?? (\App\Models\Location::mainWarehouse()?->name ?? \App\Models\Location::MAIN_WAREHOUSE_NAME);
+                                            @endphp
+                                            <div class="mt-1">
+                                                <span class="inline-flex items-center gap-1 rounded-md bg-soft/80 px-1.5 py-0.5 text-[10px] font-medium text-muted border border-line/80 max-w-[215px]"
+                                                      title="{{ $productWarehouseName }}">
+                                                    <x-icon name="warehouse" class="size-2.5 shrink-0 text-brand-500" />
+                                                    <span class="truncate">{{ $productWarehouseName }}</span>
                                                 </span>
                                             </div>
                                         @endif
@@ -573,7 +577,7 @@
 
                             {{-- Actions --}}
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for ' . $product->name">
                                     @if($canRequestStock && $stockRow)
                                         <a href="{{ route('stock-transfers.requests.create', ['product' => $product->id]) }}"
                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-semibold text-brand-500 hover:bg-brand-500 hover:text-on-brand transition-colors"
@@ -599,7 +603,7 @@
                                             <span>Delete</span>
                                         </button>
                                     @endcan
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty

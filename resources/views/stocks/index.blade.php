@@ -489,7 +489,7 @@
 
                             {{-- Actions --}}
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for ' . $stockLevel->displayName()">
                                     @can('create', App\Models\StockAdjustment::class)
                                         <a href="{{ route('stock-adjustments.create', ['unit_id' => $stockLevel->id]) }}"
                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
@@ -503,7 +503,7 @@
                                         <x-svg.time class="size-3.5" />
                                         <span>Ledger</span>
                                     </button>
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty
