@@ -134,6 +134,7 @@
 @layer base {
     html {
         scrollbar-gutter: stable;
+        overflow-x: clip;
     }
     [x-cloak] {
         display: none !important;
@@ -151,6 +152,7 @@
     }
     body {
         @apply relative font-normal font-outfit z-1 bg-canvas text-ink;
+        overflow-x: clip;
     }
 }
 
@@ -265,11 +267,23 @@
 @layer base {
     @media (min-width: 1024px) {
         html:not([data-sidebar="collapsed"]) .erp-sidebar-slot {
-            width: 16rem;
+            width: 14.5rem;
         }
         html[data-sidebar="collapsed"] .erp-sidebar-slot {
             width: 5rem;
         }
+    }
+    @media (min-width: 1280px) {
+        html:not([data-sidebar="collapsed"]) .erp-sidebar-slot {
+            width: 15rem;
+        }
+    }
+    @media (min-width: 1536px) {
+        html:not([data-sidebar="collapsed"]) .erp-sidebar-slot {
+            width: 16rem;
+        }
+    }
+    @media (min-width: 1024px) {
         html[data-sidebar="collapsed"] .erp-sidebar-panel:not(:hover) {
             width: 5rem;
             padding-inline: 0.75rem;
@@ -1632,6 +1646,7 @@ pre[class*="language-"].line-numbers {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 12px;
     }
     .card-title {
@@ -1808,7 +1823,9 @@ pre[class*="language-"].line-numbers {
 
     /* Tables */
     .table-wrap {
+        max-width: 100%;
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
         border-radius: 18px;
         border: 1px solid var(--line);
         background: var(--surface);
@@ -1962,6 +1979,8 @@ pre[class*="language-"].line-numbers {
         padding: 20px 24px;
         box-shadow: var(--shadow-card);
         color: var(--ink);
+        min-width: 0;
+        overflow-wrap: break-word;
     }
     .stat-card-label {
         font-size: 0.75rem;
@@ -2077,17 +2096,17 @@ pre[class*="language-"].line-numbers {
     }
     .grid-2 {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px;
     }
     .grid-3 {
         display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 16px;
     }
     .grid-4 {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 16px;
     }
 
@@ -2364,12 +2383,110 @@ pre[class*="language-"].line-numbers {
     }
 }
 
+@media (max-width: 1535px) {
+    /* Allow multi-button action bars & filter groups to wrap cleanly on laptops/tablets */
+    .flex.flex-wrap.shrink-0 {
+        flex-shrink: 1;
+        min-width: 0;
+    }
+}
+
+@media (max-width: 1439px) {
+    table.data-table {
+        font-size: 0.8125rem;
+    }
+    table.data-table thead th {
+        padding: 10px 12px;
+    }
+    table.data-table tbody td {
+        padding: 10px 12px;
+    }
+    table.data-table tfoot td {
+        padding: 10px 12px;
+    }
+    .stat-card {
+        padding: 16px 18px;
+    }
+    .card-header {
+        padding: 14px 18px;
+    }
+    .card-body {
+        padding: 18px;
+    }
+}
+
+@media (max-width: 1279px) {
+    .grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 1023px) {
+    .grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 768px) {
     .grid-2,
     .grid-3,
     .grid-4 {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
+}
+
+/* Keep per-page selects & compact dropdowns readable across all screen sizes */
+select[name="per_page"] {
+    min-width: 4.5rem;
+}
+
+/* Prevent page-header CTA buttons from stretching full-width on mobile/tablet; keep natural width & right-aligned */
+@media (max-width: 1023px) {
+    main .flex.flex-col[class*="flex-row"] > a.btn-scale:not(.w-full),
+    main .flex.flex-col[class*="flex-row"] > button.btn-scale:not(.w-full),
+    main .flex.flex-col[class*="flex-row"] > a.inline-flex:not(.w-full),
+    main .flex.flex-col[class*="flex-row"] > button.inline-flex:not(.w-full) {
+        align-self: flex-end;
+        width: auto;
+    }
+    main .flex.flex-col[class*="flex-row"][class*="justify-between"] > div.flex.items-center:last-child:not(.justify-between) {
+        justify-content: flex-end;
+    }
+}
+
+/* Responsive 3-dot table row action popover (<x-table.action-menu>) */
+.erp-action-popover > a,
+.erp-action-popover > button,
+.erp-action-popover > form > button,
+.erp-action-popover > div > a,
+.erp-action-popover > div > button {
+    display: flex !important;
+    width: 100% !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 0.5rem !important;
+    padding: 0.5rem 0.75rem !important;
+    border-radius: 0.75rem !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 0.75rem !important;
+    font-weight: 600 !important;
+    line-height: 1.25 !important;
+    text-align: left !important;
+    white-space: nowrap !important;
+}
+.erp-action-popover > form {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+}
+.erp-action-popover > a:hover,
+.erp-action-popover > button:hover,
+.erp-action-popover > form > button:hover,
+.erp-action-popover > div > a:hover,
+.erp-action-popover > div > button:hover {
+    background: var(--soft) !important;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -2403,6 +2520,8 @@ select option:checked {
 .ts-wrap {
     position: relative;
     vertical-align: middle;
+    max-width: 100%;
+    min-width: 0;
 }
 .ts-wrap.ts-full {
     display: block;

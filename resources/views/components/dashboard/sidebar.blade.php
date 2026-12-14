@@ -288,8 +288,8 @@ foreach ($menuGroups as $gIdx => $g) {
 @endphp
 
 <div
-  class="erp-sidebar-slot contents lg:block lg:sticky lg:top-5 lg:z-40 lg:h-[calc(100vh-2.5rem)] lg:max-h-[calc(100vh-2.5rem)] lg:shrink-0 lg:self-start lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)]"
-  :class="$store.sidebar.isExpanded ? 'lg:w-64' : 'lg:w-20'">
+  class="erp-sidebar-slot contents lg:block lg:sticky lg:top-4 2xl:top-5 lg:z-40 lg:h-[calc(100vh-2rem)] 2xl:h-[calc(100vh-2.5rem)] lg:max-h-[calc(100vh-2rem)] 2xl:max-h-[calc(100vh-2.5rem)] lg:shrink-0 lg:self-start lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)]"
+  :class="$store.sidebar.isExpanded ? 'lg:w-[14.5rem] xl:w-60 2xl:w-64' : 'lg:w-20'">
 
   {{-- Mobile backdrop --}}
   <div x-show="typeof sidebar !== 'undefined' ? sidebar : $store.sidebar.isMobileOpen"
@@ -302,11 +302,11 @@ foreach ($menuGroups as $gIdx => $g) {
     id="erp-sidebar-aside"
     @mouseenter="$store.sidebar.setHovered(true)"
     @mouseleave="$store.sidebar.setHovered(false)"
-    class="{{ $isDashboard ? 'enter mv-left ' : '' }}erp-sidebar-panel fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 -translate-x-full flex-col rounded-r-3xl bg-surface p-5 shadow-card transition-[transform,width,padding,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:absolute lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 lg:h-full lg:translate-x-0 lg:rounded-3xl overflow-hidden"
+    class="{{ $isDashboard ? 'enter mv-left ' : '' }}erp-sidebar-panel fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 -translate-x-full flex-col rounded-r-3xl bg-surface p-4 2xl:p-5 shadow-card transition-[transform,width,padding,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:absolute lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 lg:h-full lg:translate-x-0 lg:rounded-3xl overflow-hidden"
     @if($isDashboard) style="--i:1" @endif
     :class="[
       (typeof sidebar !== 'undefined' ? sidebar : $store.sidebar.isMobileOpen) ? 'translate-x-0' : '',
-      ($store.sidebar.isExpanded || $store.sidebar.isHovered) ? 'lg:w-64 lg:p-5' : 'lg:w-20 lg:px-3 lg:py-5',
+      ($store.sidebar.isExpanded || $store.sidebar.isHovered) ? 'lg:w-[14.5rem] xl:w-60 2xl:w-64 lg:p-3.5 xl:p-4 2xl:p-5' : 'lg:w-20 lg:px-3 lg:py-5',
       (!$store.sidebar.isExpanded && $store.sidebar.isHovered) ? 'lg:shadow-2xl lg:ring-1 lg:ring-line/80' : ''
     ]"
     x-data="{

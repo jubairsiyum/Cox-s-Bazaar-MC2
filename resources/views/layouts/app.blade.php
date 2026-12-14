@@ -62,7 +62,7 @@
     $isDashboard = request()->routeIs('dashboard') || request()->is('dashboard') || $currentPath === 'dashboard' || $currentPath === '';
 @endphp
 
-<body class="min-h-screen bg-canvas font-sans text-ink antialiased p-3 sm:p-4 lg:p-5 selection:bg-brand-500/20 selection:text-brand-600">
+<body class="min-h-screen bg-canvas font-sans text-ink antialiased p-2.5 sm:p-3.5 lg:p-4 2xl:p-5 selection:bg-brand-500/20 selection:text-brand-600">
     {{-- Instant navigation top progress indicator (accessible, bfcache-safe) --}}
     <div id="nav-progress" aria-hidden="true"></div>
     {{-- Global page loader (initial load, navigation & form submissions) --}}
@@ -113,10 +113,10 @@
       })();
     </script>
 
-    <div class="{{ $isDashboard ? 'enter mv-shell ' : '' }}flex min-h-[calc(100vh-2.5rem)] w-full gap-5 items-start" x-data="{ sidebar: false }">
+    <div class="{{ $isDashboard ? 'enter mv-shell ' : '' }}flex min-h-[calc(100vh-2rem)] w-full gap-3.5 lg:gap-4 2xl:gap-5 items-start" x-data="{ sidebar: false }">
         <x-dashboard.sidebar />
 
-        <div class="flex-1 min-w-0 flex flex-col gap-5">
+        <div class="flex-1 min-w-0 flex flex-col gap-4 2xl:gap-5">
             <!-- App topbar -->
             <x-dashboard.topbar />
 

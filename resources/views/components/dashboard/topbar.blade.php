@@ -6,7 +6,7 @@
   $isDashboard = request()->routeIs('dashboard') || request()->is('dashboard') || $currentPath === 'dashboard' || $currentPath === '';
 @endphp
 
-<header {{ $attributes->merge(['class' => ($isDashboard ? 'enter mv-down ' : '') . 'flex items-center gap-3']) }} @if($isDashboard) style="--i:2" @endif>
+<header {{ $attributes->merge(['class' => ($isDashboard ? 'enter mv-down ' : '') . 'flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3']) }} @if($isDashboard) style="--i:2" @endif>
   {{-- Mobile sidebar button --}}
   <button @click="typeof sidebar !== 'undefined' ? (sidebar = true) : $store.sidebar.toggleMobileOpen()"
           class="grid size-11 shrink-0 place-items-center rounded-full bg-surface text-muted shadow-card transition-[transform,background-color] duration-200 hover:text-ink active:scale-[0.97] lg:hidden cursor-pointer"
@@ -30,14 +30,14 @@
 
   @unless($hideGlobalSearch)
     {{-- Search pill --}}
-    <form method="GET" action="{{ route('products.index') }}" class="w-full max-w-xs">
-      <label class="flex h-11 w-full items-center gap-3 rounded-full bg-surface px-4 text-muted shadow-card transition-shadow focus-within:ring-2 focus-within:ring-brand-500/20 cursor-text">
+    <form method="GET" action="{{ route('products.index') }}" class="order-last w-full sm:order-none sm:w-full sm:max-w-xs min-w-0">
+      <label class="flex h-10 sm:h-11 w-full items-center gap-2.5 sm:gap-3 rounded-full bg-surface px-3.5 sm:px-4 text-muted shadow-card transition-shadow focus-within:ring-2 focus-within:ring-brand-500/20 cursor-text">
         <x-icon name="search" class="size-4.5 shrink-0 text-muted" />
         <input type="search"
                name="search"
                value="{{ request()->routeIs('products.index') ? request('search') : '' }}"
                placeholder="Search products, IMEIs... (Enter)"
-               class="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted">
+               class="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted">
       </label>
     </form>
   @endunless
