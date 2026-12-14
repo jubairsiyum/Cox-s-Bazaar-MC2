@@ -25,8 +25,8 @@
 
     {{-- Filters --}}
     <form method="GET" action="{{ route('collections.index') }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3.5 items-end">
-            <div class="xl:col-span-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3.5 items-end">
+            <div class="sm:col-span-2 2xl:col-span-2">
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Search</label>
                 <input type="text" name="search" value="{{ request('search') }}" placeholder="Invoice no, product, customer..."
                        class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">

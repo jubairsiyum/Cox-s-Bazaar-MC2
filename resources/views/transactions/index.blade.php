@@ -148,7 +148,7 @@
 
         {{-- Filter Toolbar --}}
         <div class="px-5 sm:px-6 py-4 border-b border-line bg-canvas/40">
-            <form method="GET" action="{{ route('transactions.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3 items-end">
+            <form method="GET" action="{{ route('transactions.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3 items-end">
                 <div class="relative sm:col-span-2">
                     <label class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Search</label>
                     <div class="relative flex items-center">
@@ -296,7 +296,7 @@
                                 <x-status-badge :status="$transaction->status->value" :label="$transaction->status->label()" />
                             </td>
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for entry ' . ($transaction->reference_no ?: '#' . $transaction->id)">
                                     @if($isTransfer)
                                         @if($transaction->status === \App\Enums\AccountEntryStatus::Pending)
                                             @can('approve', $transaction)
@@ -368,7 +368,7 @@
                                                 label="Delete" />
                                         @endcan
                                     @endif
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty

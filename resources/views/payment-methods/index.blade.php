@@ -150,7 +150,7 @@
                                 <x-status-badge :status="$method->status" />
                             </td>
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for ' . $method->name">
                                     @can('toggleStatus', $method)
                                         <form method="POST" action="{{ route('payment-methods.toggle-status', $method) }}" class="inline">
                                             @csrf
@@ -177,7 +177,7 @@
                                             confirm-text="Delete Method"
                                             label="Delete" />
                                     @endcan
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty

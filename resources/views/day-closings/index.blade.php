@@ -112,7 +112,7 @@
                          style="width: {{ $compliance['compliance_pct'] }}%"></div>
                 </div>
 
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                     <div class="rounded-2xl border border-line bg-canvas/40 px-4 py-3">
                         <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Closing Progress</span>
                         <p class="text-base sm:text-lg font-bold text-ink tabular-nums mt-0.5">
@@ -136,14 +136,14 @@
             </div>
 
             {{-- Branch Cards Grid --}}
-            <div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div class="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 @foreach($compliance['branches'] as $b)
                     <div x-show="branchFilter === 'all' || (branchFilter === 'closed' && {{ $b['is_closed'] ? 'true' : 'false' }}) || (branchFilter === 'pending' && {{ $b['is_closed'] ? 'false' : 'true' }})"
-                         class="flex flex-col justify-between rounded-2xl border p-4 transition-all hover:shadow-sm {{ $b['is_closed'] ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-warning/30 bg-warning/5' }}">
+                         class="flex flex-col justify-between rounded-2xl border p-4 transition-all hover:shadow-sm min-w-0 {{ $b['is_closed'] ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-warning/30 bg-warning/5' }}">
                         <div>
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-bold text-ink block truncate" title="{{ $b['name'] }}">{{ $b['name'] }}</span>
+                            <div class="flex flex-wrap items-start justify-between gap-1.5">
+                                <div class="min-w-0 flex-1">
+                                    <span class="text-sm font-bold text-ink block leading-snug" title="{{ $b['name'] }}">{{ $b['name'] }}</span>
                                     <div class="flex items-center gap-1.5 mt-1 flex-wrap">
                                         @if(!empty($b['code']))
                                             <span class="rounded-md bg-surface/80 border border-line px-1.5 py-0.5 text-[10px] font-bold text-muted uppercase tracking-wider">{{ $b['code'] }}</span>
@@ -282,7 +282,7 @@
             </div>
 
             {{-- 4 Branch KPI Stat Boxes --}}
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 {{-- 1. Today's Cash Sales --}}
                 <div class="rounded-2xl border border-line bg-canvas/40 p-4 space-y-1">
                     <span class="text-2xs font-semibold uppercase tracking-wider text-muted block">Today's Cash Sales</span>

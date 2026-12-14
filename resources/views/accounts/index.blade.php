@@ -259,7 +259,7 @@
                             </td>
                             @canany(['finance.manage', $isCash ? 'cash-accounts.manage' : 'bank-accounts.manage'])
                                 <td class="py-4 px-5 text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center justify-end gap-2">
+                                    <x-table.action-menu :label="'Actions for ' . $account->name">
                                         @can('update', $account)
                                             <a href="{{ route($isCash ? 'cash-accounts.edit' : 'bank-accounts.edit', $account) }}"
                                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
@@ -274,7 +274,7 @@
                                                 confirm-text="Delete Account"
                                                 label="Delete" />
                                         @endcan
-                                    </div>
+                                    </x-table.action-menu>
                                 </td>
                             @endcanany
                         </tr>

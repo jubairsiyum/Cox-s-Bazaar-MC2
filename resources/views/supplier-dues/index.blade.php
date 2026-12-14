@@ -136,7 +136,7 @@
 
         {{-- Filter Toolbar --}}
         <div class="px-5 sm:px-6 py-4 border-b border-line bg-canvas/40">
-            <form method="GET" action="{{ route('supplier-dues.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 items-end">
+            <form method="GET" action="{{ route('supplier-dues.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3 items-end">
                 <div>
                     <label for="search" class="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Search</label>
                     <div class="relative flex items-center">

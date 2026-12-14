@@ -223,7 +223,7 @@
                                 <x-status-badge :status="$transfer->status->value" :label="$transfer->status->label()" />
                             </td>
                             <td class="py-4 px-5 text-end whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-2">
+                                <x-table.action-menu :label="'Actions for transfer ' . ($transfer->reference_no ?: '#' . $transfer->id)">
                                     @if($transfer->status === \App\Enums\AccountEntryStatus::Pending)
                                         @can('approve', $transfer)
                                             <form method="POST" action="{{ route('account-transfers.approve', $transfer) }}">
@@ -259,7 +259,7 @@
                                             confirm-text="Delete Transfer"
                                             label="Delete" />
                                     @endcan
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty
