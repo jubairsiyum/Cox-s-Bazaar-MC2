@@ -29,6 +29,20 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 print:hidden shrink-0">
+            <a href="{{ route('retailers.ledger.single-export', ['retailer' => $retailer, 'from' => $from, 'to' => $to]) }}"
+               class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:border-brand-500/40 hover:text-brand-500 hover:bg-soft transition-colors">
+                <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                <span>Export CSV</span>
+            </a>
+            <a href="{{ route('retailers.ledger.export', ['from' => $from, 'to' => $to]) }}"
+               class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-brand-500/30 bg-brand-500/10 px-4 py-2.5 text-xs sm:text-sm font-semibold text-brand-600 hover:bg-brand-500 hover:text-on-brand transition-colors">
+                <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                <span>All Retailers Ledger CSV</span>
+            </a>
             <button type="button" onclick="window.print()"
                     class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft transition-colors cursor-pointer">
                 <span>Print Statement</span>

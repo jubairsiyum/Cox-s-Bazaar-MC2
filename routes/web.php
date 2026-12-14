@@ -101,6 +101,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('dsrs', [DsrController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.index');
         Route::get('dsr-finance', [DsrFinanceLedgerController::class, 'index'])->middleware('permission:dsr.view')->name('dsrs.finance.index');
+        Route::get('dsr-finance/export', [DsrFinanceLedgerController::class, 'exportCsv'])->middleware('permission:dsr.view')->name('dsrs.finance.export');
         Route::get('dsr-deposits', [DsrController::class, 'depositQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.deposits.queue');
         Route::get('dsr-settlements', [DsrController::class, 'settlementQueue'])->middleware('permission:dsr-settlements.manage')->name('dsrs.settlements.queue');
         Route::get('dsrs/create', [DsrController::class, 'create'])->middleware('permission:dsr.manage')->name('dsrs.create');
@@ -324,6 +325,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
         Route::get('retailers', [RetailerController::class, 'index'])->name('retailers.index');
+        Route::get('retailers/ledger/export', [RetailerLedgerController::class, 'exportAll'])->name('retailers.ledger.export');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/pdf-view', [CustomerController::class, 'pdfView'])->name('customers.pdf-view');
         Route::get('customers/print-view', [CustomerController::class, 'printView'])->name('customers.print-view');
@@ -353,6 +355,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware(['verified', 'permission:customers.view'])->group(function () {
         Route::get('retailers/{retailer}', [RetailerController::class, 'show'])->name('retailers.show');
         Route::get('retailers/{retailer}/ledger', [RetailerLedgerController::class, 'show'])->name('retailers.ledger');
+        Route::get('retailers/{retailer}/ledger/export', [RetailerLedgerController::class, 'export'])->name('retailers.ledger.single-export');
     });
 
     /*
@@ -413,6 +416,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:inventory.view'])->group(function () {
         Route::get('stocks', [StockController::class, 'index'])->name('stocks.index');
+        Route::get('stocks/export', [StockController::class, 'exportCsv'])->name('stocks.export');
         Route::get('stocks/{unit}/movements', [StockController::class, 'movements'])->name('stocks.movements');
     });
 
@@ -491,6 +495,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:supplier-dues.view|supplier-dues.manage'])->group(function () {
         Route::get('supplier-dues', [SupplierDueController::class, 'index'])->name('supplier-dues.index');
+        Route::get('supplier-dues/export', [SupplierDueController::class, 'exportCsv'])->name('supplier-dues.export');
     });
 
     Route::middleware(['verified', 'permission:supplier-dues.manage'])->group(function () {
@@ -562,6 +567,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
 */
 Route::middleware(['auth', 'verified'])->group(function () {
     /*
+    | Cash & Bank Accounts consolidated CSV export
+    */
+    Route::middleware('permission:finance.view|finance.manage|cash-accounts.manage|bank-accounts.manage')->group(function () {
+        Route::get('accounts/export', [AccountController::class, 'exportCsv'])->name('accounts.export');
+    });
+
+    /*
     | Cash accounts
     */
     Route::middleware('permission:finance.view|finance.manage|cash-accounts.manage')->group(function () {
@@ -596,6 +608,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     */
     Route::middleware('permission:finance.view|finance.manage|income-transactions.manage|expense-transactions.manage')->group(function () {
         Route::get('transactions', [AccountTransactionController::class, 'index'])->name('transactions.index');
+        Route::get('transactions/export', [AccountTransactionController::class, 'exportCsv'])->name('transactions.export');
     });
 
     Route::middleware('permission:finance.manage|income-transactions.manage|expense-transactions.manage')->group(function () {
@@ -644,6 +657,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     */
     Route::middleware('permission:finance.view|finance.manage|account-transfers.manage')->group(function () {
         Route::get('account-transfers', [AccountTransferController::class, 'index'])->name('account-transfers.index');
+        Route::get('account-transfers/export', [AccountTransferController::class, 'exportCsv'])->name('account-transfers.export');
     });
 
     Route::middleware('permission:finance.manage|account-transfers.manage')->group(function () {
@@ -658,6 +672,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::middleware('permission:finance.view|finance.manage|account-transfers.manage')->group(function () {
         Route::get('day-closings', [DayClosingController::class, 'index'])->name('day-closings.index');
+        Route::get('day-closings/export', [DayClosingController::class, 'exportCsv'])->name('day-closings.export');
         Route::get('day-closings/create', [DayClosingController::class, 'create'])->name('day-closings.create');
         Route::post('day-closings', [DayClosingController::class, 'store'])->name('day-closings.store');
         Route::patch('day-closings/{dayClosing}/reopen', [DayClosingController::class, 'reopen'])->name('day-closings.reopen');
@@ -674,6 +689,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::middleware('permission:finance.view|finance.manage|supplier-payments.view|supplier-payments.manage')->group(function () {
         Route::get('supplier-payments', [SupplierPaymentController::class, 'index'])->name('supplier-payments.index');
+        Route::get('supplier-payments/export', [SupplierPaymentController::class, 'exportCsv'])->name('supplier-payments.export');
         Route::get('supplier-payments/{purchasePayment}', [SupplierPaymentController::class, 'show'])->name('supplier-payments.show');
     });
 });

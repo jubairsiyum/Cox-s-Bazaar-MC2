@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StockController extends Controller
 {
@@ -60,47 +61,7 @@ class StockController extends Controller
         $locationFilter = $this->resolveLocationFilter($request);
         $branchLocationIds = $this->resolveBranchLocationIds($request);
 
-        // Branch users read every quantity from their own branch's ledger.
-        $branchScoped = BranchScope::isRestricted($user);
-        $branchId = BranchScope::locationId($user);
-        $qtyExpr = 'units.quantity';
-
-        $base = Unit::query()
-            ->with(['product.brand', 'product.category'])
-            ->join('products', 'products.id', '=', 'units.product_id')
-            ->whereNull('products.deleted_at')
-            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
-            ->when($request->filled('brand_id'), fn ($q) => $q->where('products.brand_id', $request->integer('brand_id')))
-            ->when($request->filled('category_id'), fn ($q) => $q->where('products.category_id', $request->integer('category_id')));
-
-        if ($branchScoped) {
-            // No branch assignment: no operational data at all.
-            if ($branchId === null) {
-                $base->whereRaw('1 = 0');
-            } else {
-                $qtyExpr = 'COALESCE(branch_stock.quantity, 0)';
-
-                $base->joinSub(
-                    StockMovement::query()
-                        ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) as quantity')
-                        ->where(function (Builder $query) use ($branchId): void {
-                            $query->where('location_id', $branchId)
-                                ->when(
-                                    StockService::holdsCentralPool($branchId),
-                                    fn (Builder $central) => $central->orWhereNull('location_id')
-                                );
-                        })
-                        ->groupBy('unit_id'),
-                    'branch_stock',
-                    fn ($join) => $join->on('branch_stock.unit_id', '=', 'units.id')
-                );
-            }
-        }
-
-        $base
-            ->when($request->string('stock_status')->toString() === 'out', fn ($q) => $q->whereRaw("{$qtyExpr} <= 0"))
-            ->when($request->string('stock_status')->toString() === 'low', fn ($q) => $q->whereRaw("{$qtyExpr} > 0")->whereRaw("{$qtyExpr} <= ?", [$threshold]))
-            ->when($request->string('stock_status')->toString() === 'in', fn ($q) => $q->whereRaw("{$qtyExpr} > ?", [$threshold]));
+        [$base, $qtyExpr, $branchScoped, $branchId] = $this->buildStockQuery($request, $threshold);
 
         $summary = (clone $base)
             ->selectRaw("
@@ -137,6 +98,242 @@ class StockController extends Controller
             'locationFilter' => $locationFilter,
             'scopedMovements' => $this->scopedMovements($locationFilter, $branchLocationIds, $base),
         ]);
+    }
+
+    /**
+     * Stream a professionally formatted CSV of stock levels honoring all active
+     * filters (or all stock when unfiltered) and strict branch isolation.
+     */
+    public function exportCsv(Request $request): StreamedResponse
+    {
+        $this->authorize('inventory.view');
+
+        $user = $request->user();
+        abort_unless(! $user->isFieldRepresentative(), 403, 'Field representatives must use their assigned stock workspace.');
+
+        $threshold = (int) Setting::get('low_stock_threshold', 5);
+        $sort = in_array($request->string('sort')->toString(), self::SORTABLE, true)
+            ? $request->string('sort')->toString()
+            : 'product_name';
+        $direction = $request->string('direction')->toString() === 'desc' ? 'desc' : 'asc';
+
+        [$base, $qtyExpr, $branchScoped, $branchId] = $this->buildStockQuery($request, $threshold);
+
+        $rows = (clone $base)
+            ->select('units.*', 'products.purchase_price AS unit_cost')
+            ->when($branchScoped && $branchId !== null, fn ($q) => $q->selectRaw("{$qtyExpr} AS quantity"))
+            ->tap(fn ($q) => match ($sort) {
+                'product_name' => $q->orderBy('products.name', $direction),
+                'unit_cost' => $q->orderBy('products.purchase_price', $direction),
+                'stock_value' => $q->orderByRaw("{$qtyExpr} * COALESCE(products.purchase_price, 0) ".$direction),
+                default => $q->orderByRaw("{$qtyExpr} ".$direction),
+            })
+            ->get();
+
+        $scopeLabel = $branchScoped
+            ? (Location::query()->whereKey($branchId)->value('name') ?? 'Assigned Branch')
+            : ($request->filled('branch')
+                ? (Location::query()->whereKey($request->integer('branch'))->value('name') ?? 'Selected Branch')
+                : 'All Branches');
+
+        $activeFilters = [];
+        if ($request->filled('search')) {
+            $activeFilters[] = 'Search: '.$request->string('search')->toString();
+        }
+        if ($request->filled('brand_id')) {
+            $brandName = Brand::query()->whereKey($request->integer('brand_id'))->value('name');
+            if ($brandName !== null) {
+                $activeFilters[] = 'Brand: '.$brandName;
+            }
+        }
+        if ($request->filled('category_id')) {
+            $categoryName = Category::query()->whereKey($request->integer('category_id'))->value('name');
+            if ($categoryName !== null) {
+                $activeFilters[] = 'Category: '.$categoryName;
+            }
+        }
+        if ($request->filled('stock_status')) {
+            $statusLabel = match ($request->string('stock_status')->toString()) {
+                'out' => 'Out of Stock',
+                'low' => 'Low Stock',
+                'in' => 'In Stock',
+                default => $request->string('stock_status')->toString(),
+            };
+            $activeFilters[] = 'Status: '.$statusLabel;
+        }
+
+        $filterSummary = $activeFilters !== [] ? implode(' | ', $activeFilters) : 'None (Full Stock Inventory)';
+        $filename = 'stock_inventory_'.($activeFilters !== [] ? 'filtered_' : 'all_').now()->format('Y-m-d_His').'.csv';
+        $companyName = (string) config('app.name', "Cox's Bazaar Mobile Center");
+        $generatedBy = (string) ($user?->name ?? 'System');
+        $generatedAt = now()->format('d M Y, h:i A');
+
+        return response()->streamDownload(function () use ($rows, $threshold, $scopeLabel, $filterSummary, $companyName, $generatedBy, $generatedAt): void {
+            $out = fopen('php://output', 'w');
+            if ($out === false) {
+                return;
+            }
+
+            // UTF-8 BOM for clean Excel rendering
+            fwrite($out, "\xEF\xBB\xBF");
+
+            $safe = static function (mixed $value): string {
+                $str = (string) ($value ?? '');
+                if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1 && ! is_numeric($str)) {
+                    return "'".$str;
+                }
+
+                return $str;
+            };
+
+            // Executive Report Header
+            fputcsv($out, [$safe(strtoupper($companyName))]);
+            fputcsv($out, ['STOCK INVENTORY REPORT']);
+            fputcsv($out, ['Generated At', $generatedAt, 'Generated By', $safe($generatedBy)]);
+            fputcsv($out, ['Branch Scope', $safe($scopeLabel), 'Active Filters', $safe($filterSummary)]);
+            fputcsv($out, ['Low-Stock Threshold', '<= '.$threshold.' units', 'Total Matching SKUs', (string) $rows->count()]);
+            fputcsv($out, []);
+
+            // Table Header
+            fputcsv($out, [
+                '#',
+                'SKU',
+                'Product Name',
+                'Brand',
+                'Category',
+                'Model',
+                'Storage',
+                'Color',
+                'Barcode',
+                'Unit',
+                'Quantity',
+                'Unit Cost (BDT)',
+                'Sale Price (BDT)',
+                'Stock Value (BDT)',
+                'Stock Status',
+            ]);
+
+            $totalQty = 0;
+            $totalValue = 0.0;
+            $inStockCount = 0;
+            $lowStockCount = 0;
+            $outOfStockCount = 0;
+
+            foreach ($rows as $index => $unit) {
+                $product = $unit->product;
+                $qty = (int) $unit->quantity;
+                $unitCost = round((float) ($unit->unit_cost ?? $product?->purchase_price ?? 0), 2);
+                $salePrice = round((float) ($product?->sale_price ?? 0), 2);
+                $stockValue = round($qty * $unitCost, 2);
+
+                if ($qty <= 0) {
+                    $status = 'Out of Stock';
+                    $outOfStockCount++;
+                } elseif ($qty <= $threshold) {
+                    $status = 'Low Stock';
+                    $lowStockCount++;
+                } else {
+                    $status = 'In Stock';
+                    $inStockCount++;
+                }
+
+                $totalQty += $qty;
+                $totalValue = round($totalValue + $stockValue, 2);
+
+                fputcsv($out, [
+                    (string) ($index + 1),
+                    $safe($product?->product_id ?? ''),
+                    $safe($product?->name ?? $unit->displayName()),
+                    $safe($product?->brand?->name ?? ''),
+                    $safe($product?->category?->name ?? ''),
+                    $safe($product?->model ?? ''),
+                    $safe($product?->storage ?? ''),
+                    $safe($product?->color ?? ''),
+                    $safe($product?->barcode ?? ''),
+                    $safe($unit->unit ?? 'Pcs'),
+                    (string) $qty,
+                    number_format($unitCost, 2, '.', ''),
+                    number_format($salePrice, 2, '.', ''),
+                    number_format($stockValue, 2, '.', ''),
+                    $status,
+                ]);
+            }
+
+            // Summary / Totals Footer
+            fputcsv($out, []);
+            fputcsv($out, [
+                '',
+                'TOTAL',
+                $rows->count().' SKUs (In Stock: '.$inStockCount.' | Low Stock: '.$lowStockCount.' | Out of Stock: '.$outOfStockCount.')',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                (string) $totalQty,
+                '',
+                '',
+                number_format($totalValue, 2, '.', ''),
+                '',
+            ]);
+
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * Build the base stock query with all filters and branch isolation applied.
+     *
+     * @return array{0: Builder<Unit>, 1: string, 2: bool, 3: int|null}
+     */
+    private function buildStockQuery(Request $request, int $threshold): array
+    {
+        $user = $request->user();
+        $branchScoped = BranchScope::isRestricted($user);
+        $branchId = BranchScope::locationId($user);
+        $qtyExpr = 'units.quantity';
+
+        $base = Unit::query()
+            ->with(['product.brand', 'product.category'])
+            ->join('products', 'products.id', '=', 'units.product_id')
+            ->whereNull('products.deleted_at')
+            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
+            ->when($request->filled('brand_id'), fn ($q) => $q->where('products.brand_id', $request->integer('brand_id')))
+            ->when($request->filled('category_id'), fn ($q) => $q->where('products.category_id', $request->integer('category_id')));
+
+        if ($branchScoped) {
+            if ($branchId === null) {
+                $base->whereRaw('1 = 0');
+            } else {
+                $qtyExpr = 'COALESCE(branch_stock.quantity, 0)';
+
+                $base->joinSub(
+                    StockMovement::query()
+                        ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) as quantity')
+                        ->where(function (Builder $query) use ($branchId): void {
+                            $query->where('location_id', $branchId)
+                                ->when(
+                                    StockService::holdsCentralPool($branchId),
+                                    fn (Builder $central) => $central->orWhereNull('location_id')
+                                );
+                        })
+                        ->groupBy('unit_id'),
+                    'branch_stock',
+                    fn ($join) => $join->on('branch_stock.unit_id', '=', 'units.id')
+                );
+            }
+        }
+
+        $base
+            ->when($request->string('stock_status')->toString() === 'out', fn ($q) => $q->whereRaw("{$qtyExpr} <= 0"))
+            ->when($request->string('stock_status')->toString() === 'low', fn ($q) => $q->whereRaw("{$qtyExpr} > 0")->whereRaw("{$qtyExpr} <= ?", [$threshold]))
+            ->when($request->string('stock_status')->toString() === 'in', fn ($q) => $q->whereRaw("{$qtyExpr} > ?", [$threshold]));
+
+        return [$base, $qtyExpr, $branchScoped, $branchId];
     }
 
     /**
