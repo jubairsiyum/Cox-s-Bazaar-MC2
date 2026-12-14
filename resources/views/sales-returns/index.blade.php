@@ -32,7 +32,7 @@
     </div>
 
     {{-- Summary Cards --}}
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card">
             <div class="flex items-center gap-3">
                 <div class="flex size-10 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
@@ -63,7 +63,7 @@
 
     {{-- Filters --}}
     <form method="GET" action="{{ route('sales-returns.index') }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3.5 items-end">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3.5 items-end">
             <div class="xl:col-span-2">
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Search</label>
                 <input type="text" name="search" value="{{ request('search') }}" placeholder="Return no, invoice no, product, customer..."
@@ -160,8 +160,8 @@
                             <td class="py-3.5 px-5 text-sm text-muted">{{ $return->location?->name ?? '—' }}</td>
                             <td class="py-3.5 px-5"><x-status-badge :status="$displayStatus['key']" :label="$displayStatus['label']" /></td>
                             <td class="py-3.5 px-5 text-right text-sm font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($return->refund_amount) }}</td>
-                            <td class="py-3.5 px-5">
-                                <div class="flex items-center justify-end gap-1.5">
+                            <td class="py-3.5 px-5 text-end whitespace-nowrap">
+                                <x-table.action-menu :label="'Actions for ' . $return->return_no">
                                     <a href="{{ route('sales-returns.show', $return) }}" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">View</a>
                                     @if($return->canBeApprovedBy(auth()->user()))
                                         <form method="POST" action="{{ route('sales-returns.approve', $return) }}" class="inline">
@@ -175,7 +175,7 @@
                                             <button type="submit" class="rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1 text-[11px] font-semibold text-danger hover:bg-danger/15 transition-colors cursor-pointer">Reject</button>
                                         </form>
                                     @endif
-                                </div>
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty

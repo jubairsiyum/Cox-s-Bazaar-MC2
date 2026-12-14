@@ -24,7 +24,7 @@
     </div>
 
     {{-- Summary Cards --}}
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="rounded-3xl border border-line bg-surface p-5 shadow-card">
             <div class="flex items-center gap-3">
                 <div class="flex size-10 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
@@ -55,7 +55,7 @@
 
     {{-- Filters --}}
     <form method="GET" action="{{ route('reports.sales') }}" class="rounded-3xl border border-line bg-surface p-5 shadow-card">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3.5 items-end">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3.5 items-end">
             <div class="xl:col-span-2">
                 <label class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">Search</label>
                 <input type="text" name="search" value="{{ request('search') }}" placeholder="Invoice no, product, customer..."

@@ -66,7 +66,7 @@
                 </p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-2">
                 <a href="{{ route('dsrs.stock-transfers', $representative) }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-warning shadow-2xs hover:bg-warning/15 transition-colors">
                     <x-icon name="truck" class="size-4" />
@@ -326,7 +326,7 @@
             <p class="mt-1 text-xs sm:text-sm text-muted">Start today’s visit, sale, collection, stock, deposit, or settlement workflow.</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
             @if($profiles->count() === 1 && ($representative = $profiles->first()) && ($representative->isDsr() || $representative->isSr()))
                 <a href="{{ route('dsrs.stock-transfers', $representative) }}"
                    class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs font-semibold text-warning shadow-2xs hover:bg-warning/15 transition-colors sm:text-sm">
@@ -489,7 +489,7 @@
                         </p>
                     </div>
                 </div>
-                <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div class="flex flex-wrap items-center gap-2">
                     <a href="{{ route('dsrs.settlement', $profile) }}"
                        class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft transition-colors">
                         <x-icon name="taxes" class="size-4 text-muted" />
@@ -509,7 +509,7 @@
                 <h2 class="text-base sm:text-lg font-bold text-ink">Daily actions</h2>
                 <p class="text-xs sm:text-sm text-muted">Jump directly into a field task or use the full field workspace for transaction history.</p>
             </div>
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 @can('dsr-sales.manage')
                     <a href="{{ route('dsrs.sales', $profile) }}"
                        class="group rounded-3xl border border-line bg-surface p-5 shadow-card lift transition-all hover:border-brand-500/40">
