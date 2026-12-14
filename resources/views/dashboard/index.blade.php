@@ -7,7 +7,7 @@
   <div class="space-y-6">
 
     {{-- ── Header: Greeting, Role & Outlet Scope Switcher ── --}}
-    <div class="enter mv-down flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-1" style="--i:0">
+    <div class="enter mv-down flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 pb-1" style="--i:0">
       <div>
         <div class="flex items-center gap-2.5 flex-wrap">
           <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-ink">
@@ -94,12 +94,12 @@
       </div>
 
       {{-- ── Quick Add Shortcuts (Gated by Permissions) ── --}}
-      <div class="flex items-center gap-2.5 sm:gap-3 flex-wrap sm:flex-nowrap shrink-0">
+      <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap xl:shrink-0">
         {{-- POS Quick Terminal Shortcut (For Outlet Managers & Sales Staff) --}}
         @can('pos.access')
           <a href="{{ route('pos.index') }}"
-             class="btn-scale inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
-            <x-icon name="cart" class="size-3.5 text-brand-500" />
+             class="btn-scale inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
+            <x-icon name="cart" class="size-3.5 text-brand-500 shrink-0" />
             <span>POS Terminal</span>
           </a>
         @endcan
@@ -107,8 +107,8 @@
         {{-- Add Product Shortcut (Only if permitted) --}}
         @can('products.manage')
           <a href="{{ route('products.create') }}"
-             class="btn-scale inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
-            <x-icon name="plus" class="size-3.5 text-muted" />
+             class="btn-scale inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
+            <x-icon name="plus" class="size-3.5 text-muted shrink-0" />
             <span>Add Product</span>
           </a>
         @endcan
@@ -116,14 +116,14 @@
         {{-- Primary Action: Transfer or Sales Order --}}
         @can('stock-transfers.manage')
           <a href="{{ route('stock-transfers.create') }}"
-             class="btn-scale inline-flex items-center gap-2 rounded-full bg-brand-500 px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
-            <x-icon name="plus" class="size-3.5" />
+             class="btn-scale inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-500 px-3.5 py-1.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
+            <x-icon name="plus" class="size-3.5 shrink-0" />
             <span>New Transfer</span>
           </a>
         @elsecan('sales-orders.manage')
           <a href="{{ route('sales-orders.create') }}"
-             class="btn-scale inline-flex items-center gap-2 rounded-full bg-brand-500 px-4 py-2 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
-            <x-icon name="plus" class="size-3.5" />
+             class="btn-scale inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-500 px-3.5 py-1.5 text-xs font-semibold text-on-brand shadow-sm hover:bg-brand-600 transition-colors">
+            <x-icon name="plus" class="size-3.5 shrink-0" />
             <span>New Order</span>
           </a>
         @endcan
@@ -233,7 +233,7 @@
     @endif
 
     {{-- ── 1. Top 4 Metric KPI Stat Cards (Scoped) ── --}}
-    <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
+    <div class="grid gap-4 2xl:gap-5 sm:grid-cols-2 xl:grid-cols-4 items-stretch">
       <div class="flex flex-col min-w-0">
         <x-dashboard.stat-card 
           title="Today's Sales" 
