@@ -106,9 +106,9 @@
     <form method="POST" action="{{ route('pos.store') }}">
         @csrf
 
-        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {{-- Left: Compact Branch Product Catalog + Scanner (7 cols) --}}
-            <div class="xl:col-span-7 min-w-0">
+            <div class="lg:col-span-7 min-w-0">
                 <div class="rounded-2xl border border-line bg-surface p-3.5 sm:p-4 shadow-card space-y-3">
                     {{-- Compact IMEI Scanner Strip --}}
                     <div class="rounded-xl border border-brand-500/20 bg-brand-500/[0.04] px-3 py-2.5">
@@ -267,73 +267,77 @@
                         </div>
 
                         <div x-show="filteredResults.length > 0"
-                             class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[68vh] overflow-y-auto pt-2 pr-1 custom-scrollbar">
-                            <template x-for="unit in filteredResults" :key="unit.id">
-                                <button type="button"
-                                        @click="addRow(unit)"
-                                        :disabled="!unit.in_stock"
-                                        class="group relative flex flex-col rounded-xl border p-2.5 text-left transition-all"
-                                        :class="[
-                                            !unit.in_stock
-                                                ? 'border-line bg-canvas/30 opacity-55 cursor-not-allowed'
-                                                : (cartQty(unit.id) > 0
-                                                    ? 'border-brand-500 bg-brand-500/[0.04] ring-1 ring-brand-500/30 shadow-2xs cursor-pointer'
-                                                    : 'border-line bg-surface hover:border-brand-500/50 hover:shadow-xs cursor-pointer')
-                                        ]">
-
-                                    {{-- Selected in-cart badge --}}
-                                    <template x-if="cartQty(unit.id) > 0">
-                                        <span class="absolute -top-2 right-2.5 inline-flex items-center rounded-full bg-brand-500 px-1.5 py-0.5 text-[10px] font-bold text-on-brand shadow-xs tabular-nums"
-                                              x-text="'×' + cartQty(unit.id)"></span>
-                                    </template>
-
-                                    <div class="flex items-start justify-between gap-2 w-full">
-                                        <span class="relative inline-flex size-9 shrink-0">
-                                            <span class="relative inline-flex size-9 items-center justify-center overflow-hidden rounded-lg border border-line bg-soft">
-                                                <span class="text-[11px] font-bold text-muted" x-text="initials(unit.brand_name || unit.display_name)"></span>
-                                                <template x-if="unit.photo || unit.brand_logo">
-                                                    <img :src="unit.photo || unit.brand_logo" :alt="unit.display_name"
-                                                         class="absolute inset-0 size-full bg-surface object-contain p-0.5"
-                                                         x-on:error="$el.remove()">
+                             class="max-h-[68vh] overflow-y-auto rounded-2xl border border-line bg-canvas/35 p-2.5 sm:p-3 custom-scrollbar">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-2.5">
+                                <template x-for="unit in filteredResults" :key="unit.id">
+                                    <div @click="unit.in_stock && addRow(unit)"
+                                         class="group rounded-2xl border bg-surface p-3.5 shadow-2xs transition-all flex flex-col justify-between gap-3"
+                                         :class="[
+                                             !unit.in_stock
+                                                 ? 'border-line opacity-55 cursor-not-allowed'
+                                                 : (cartQty(unit.id) > 0
+                                                     ? 'border-brand-500/50 ring-1 ring-brand-500/15 bg-brand-500/[0.02] hover:shadow-sm cursor-pointer'
+                                                     : 'border-line hover:border-brand-500/40 hover:shadow-sm cursor-pointer')
+                                         ]">
+                                        <div class="min-w-0 space-y-1.5">
+                                            <div class="flex items-start justify-between gap-2">
+                                                <h4 class="text-sm font-bold text-ink leading-snug line-clamp-2" x-text="unit.display_name"></h4>
+                                                <template x-if="unit.product_id || unit.sku || unit.barcode">
+                                                    <span class="inline-flex shrink-0 items-center rounded-md bg-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted border border-line/80"
+                                                          x-text="unit.sku || unit.product_id || unit.barcode"></span>
                                                 </template>
-                                            </span>
-                                            <template x-if="unit.photo && unit.brand_logo">
-                                                <span class="absolute -bottom-1 -right-1 inline-flex size-4 items-center justify-center overflow-hidden rounded-full border border-line bg-surface shadow-2xs">
-                                                    <img :src="unit.brand_logo" :alt="(unit.brand_name || 'Brand') + ' logo'"
-                                                         class="absolute inset-0 size-full object-contain p-0.5"
-                                                         x-on:error="$el.remove()">
-                                                </span>
+                                            </div>
+
+                                            <p class="text-[11px] text-muted truncate"
+                                               x-text="[unit.brand_name, unit.model, unit.storage, unit.color].filter(Boolean).join(' · ') || (unit.brand_name || 'General')"></p>
+
+                                            <template x-if="unit.imeis && unit.imeis.length > 0">
+                                                <div class="flex flex-wrap gap-1 pt-0.5">
+                                                    <template x-for="(imei, iIdx) in unit.imeis.slice(0, 2)" :key="imei">
+                                                        <span class="inline-flex items-center rounded-md border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
+                                                              x-text="'IMEI: ' + imei"></span>
+                                                    </template>
+                                                    <span x-show="unit.imeis.length > 2"
+                                                          class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
+                                                          x-text="'+' + (unit.imeis.length - 2) + ' more'"></span>
+                                                </div>
                                             </template>
-                                        </span>
 
-                                        <span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
-                                              :class="unit.in_stock
-                                                  ? (unit.quantity <= 3 ? 'bg-warning/15 text-warning' : 'bg-success/10 text-success')
-                                                  : 'bg-danger/10 text-danger'"
-                                              x-text="unit.in_stock ? ('Stock: ' + unit.quantity) : 'Out'"></span>
-                                    </div>
+                                            @if ($isPosAdmin)
+                                                <p x-show="unit.branches && unit.branches.length" class="text-[10px] font-medium text-brand-500/90 truncate"
+                                                   x-text="unit.branches ? unit.branches.map(b => b.name + ': ' + b.quantity).join(' · ') : ''"></p>
+                                            @endif
+                                        </div>
 
-                                    <div class="mt-2 flex-1 w-full">
-                                        <p class="text-[10px] font-semibold uppercase tracking-wide text-muted truncate" x-text="unit.brand_name || 'General'"></p>
-                                        <h4 class="text-xs sm:text-[13px] font-bold text-ink line-clamp-2 leading-snug" x-text="unit.display_name"></h4>
-                                        <p class="mt-0.5 text-[10px] text-muted truncate" x-text="[unit.unit, unit.barcode].filter(Boolean).join(' · ')"></p>
-                                        @if ($isPosAdmin)
-                                            <p x-show="unit.branches && unit.branches.length" class="mt-0.5 text-[10px] font-medium text-brand-500/90 truncate"
-                                               x-text="unit.branches ? unit.branches.map(b => b.name + ': ' + b.quantity).join(' · ') : ''"></p>
-                                        @endif
-                                    </div>
+                                        <div class="pt-2.5 border-t border-line/60 flex items-center justify-between gap-2">
+                                            <div class="min-w-0 space-y-1">
+                                                <div class="text-sm font-extrabold text-brand-500 tabular-nums leading-none" x-text="formatMoney(unit.sale_price)"></div>
+                                                <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 tabular-nums"
+                                                      :class="!unit.in_stock
+                                                          ? 'bg-danger/10 text-danger ring-danger/20'
+                                                          : (unit.quantity <= 5 ? 'bg-warning/10 text-warning ring-warning/20' : 'bg-success/10 text-success ring-success/20')">
+                                                    <span class="size-1.5 rounded-full"
+                                                          :class="!unit.in_stock ? 'bg-danger' : (unit.quantity <= 5 ? 'bg-warning' : 'bg-success')"></span>
+                                                    <span x-text="unit.in_stock ? (unit.quantity + ' ' + (unit.unit || 'Pcs')) : 'Out'"></span>
+                                                </span>
+                                            </div>
 
-                                    <div class="mt-2 pt-2 border-t border-line/60 flex items-center justify-between gap-1.5 w-full">
-                                        <span class="text-xs sm:text-sm font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(unit.sale_price)"></span>
-                                        <span class="inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-semibold transition-colors"
-                                              :class="unit.in_stock
-                                                  ? (cartQty(unit.id) > 0 ? 'bg-brand-500 text-on-brand' : 'bg-soft text-ink group-hover:bg-brand-500 group-hover:text-on-brand')
-                                                  : 'bg-soft text-muted'">
-                                            <span x-text="unit.in_stock ? (cartQty(unit.id) > 0 ? '+ More' : '+ Add') : 'N/A'"></span>
-                                        </span>
+                                            <button type="button"
+                                                    @click.stop="addRow(unit)"
+                                                    :disabled="!unit.in_stock"
+                                                    class="btn-scale inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                                    :class="unit.in_stock
+                                                        ? (cartQty(unit.id) > 0
+                                                            ? 'bg-success text-on-brand hover:bg-success/90'
+                                                            : 'bg-brand-500 hover:bg-brand-600 text-on-brand')
+                                                        : 'bg-soft text-muted cursor-not-allowed border border-line'">
+                                                <x-icon name="plus" class="size-3.5 shrink-0" />
+                                                <span x-text="!unit.in_stock ? 'Out' : (cartQty(unit.id) > 0 ? 'Add (' + cartQty(unit.id) + ')' : 'Add')"></span>
+                                            </button>
+                                        </div>
                                     </div>
-                                </button>
-                            </template>
+                                </template>
+                            </div>
                         </div>
 
                         <div x-show="loaded && filteredResults.length === 0" x-cloak
@@ -353,7 +357,7 @@
             </div>
 
             {{-- Right: Unified Sticky Bill & Checkout Console (5 cols) --}}
-            <div class="xl:col-span-5 xl:sticky xl:top-20 min-w-0">
+            <div class="lg:col-span-5 lg:sticky lg:top-20 min-w-0">
                 <div class="rounded-2xl border border-line bg-surface shadow-card overflow-hidden divide-y divide-line">
 
                     {{-- 1. Bill Header --}}
