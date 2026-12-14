@@ -74,45 +74,48 @@
         </div>
     @endif
 
-    {{-- Main Layout: 2 Columns on Large Screens --}}
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    {{-- Main Layout: 2 Columns on Large Screens (Left: Order Info + Catalog | Right Sticky: Added Items Cart + Summary) --}}
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         
-        {{-- Left Column (8 cols): Order Information + Products Table --}}
-        <div class="lg:col-span-8 space-y-6">
+        {{-- Left Column (7 cols): Order Information + Product Catalog --}}
+        <div class="lg:col-span-7 space-y-5 min-w-0">
 
             {{-- Card 1: Order Information --}}
-            <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card transition-all">
+            <div class="rounded-3xl border border-line bg-surface p-4 sm:p-5 shadow-card transition-all overflow-hidden">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 mb-5 border-b border-line">
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
                         <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
                             <x-icon name="enquiries" class="size-5" />
                         </div>
-                        <div>
+                        <div class="min-w-0">
                             <h2 class="text-base sm:text-lg font-bold text-ink">Order Information</h2>
                             <p class="text-xs text-muted">Customer details and order date.</p>
                         </div>
                     </div>
 
-                    {{-- Branch the order is booked against --}}
+                    {{-- Branch the order is booked against (compact & overflow-safe on mobile) --}}
                     @if($canSelectLocation && $locations->isNotEmpty() && !$isEdit)
-                        <div class="inline-flex items-center gap-2 rounded-2xl bg-soft border border-line px-3 py-1.5 text-xs">
-                            <span class="size-2 rounded-full bg-success animate-pulse"></span>
-                            <label for="so_location_select" class="text-muted">Branch:</label>
-                            <select id="so_location_select"
-                                    x-model="locationId"
-                                    @change="onLocationChange()"
-                                    class="bg-transparent font-bold text-ink focus:outline-hidden cursor-pointer">
-                                @foreach($locations as $loc)
-                                    <option value="{{ $loc->id }}">{{ $loc->name }}</option>
-                                @endforeach
-                            </select>
+                        <div class="flex items-center gap-1.5 rounded-xl bg-soft/80 border border-line px-2.5 py-1 text-xs w-full sm:w-auto sm:max-w-[250px] min-w-0">
+                            <span class="size-1.5 shrink-0 rounded-full bg-success animate-pulse"></span>
+                            <label for="so_location_select" class="text-[11px] font-medium text-muted shrink-0">Branch:</label>
+                            <div class="min-w-0 flex-1">
+                                <select id="so_location_select"
+                                        x-model="locationId"
+                                        @change="onLocationChange()"
+                                        data-compact="true"
+                                        class="w-full min-w-0 truncate bg-transparent text-xs font-semibold text-ink focus:outline-hidden cursor-pointer">
+                                    @foreach($locations as $loc)
+                                        <option value="{{ $loc->id }}">{{ $loc->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
                         </div>
                     @else
-                        <div class="inline-flex items-center gap-2 rounded-2xl px-3 py-1.5 text-xs border"
-                             :class="hasBranch ? 'bg-soft border-line' : 'bg-danger/10 border-danger/30'">
-                            <span class="size-2 rounded-full" :class="hasBranch ? 'bg-success animate-pulse' : 'bg-danger'"></span>
-                            <span class="text-muted">Branch:</span>
-                            <span class="font-bold" :class="hasBranch ? 'text-ink' : 'text-danger'" x-text="branchName"></span>
+                        <div class="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs border max-w-full sm:max-w-[250px] min-w-0"
+                             :class="hasBranch ? 'bg-soft/80 border-line' : 'bg-danger/10 border-danger/30'">
+                            <span class="size-1.5 shrink-0 rounded-full" :class="hasBranch ? 'bg-success animate-pulse' : 'bg-danger'"></span>
+                            <span class="text-[11px] text-muted shrink-0">Branch:</span>
+                            <span class="font-semibold truncate" :class="hasBranch ? 'text-ink' : 'text-danger'" x-text="branchName"></span>
                         </div>
                     @endif
                 </div>
@@ -239,27 +242,29 @@
                 </div>
             </div>
 
-            {{-- Card 2: Products & Order Items --}}
+            {{-- Card 2: Product Catalog & Scanner --}}
             <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
                 
                 {{-- Card Header & Product Search Bar --}}
-                <div class="p-5 sm:p-6 border-b border-line bg-canvas/20 space-y-4">
+                <div class="p-4 sm:p-5 bg-canvas/20 space-y-4">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div class="flex items-center gap-3">
+                        <div class="flex items-center gap-3 min-w-0">
                             <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-warning ring-1 ring-warning/20">
                                 <x-icon name="box" class="size-5" />
                             </div>
-                            <div>
-                                <h3 class="text-base sm:text-lg font-bold text-ink">Products &amp; Line Items</h3>
-                                <p class="text-xs text-muted">Pick from the products available at your branch, or search by name / scan a barcode.</p>
+                            <div class="min-w-0">
+                                <h3 class="text-base sm:text-lg font-bold text-ink">Available Products</h3>
+                                <p class="text-xs text-muted">Click <strong>+ Add</strong> to add items directly to the order cart on the right.</p>
                             </div>
                         </div>
 
-                        {{-- Items counter pill --}}
-                        <div class="inline-flex items-center gap-2 rounded-xl bg-surface border border-line px-3 py-1.5 text-xs shadow-2xs">
-                            <span class="text-muted">Total items:</span>
+                        {{-- Mobile quick jump to Cart + Desktop counter pill --}}
+                        <a href="#order-cart-panel"
+                           class="inline-flex items-center gap-2 rounded-xl bg-surface border border-line px-3 py-1.5 text-xs shadow-2xs hover:border-brand-500/40 transition-colors self-start sm:self-auto shrink-0">
+                            <x-icon name="cart" class="size-3.5 text-brand-500" />
+                            <span class="text-muted">In Cart:</span>
                             <span class="font-bold text-ink tabular-nums" x-text="rows.length"></span>
-                        </div>
+                        </a>
                     </div>
 
                     {{-- Search Input --}}
@@ -330,50 +335,61 @@
                             </span>
                         </div>
 
-                        {{-- Catalogue: scrollable list of what this branch can sell --}}
+                        {{-- Catalogue: spacious modern product cards --}}
                         <div x-show="filteredUnits.length > 0"
-                             class="max-h-72 overflow-y-auto rounded-2xl border border-line bg-surface shadow-2xs divide-y divide-line/60">
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-0">
+                             class="max-h-[28rem] overflow-y-auto rounded-2xl border border-line bg-canvas/35 p-2.5 sm:p-3 custom-scrollbar">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 <template x-for="unit in filteredUnits" :key="unit.id">
-                                    <div class="flex items-start justify-between gap-3 p-3 hover:bg-soft transition-colors border-line/60 sm:border-b sm:odd:border-r"
-                                         :class="{'opacity-60': unit.stock <= 0}">
-                                        <div class="min-w-0 flex-1">
-                                            <div class="flex items-center gap-1.5 flex-wrap">
-                                                <span class="text-sm font-bold text-ink truncate" x-text="unit.display_name"></span>
+                                    <div class="group rounded-2xl border bg-surface p-3.5 shadow-2xs transition-all flex flex-col justify-between gap-3 hover:border-brand-500/40 hover:shadow-sm"
+                                         :class="{
+                                             'opacity-55': unit.stock <= 0,
+                                             'border-brand-500/50 ring-1 ring-brand-500/15 bg-brand-500/[0.02]': rows.some(r => r.unit_id === unit.id),
+                                             'border-line': !rows.some(r => r.unit_id === unit.id)
+                                         }">
+                                        <div class="min-w-0 space-y-1.5">
+                                            <div class="flex items-start justify-between gap-2">
+                                                <h4 class="text-sm font-bold text-ink leading-snug line-clamp-2" x-text="unit.display_name"></h4>
                                                 <template x-if="unit.sku">
-                                                    <span class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-line" x-text="unit.sku"></span>
+                                                    <span class="inline-flex shrink-0 items-center rounded-md bg-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted border border-line/80" x-text="unit.sku"></span>
                                                 </template>
                                             </div>
-                                            <p x-show="productSpecsText(unit)" class="mt-0.5 text-[11px] text-muted truncate" x-text="productSpecsText(unit)"></p>
-                                            <div class="mt-1.5 flex items-center gap-2 flex-wrap text-xs">
-                                                <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-bold text-success ring-1 ring-success/20"
-                                                      :class="unit.stock <= 5 ? 'bg-warning/10 text-warning ring-warning/20' : ''">
-                                                    <span class="size-1.5 rounded-full" :class="unit.stock <= 5 ? 'bg-warning' : 'bg-success'"></span>
-                                                    <span x-text="'In Stock: ' + unit.stock + ' ' + unit.unit"></span>
-                                                </span>
-                                                <span x-show="unit.sale_price > 0" class="text-xs font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(unit.sale_price)"></span>
-                                            </div>
+
+                                            <p x-show="productSpecsText(unit)" class="text-[11px] text-muted truncate" x-text="productSpecsText(unit)"></p>
+
                                             <template x-if="unit.imeis && unit.imeis.length > 0">
-                                                <div class="mt-1.5 flex flex-wrap gap-1">
-                                                    <template x-for="(imei, iIdx) in unit.imeis.slice(0, 3)" :key="imei">
+                                                <div class="flex flex-wrap gap-1 pt-0.5">
+                                                    <template x-for="(imei, iIdx) in unit.imeis.slice(0, 2)" :key="imei">
                                                         <span class="inline-flex items-center rounded-md border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
                                                               x-text="'IMEI: ' + imei"></span>
                                                     </template>
-                                                    <span x-show="unit.imeis.length > 3"
+                                                    <span x-show="unit.imeis.length > 2"
                                                           class="inline-flex items-center rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
-                                                          x-text="'+' + (unit.imeis.length - 3) + ' more'"></span>
+                                                          x-text="'+' + (unit.imeis.length - 2) + ' more'"></span>
                                                 </div>
                                             </template>
                                         </div>
 
-                                        <div class="flex items-center gap-2 shrink-0 pt-0.5">
+                                        <div class="pt-2.5 border-t border-line/60 flex items-center justify-between gap-2">
+                                            <div class="min-w-0 space-y-1">
+                                                <div x-show="unit.sale_price > 0" class="text-sm font-extrabold text-brand-500 tabular-nums leading-none" x-text="formatMoney(unit.sale_price)"></div>
+                                                <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1"
+                                                      :class="unit.stock <= 5 ? 'bg-warning/10 text-warning ring-warning/20' : 'bg-success/10 text-success ring-success/20'">
+                                                    <span class="size-1.5 rounded-full" :class="unit.stock <= 5 ? 'bg-warning' : 'bg-success'"></span>
+                                                    <span x-text="unit.stock + ' ' + unit.unit"></span>
+                                                </span>
+                                            </div>
+
                                             <button type="button"
                                                     @click="addRow(unit)"
                                                     :disabled="unit.stock <= 0"
-                                                    class="btn-scale inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                                    :class="unit.stock > 0 ? 'bg-brand-500 hover:bg-brand-600 text-on-brand' : 'bg-soft text-muted cursor-not-allowed border border-line'">
-                                                <x-icon name="plus" class="size-3.5" />
-                                                <span x-text="unit.stock > 0 ? 'Add' : 'Unavailable'"></span>
+                                                    class="btn-scale inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                                    :class="unit.stock > 0
+                                                        ? (rows.some(r => r.unit_id === unit.id)
+                                                            ? 'bg-success text-on-brand hover:bg-success/90'
+                                                            : 'bg-brand-500 hover:bg-brand-600 text-on-brand')
+                                                        : 'bg-soft text-muted cursor-not-allowed border border-line'">
+                                                <x-icon name="plus" class="size-3.5 shrink-0" />
+                                                <span x-text="unit.stock <= 0 ? 'Out' : (rows.some(r => r.unit_id === unit.id) ? 'Add (' + (rows.find(r => r.unit_id === unit.id)?.quantity || 1) + ')' : 'Add')"></span>
                                             </button>
                                         </div>
                                     </div>
@@ -395,188 +411,194 @@
                         </div>
                     </div>
                 </div>
+            </div>
+        </div>
 
-                {{-- Products Table --}}
-                <div class="max-w-full overflow-x-auto">
-                    <table class="w-full text-left border-collapse min-w-[700px]">
-                        <thead>
-                            <tr class="border-b border-line bg-canvas/40 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                                <th class="py-3 px-4 w-10 text-center">#</th>
-                                <th class="py-3 px-4">Product Details</th>
-                                <th class="py-3 px-4 w-36 text-center">Stock Available</th>
-                                <th class="py-3 px-4 w-40">Quantity</th>
-                                <th class="py-3 px-4 w-32">Rate (৳)</th>
-                                <th class="py-3 px-4 w-28">Discount (৳)</th>
-                                <th class="py-3 px-4 text-right w-36">Subtotal</th>
-                                <th class="py-3 px-4 w-14 text-center"></th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-line bg-surface">
-                            <template x-for="(row, index) in rows" :key="row.unit_id">
-                                <tr class="hover:bg-soft/40 transition-colors"
-                                    :class="{'bg-danger/5': (parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0)}">
-                                    
-                                    {{-- Row Index --}}
-                                    <td class="py-3.5 px-4 text-xs font-semibold text-muted text-center tabular-nums" x-text="index + 1"></td>
-                                    
-                                    {{-- Product Name, Specs, IMEIs & Hidden Input --}}
-                                    <td class="py-3.5 px-4">
-                                        <div class="font-bold text-sm text-ink" x-text="row.product_name"></div>
-                                        <div x-show="row.specs_text" class="text-[11px] text-muted mt-0.5" x-text="row.specs_text"></div>
-                                        <template x-if="row.selected_units && row.selected_units.length > 0">
-                                            <div class="mt-1.5 flex flex-wrap gap-1">
-                                                <template x-for="(pu, pIdx) in row.selected_units" :key="pu.id">
-                                                    <span class="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink">
-                                                        <span x-text="'IMEI: ' + pu.label"></span>
-                                                        <button type="button"
-                                                                @click="removeSelectedUnit(row, index, pIdx)"
-                                                                class="text-muted hover:text-danger font-bold cursor-pointer leading-none"
-                                                                title="Remove scanned IMEI">&times;</button>
-                                                        <input type="hidden" :name="`items[${index}][product_unit_ids][${pIdx}]`" :value="pu.id">
-                                                    </span>
-                                                </template>
-                                            </div>
-                                        </template>
-                                        <template x-if="(!row.selected_units || row.selected_units.length === 0) && row.imeis && row.imeis.length > 0">
-                                            <div class="mt-1 flex flex-wrap gap-1">
-                                                <template x-for="imei in row.imeis.slice(0, 3)" :key="imei">
-                                                    <span class="inline-flex items-center rounded border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
-                                                          x-text="'IMEI: ' + imei"></span>
-                                                </template>
-                                                <span x-show="row.imeis.length > 3"
-                                                      class="inline-flex items-center rounded bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
-                                                      x-text="'+' + (row.imeis.length - 3) + ' more'"></span>
-                                            </div>
-                                        </template>
-                                        <input type="hidden" :name="`items[${index}][unit_id]`" :value="row.unit_id">
-                                    </td>
+        {{-- Right Column (5 cols): Sticky Added Items Cart + Order Summary & Submit --}}
+        <div id="order-cart-panel" class="lg:col-span-5 space-y-5 lg:sticky lg:top-4 min-w-0">
 
-                                    {{-- Stock Available at this Location --}}
-                                    <td class="py-3.5 px-4 text-center">
-                                        <template x-if="typeof row.stock !== 'undefined'">
-                                            <div>
-                                                <span class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums"
-                                                      :class="row.stock > 5 ? 'bg-success/10 text-success ring-1 ring-success/20' : (row.stock > 0 ? 'bg-warning/10 text-warning ring-1 ring-warning/20' : 'bg-danger/10 text-danger ring-1 ring-danger/20')">
-                                                    <span class="size-1.5 rounded-full" :class="row.stock > 5 ? 'bg-success' : (row.stock > 0 ? 'bg-warning' : 'bg-danger')"></span>
-                                                    <span x-text="row.stock + ' ' + (row.unit || 'Pcs')"></span>
-                                                </span>
-                                            </div>
-                                        </template>
-                                        <template x-if="typeof row.stock === 'undefined'">
-                                            <span class="text-xs text-muted">Checking...</span>
-                                        </template>
-                                    </td>
+            {{-- Unified Order Cart & Summary Card --}}
+            <div class="rounded-3xl border border-line bg-surface shadow-card overflow-hidden">
 
-                                    {{-- Quantity with Stepper and Max Constraint --}}
-                                    <td class="py-3.5 px-4">
-                                        <div class="space-y-1">
-                                            <div class="flex items-center gap-1">
-                                                {{-- Decrement (-) --}}
-                                                <button type="button"
-                                                        @click="decrementQty(row)"
-                                                        :disabled="row.quantity <= 1"
-                                                        class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-soft text-ink hover:bg-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
-                                                    <span class="text-sm font-bold">−</span>
-                                                </button>
+                {{-- Cart Header --}}
+                <div class="px-4 sm:px-5 py-4 border-b border-line flex items-center justify-between gap-3 bg-canvas/25">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
+                            <x-icon name="cart" class="size-5" />
+                        </div>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2">
+                                <h3 class="text-base font-bold text-ink">Order Cart</h3>
+                                <span class="inline-flex items-center rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-bold text-brand-500 tabular-nums"
+                                      x-text="rows.length + ' ' + (rows.length === 1 ? 'item' : 'items')"></span>
+                            </div>
+                            <p class="text-xs text-muted">Adjust qty, rate, or discount live</p>
+                        </div>
+                    </div>
 
-                                                {{-- Input --}}
-                                                <input type="number"
-                                                       min="1"
-                                                       :max="row.stock"
-                                                       step="1"
-                                                       :name="`items[${index}][quantity]`"
-                                                       x-model.number="row.quantity"
-                                                       @input="validateStock(row)"
-                                                       class="w-16 text-center rounded-lg border px-2 py-1.5 text-sm font-bold text-ink tabular-nums shadow-2xs focus:outline-hidden transition-all"
-                                                       :class="(parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0) ? 'border-danger bg-danger/10 text-danger focus:ring-2 focus:ring-danger' : 'border-line bg-surface focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20'">
-
-                                                {{-- Increment (+) --}}
-                                                <button type="button"
-                                                        @click="incrementQty(row)"
-                                                        :disabled="row.quantity >= row.stock"
-                                                        class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-soft text-ink hover:bg-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                                                        :title="row.quantity >= row.stock ? 'Max available stock reached' : 'Add 1'">
-                                                    <span class="text-sm font-bold">+</span>
-                                                </button>
-                                            </div>
-
-                                            {{-- Danger Stock Alert below input --}}
-                                            <template x-if="(parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0)">
-                                                <div class="text-[11px] font-bold text-danger flex items-center gap-1">
-                                                    <x-icon name="alert-triangle" class="size-3" />
-                                                    <span x-text="'Max stock: ' + row.stock"></span>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </td>
-
-                                    {{-- Unit Rate (Editable) --}}
-                                    <td class="py-3.5 px-4">
-                                        <div class="relative">
-                                            <input type="number"
-                                                   min="0"
-                                                   step="0.01"
-                                                   :name="`items[${index}][unit_price]`"
-                                                   x-model.number="row.unit_price"
-                                                   class="w-full rounded-xl border border-line bg-surface px-2.5 py-1.5 text-sm font-medium text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
-                                        </div>
-                                    </td>
-
-                                    {{-- Line Discount --}}
-                                    <td class="py-3.5 px-4">
-                                        <input type="number"
-                                               min="0"
-                                               step="0.01"
-                                               :name="`items[${index}][discount]`"
-                                               x-model.number="row.discount"
-                                               class="w-full rounded-xl border border-line bg-surface px-2.5 py-1.5 text-sm font-medium text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
-                                    </td>
-
-                                    {{-- Line Subtotal --}}
-                                    <td class="py-3.5 px-4 text-right">
-                                        <div class="text-sm font-extrabold text-ink tabular-nums whitespace-nowrap"
-                                             x-text="formatMoney(Math.max(0, ((parseFloat(row.quantity) || 0) * (parseFloat(row.unit_price) || 0)) - (parseFloat(row.discount) || 0)))"></div>
-                                    </td>
-
-                                    {{-- Remove Button --}}
-                                    <td class="py-3.5 px-4 text-center">
-                                        <button type="button"
-                                                @click="rows.splice(index, 1)"
-                                                class="p-1.5 rounded-xl text-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
-                                                title="Remove item">
-                                            <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                                        </button>
-                                    </td>
-                                </tr>
-                            </template>
-                        </tbody>
-                    </table>
+                    <button type="button"
+                            x-show="rows.length > 0"
+                            x-cloak
+                            @click="rows = []"
+                            class="text-[11px] font-semibold text-muted hover:text-danger transition-colors cursor-pointer shrink-0">
+                        Clear all
+                    </button>
                 </div>
 
-                {{-- Empty Table State --}}
-                <div x-show="rows.length === 0" x-cloak class="py-14 px-6 text-center bg-canvas/10">
-                    <div class="max-w-sm mx-auto flex flex-col items-center">
-                        <div class="flex size-16 items-center justify-center rounded-3xl bg-soft text-brand-500 ring-1 ring-line mb-4 shadow-2xs">
-                            <x-icon name="cart" class="size-8" />
+                {{-- Added Items List (No scrolling back down needed!) --}}
+                <div x-show="rows.length > 0" x-cloak class="max-h-[42vh] overflow-y-auto divide-y divide-line custom-scrollbar">
+                    <template x-for="(row, index) in rows" :key="row.unit_id">
+                        <div class="p-3.5 sm:p-4 space-y-2.5 transition-colors hover:bg-soft/30"
+                             :class="{'bg-danger/5': (parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0)}">
+                            <input type="hidden" :name="`items[${index}][unit_id]`" :value="row.unit_id">
+
+                            {{-- Item Title + Stock + Remove --}}
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-soft text-[10px] font-bold text-muted tabular-nums" x-text="index + 1"></span>
+                                        <h4 class="text-sm font-bold text-ink leading-snug truncate" x-text="row.product_name" :title="row.product_name"></h4>
+                                    </div>
+                                    <div class="mt-1 flex items-center gap-1.5 flex-wrap">
+                                        <span x-show="row.specs_text" class="text-[11px] text-muted" x-text="row.specs_text"></span>
+                                        <template x-if="typeof row.stock !== 'undefined'">
+                                            <span class="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                                                  :class="row.stock > 5 ? 'bg-success/10 text-success' : (row.stock > 0 ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger')">
+                                                <span x-text="'Stock: ' + row.stock + ' ' + (row.unit || 'Pcs')"></span>
+                                            </span>
+                                        </template>
+                                    </div>
+
+                                    {{-- Scanned / Selected IMEIs --}}
+                                    <template x-if="row.selected_units && row.selected_units.length > 0">
+                                        <div class="mt-1.5 flex flex-wrap gap-1">
+                                            <template x-for="(pu, pIdx) in row.selected_units" :key="pu.id">
+                                                <span class="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink">
+                                                    <span x-text="'IMEI: ' + pu.label"></span>
+                                                    <button type="button"
+                                                            @click="removeSelectedUnit(row, index, pIdx)"
+                                                            class="text-muted hover:text-danger font-bold cursor-pointer leading-none"
+                                                            title="Remove scanned IMEI">&times;</button>
+                                                    <input type="hidden" :name="`items[${index}][product_unit_ids][${pIdx}]`" :value="pu.id">
+                                                </span>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template x-if="(!row.selected_units || row.selected_units.length === 0) && row.imeis && row.imeis.length > 0">
+                                        <div class="mt-1 flex flex-wrap gap-1">
+                                            <template x-for="imei in row.imeis.slice(0, 2)" :key="imei">
+                                                <span class="inline-flex items-center rounded border border-brand-500/20 bg-brand-500/5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-ink"
+                                                      x-text="'IMEI: ' + imei"></span>
+                                            </template>
+                                            <span x-show="row.imeis.length > 2"
+                                                  class="inline-flex items-center rounded bg-soft px-1.5 py-0.5 text-[10px] font-semibold text-muted"
+                                                  x-text="'+' + (row.imeis.length - 2) + ' more'"></span>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <button type="button"
+                                        @click="rows.splice(index, 1)"
+                                        class="p-1.5 rounded-lg text-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer shrink-0"
+                                        title="Remove item">
+                                    <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                </button>
+                            </div>
+
+                            {{-- Compact Inline Controls: Qty | Rate | Discount --}}
+                            <div class="grid grid-cols-12 gap-2 items-end">
+                                {{-- Qty Stepper --}}
+                                <div class="col-span-5">
+                                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-muted mb-1">Qty</label>
+                                    <div class="flex items-center gap-1">
+                                        <button type="button"
+                                                @click="decrementQty(row)"
+                                                :disabled="row.quantity <= 1"
+                                                class="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-soft text-ink hover:bg-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
+                                            <span class="text-xs font-bold">−</span>
+                                        </button>
+                                        <input type="number"
+                                               min="1"
+                                               :max="row.stock"
+                                               step="1"
+                                               :name="`items[${index}][quantity]`"
+                                               x-model.number="row.quantity"
+                                               @input="validateStock(row)"
+                                               class="w-full min-w-0 text-center rounded-lg border px-1.5 py-1 text-xs font-bold text-ink tabular-nums shadow-2xs focus:outline-hidden transition-all"
+                                               :class="(parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0) ? 'border-danger bg-danger/10 text-danger focus:ring-2 focus:ring-danger' : 'border-line bg-surface focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20'">
+                                        <button type="button"
+                                                @click="incrementQty(row)"
+                                                :disabled="row.quantity >= row.stock"
+                                                class="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-soft text-ink hover:bg-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                                :title="row.quantity >= row.stock ? 'Max available stock reached' : 'Add 1'">
+                                            <span class="text-xs font-bold">+</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {{-- Unit Rate --}}
+                                <div class="col-span-4">
+                                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-muted mb-1">Rate (৳)</label>
+                                    <input type="number"
+                                           min="0"
+                                           step="0.01"
+                                           :name="`items[${index}][unit_price]`"
+                                           x-model.number="row.unit_price"
+                                           class="w-full min-w-0 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                </div>
+
+                                {{-- Line Discount --}}
+                                <div class="col-span-3">
+                                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-muted mb-1">Disc (৳)</label>
+                                    <input type="number"
+                                           min="0"
+                                           step="0.01"
+                                           :name="`items[${index}][discount]`"
+                                           x-model.number="row.discount"
+                                           class="w-full min-w-0 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
+                                </div>
+                            </div>
+
+                            {{-- Line Subtotal & Stock Warning --}}
+                            <div class="flex items-center justify-between gap-2 pt-0.5 text-xs">
+                                <div>
+                                    <template x-if="(parseFloat(row.quantity) || 0) > (parseFloat(row.stock) || 0)">
+                                        <span class="text-[11px] font-bold text-danger inline-flex items-center gap-1">
+                                            <x-icon name="alert-triangle" class="size-3" />
+                                            <span x-text="'Max stock: ' + row.stock"></span>
+                                        </span>
+                                    </template>
+                                </div>
+                                <div class="text-xs font-extrabold text-ink tabular-nums whitespace-nowrap">
+                                    <span class="text-muted font-medium mr-1">Subtotal:</span>
+                                    <span x-text="formatMoney(Math.max(0, ((parseFloat(row.quantity) || 0) * (parseFloat(row.unit_price) || 0)) - (parseFloat(row.discount) || 0)))"></span>
+                                </div>
+                            </div>
                         </div>
-                        <h4 class="text-base font-bold text-ink">No products added yet</h4>
-                        <p class="text-xs text-muted mt-1.5 leading-relaxed">
-                            Search by product name, model or barcode above to add items. Only in-stock items can be ordered.
-                        </p>
+                    </template>
+                </div>
+
+                {{-- Empty Cart State --}}
+                <div x-show="rows.length === 0" x-cloak class="py-8 px-5 text-center bg-canvas/10 border-b border-line">
+                    <div class="flex size-12 mx-auto items-center justify-center rounded-2xl bg-soft text-brand-500 ring-1 ring-line mb-2.5 shadow-2xs">
+                        <x-icon name="cart" class="size-6" />
                     </div>
+                    <h4 class="text-sm font-bold text-ink">No products added yet</h4>
+                    <p class="text-xs text-muted mt-1 leading-relaxed">
+                        Click <strong>+ Add</strong> on any product on the left or scan an IMEI to build this order.
+                    </p>
                 </div>
 
                 {{-- Stock Conflict Alert Banner --}}
-                <div x-show="hasStockErrors" x-cloak class="p-4 border-t border-danger/30 bg-danger/10">
-                    <div class="flex items-start gap-3">
-                        <div class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-danger/20 text-danger">
-                            <x-icon name="alert-triangle" class="size-4.5" />
+                <div x-show="hasStockErrors" x-cloak class="p-3.5 border-t border-danger/30 bg-danger/10">
+                    <div class="flex items-start gap-2.5">
+                        <div class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-danger/20 text-danger">
+                            <x-icon name="alert-triangle" class="size-4" />
                         </div>
                         <div class="min-w-0 flex-1">
-                            <h5 class="text-sm font-bold text-danger">Stock Limit Exceeded!</h5>
-                            <p class="text-xs text-danger/90 mt-0.5">
-                                One or more items in this order exceed the available stock at <span class="font-bold underline" x-text="branchName"></span>. 
-                                Please reduce the requested quantities to the available limits before submitting.
+                            <h5 class="text-xs font-bold text-danger">Stock Limit Exceeded!</h5>
+                            <p class="text-[11px] text-danger/90 mt-0.5">
+                                Adjust quantities exceeding stock at <span class="font-bold underline" x-text="branchName"></span>.
                             </p>
                         </div>
                     </div>
@@ -584,7 +606,7 @@
 
                 {{-- Backend Server Validation Errors for Items --}}
                 @if($errors->has('items') || $errors->has('items.*'))
-                    <div class="px-5 sm:px-6 py-3 border-t border-danger/20 bg-danger/5 space-y-1">
+                    <div class="px-4 sm:px-5 py-3 border-t border-danger/20 bg-danger/5 space-y-1">
                         @error('items')
                             <p class="text-xs font-semibold text-danger">{{ $message }}</p>
                         @enderror
@@ -595,108 +617,87 @@
                         @endforeach
                     </div>
                 @endif
-            </div>
-        </div>
 
-        {{-- Right Column (4 cols): Sticky Order Summary & Submit Panel --}}
-        <div class="lg:col-span-4 space-y-6 lg:sticky lg:top-6">
-            
-            {{-- Summary Card --}}
-            <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card space-y-5">
-                <div class="flex items-center gap-3 pb-4 border-b border-line">
-                    <div class="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500 ring-1 ring-brand-500/20">
-                        <x-icon name="payments" class="size-5" />
-                    </div>
-                    <div>
-                        <h3 class="text-base font-bold text-ink">Order Summary</h3>
-                        <p class="text-xs text-muted">Real-time total calculations</p>
-                    </div>
-                </div>
-
-                {{-- Calculation rows --}}
-                <div class="space-y-3 text-sm">
-                    <div class="flex items-center justify-between text-muted">
-                        <span>Total Items</span>
-                        <span class="font-bold text-ink tabular-nums" x-text="rows.length + ' item(s)'"></span>
-                    </div>
-
-                    <div class="flex items-center justify-between text-muted">
-                        <span>Total Units</span>
-                        <span class="font-bold text-ink tabular-nums" x-text="totalUnits"></span>
-                    </div>
-
-                    <div class="flex items-center justify-between text-muted">
-                        <span>Subtotal</span>
-                        <span class="font-bold text-ink tabular-nums" x-text="formatMoney(subtotal)"></span>
-                    </div>
-
-                    <div class="flex items-center justify-between text-muted">
-                        <span>Total Discount</span>
-                        <span class="font-bold text-danger tabular-nums" x-text="'- ' + formatMoney(discountTotal)"></span>
-                    </div>
-
-                    <div class="flex items-center justify-between text-muted">
-                        <span class="flex items-center gap-1.5">
-                            <span>Tax / VAT</span>
-                            <template x-if="taxRate > 0">
-                                <span class="rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-bold text-muted" x-text="taxRate + '%'"></span>
-                            </template>
-                        </span>
-                        <span class="font-bold text-ink tabular-nums" x-text="'+ ' + formatMoney(taxAmount)"></span>
-                    </div>
-
-                    {{-- Grand Total --}}
-                    <div class="pt-3 border-t border-line flex items-baseline justify-between">
-                        <div>
-                            <span class="text-xs font-semibold uppercase tracking-wider text-muted block">Grand Total</span>
-                            <span class="text-[11px] text-muted">Inclusive of discounts &amp; tax</span>
+                {{-- Order Summary Totals & Actions --}}
+                <div class="p-4 sm:p-5 border-t border-line bg-surface space-y-4">
+                    {{-- Calculation rows --}}
+                    <div class="space-y-2 text-xs sm:text-sm">
+                        <div class="flex items-center justify-between text-muted">
+                            <span>Units / Subtotal</span>
+                            <span class="font-bold text-ink tabular-nums">
+                                <span class="text-xs font-medium text-muted mr-1" x-text="'(' + totalUnits + ' units)'"></span>
+                                <span x-text="formatMoney(subtotal)"></span>
+                            </span>
                         </div>
-                        <span class="text-2xl font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(grandTotal)"></span>
+
+                        <div class="flex items-center justify-between text-muted">
+                            <span>Total Discount</span>
+                            <span class="font-bold text-danger tabular-nums" x-text="'- ' + formatMoney(discountTotal)"></span>
+                        </div>
+
+                        <div class="flex items-center justify-between text-muted">
+                            <span class="flex items-center gap-1.5">
+                                <span>Tax / VAT</span>
+                                <template x-if="taxRate > 0">
+                                    <span class="rounded-md bg-soft px-1.5 py-0.5 text-[10px] font-bold text-muted" x-text="taxRate + '%'"></span>
+                                </template>
+                            </span>
+                            <span class="font-bold text-ink tabular-nums" x-text="'+ ' + formatMoney(taxAmount)"></span>
+                        </div>
+
+                        {{-- Grand Total --}}
+                        <div class="pt-2.5 border-t border-line flex items-baseline justify-between">
+                            <div>
+                                <span class="text-xs font-semibold uppercase tracking-wider text-muted block">Grand Total</span>
+                                <span class="text-[11px] text-muted">Inclusive of discounts &amp; tax</span>
+                            </div>
+                            <span class="text-2xl font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(grandTotal)"></span>
+                        </div>
                     </div>
-                </div>
 
-                {{-- Notice Box --}}
-                <div class="rounded-2xl border border-line bg-canvas/30 p-3.5 text-xs text-muted space-y-1.5">
-                    <div class="flex items-center gap-1.5 font-bold text-ink">
-                        <x-icon name="alert-triangle" class="size-3.5 text-brand-500" />
-                        <span>Fulfillment Policy</span>
+                    {{-- Notice Box --}}
+                    <div class="rounded-2xl border border-line bg-canvas/30 p-3 text-[11px] text-muted space-y-1">
+                        <div class="flex items-center gap-1.5 font-bold text-ink">
+                            <x-icon name="alert-triangle" class="size-3.5 text-brand-500 shrink-0" />
+                            <span>Fulfillment Policy</span>
+                        </div>
+                        <p class="leading-relaxed">
+                            @if($isEdit)
+                                Changes update this draft order. Stock is issued only once full payment is confirmed.
+                            @else
+                                Review items and confirm full payment in the popup to complete the sale and generate the settled invoice immediately.
+                            @endif
+                        </p>
                     </div>
-                    <p class="leading-relaxed">
-                        @if($isEdit)
-                            Changes update this draft order. Stock is issued only once full payment is confirmed.
-                        @else
-                            Review items and confirm full payment in the popup to complete the sale and generate the settled invoice immediately.
-                        @endif
-                    </p>
+
+                    {{-- Submit Actions --}}
+                    <div class="space-y-2 pt-1">
+                        <button type="submit"
+                                @click="validateBeforeSubmit($event)"
+                                :disabled="rows.length === 0 || hasStockErrors"
+                                class="btn-scale w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed px-5 py-3 text-sm font-bold text-on-brand shadow-sm transition-all cursor-pointer">
+                            <x-icon name="check" class="size-4" />
+                            <span>{{ $isEdit ? 'Save Changes' : 'Create Sales Order' }}</span>
+                        </button>
+
+                        <a href="{{ $cancelUrl ?? route('sales-orders.index') }}"
+                           class="btn-scale w-full inline-flex items-center justify-center rounded-2xl border border-line bg-surface hover:bg-soft px-5 py-2.5 text-xs font-semibold text-ink transition-colors">
+                            Cancel
+                        </a>
+                    </div>
+
+                    {{-- Validation Warning Hint below button --}}
+                    <template x-if="hasStockErrors">
+                        <p class="text-center text-xs font-bold text-danger animate-pulse">
+                            ⚠️ Cannot submit: adjust quantities exceeding stock.
+                        </p>
+                    </template>
+                    <template x-if="rows.length === 0">
+                        <p class="text-center text-xs text-muted">
+                            Add at least one product to enable order placement.
+                        </p>
+                    </template>
                 </div>
-
-                {{-- Submit Actions --}}
-                <div class="space-y-2.5 pt-2">
-                    <button type="submit"
-                            @click="validateBeforeSubmit($event)"
-                            :disabled="rows.length === 0 || hasStockErrors"
-                            class="btn-scale w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed px-6 py-3 text-sm font-bold text-on-brand shadow-sm transition-all cursor-pointer">
-                        <x-icon name="check" class="size-4" />
-                        <span>{{ $isEdit ? 'Save Changes' : 'Create Sales Order' }}</span>
-                    </button>
-
-                    <a href="{{ $cancelUrl ?? route('sales-orders.index') }}"
-                       class="btn-scale w-full inline-flex items-center justify-center rounded-2xl border border-line bg-surface hover:bg-soft px-6 py-2.5 text-xs font-semibold text-ink transition-colors">
-                        Cancel
-                    </a>
-                </div>
-
-                {{-- Validation Warning Hint below button --}}
-                <template x-if="hasStockErrors">
-                    <p class="text-center text-xs font-bold text-danger animate-pulse">
-                        ⚠️ Cannot submit: adjust quantities exceeding stock.
-                    </p>
-                </template>
-                <template x-if="rows.length === 0">
-                    <p class="text-center text-xs text-muted">
-                        Add at least one product to enable order placement.
-                    </p>
-                </template>
             </div>
         </div>
     </div>
