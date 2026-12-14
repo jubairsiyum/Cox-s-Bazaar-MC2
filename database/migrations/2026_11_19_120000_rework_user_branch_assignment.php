@@ -19,22 +19,37 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasColumn('users', 'branch_id')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->dropConstrainedForeignId('branch_id');
+            });
+        }
+
         Schema::table('users', function (Blueprint $table) {
-            $table->dropConstrainedForeignId('branch_id');
+            $table->dropForeign(['location_id']);
         });
 
         Schema::table('users', function (Blueprint $table) {
             $table->renameColumn('location_id', 'branch_id');
+        });
+
+        Schema::table('users', function (Blueprint $table) {
+            $table->foreign('branch_id')->references('id')->on('locations')->nullOnDelete();
         });
     }
 
     public function down(): void
     {
         Schema::table('users', function (Blueprint $table) {
+            $table->dropForeign(['branch_id']);
+        });
+
+        Schema::table('users', function (Blueprint $table) {
             $table->renameColumn('branch_id', 'location_id');
         });
 
         Schema::table('users', function (Blueprint $table) {
+            $table->foreign('location_id')->references('id')->on('locations')->nullOnDelete();
             $table->foreignId('branch_id')->nullable()->after('status')
                 ->constrained('branches')->nullOnDelete();
         });
