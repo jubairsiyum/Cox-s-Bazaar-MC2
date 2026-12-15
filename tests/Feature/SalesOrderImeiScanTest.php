@@ -306,7 +306,7 @@ it('settles previous due together with a new sales order and exposes customer-co
         ->and((float) $customer->salesInvoices()->sum('due_amount'))->toBe(0.0)
         ->and((float) $cashAccount->fresh()->current_balance)->toBe(25000.0);
 
-    // 3. Verify Due Collections screens are accessible
-    $this->actingAs($user)->get(route('customer-collections.index'))->assertOk();
+    // 3. Verify the collections hub and payment form are accessible
+    $this->actingAs($user)->followingRedirects()->get(route('customer-collections.index'))->assertOk();
     $this->actingAs($user)->get(route('customer-collections.create', ['customer' => $customer->id]))->assertOk();
 });

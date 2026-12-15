@@ -17,57 +17,15 @@ use App\Services\CustomerCollectionService;
 use App\Services\DsrOperationsService;
 use App\Services\MoneyMath;
 use App\Services\SalesScope;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class CustomerCollectionController extends Controller
 {
-    /**
-     * Columns that the list can be sorted by.
-     *
-     * @var array<string>
-     */
-    protected const SORTABLE = ['collection_date', 'collection_no', 'amount', 'method'];
-
-    /**
-     * Display the collections register.
-     */
-    public function index(Request $request): View
-    {
-        $this->authorize('viewAny', CustomerCollection::class);
-
-        $perPage = (int) $request->input('per_page', 25);
-        if (! in_array($perPage, [10, 25, 50, 100], true)) {
-            $perPage = 25;
-        }
-
-        $sort = in_array($request->string('sort')->toString(), self::SORTABLE, true)
-            ? $request->string('sort')->toString()
-            : 'collection_date';
-        $direction = $request->string('direction')->toString() === 'asc' ? 'asc' : 'desc';
-
-        $collections = $this->filteredQuery($request)
-            ->orderBy($sort, $direction)
-            ->paginate($perPage)
-            ->withQueryString();
-
-        return view('customer-collections.index', [
-            'collections' => $collections,
-            'perPage' => $perPage,
-            'sort' => $sort,
-            'direction' => $direction,
-            'totals' => $this->totals($request),
-            'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'name']),
-            'locations' => SalesScope::scopeQuery(Location::query(), $request->user(), 'id')->active()->orderBy('name')->get(['id', 'name']),
-        ]);
-    }
-
     /**
      * Show the payment recording form, optionally prefilled for a customer or
      * a specific invoice ("Record Payment" from an invoice page).
@@ -217,7 +175,7 @@ class CustomerCollectionController extends Controller
 
         AuditService::deleted($customerCollection, "Collection '{$customerCollection->collection_no}' deleted.");
 
-        return redirect()->route('customer-collections.index')
+        return redirect()->route('collections.index', ['tab' => 'payments'])
             ->with('success', "Collection '{$customerCollection->collection_no}' deleted and invoice payments reversed.");
     }
 
@@ -268,42 +226,5 @@ class CustomerCollectionController extends Controller
                 'payment_due' => (float) $invoice->payment_due,
             ])
             ->all();
-    }
-
-    /**
-     * Base query for the register with all filters applied.
-     * Outlet Managers only see collections of their branch/location.
-     */
-    private function filteredQuery(Request $request): Builder
-    {
-        $query = CustomerCollection::query()
-            ->with(['customer', 'location', 'branch'])
-            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
-            ->when($request->filled('customer_id'), fn ($q) => $q->where('customer_id', (int) $request->input('customer_id')))
-            ->when($request->filled('method'), fn ($q) => $q->where('method', $request->string('method')->toString()))
-            ->when($request->filled('date_from'), fn ($q) => $q->where('collection_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
-            ->when($request->filled('date_to'), fn ($q) => $q->where('collection_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()));
-
-        $query = SalesScope::scopeQuery($query, $request->user());
-
-        return $query->when(
-            $request->filled('location_id') && ! SalesScope::isRestricted($request->user()),
-            fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))
-        );
-    }
-
-    /**
-     * Summary numbers for the register cards and table footer.
-     *
-     * @return array{total: int, amount: float}
-     */
-    private function totals(Request $request): array
-    {
-        $base = $this->filteredQuery($request);
-
-        return [
-            'total' => (int) (clone $base)->toBase()->count(),
-            'amount' => round((float) (clone $base)->toBase()->sum('amount'), 2),
-        ];
     }
 }

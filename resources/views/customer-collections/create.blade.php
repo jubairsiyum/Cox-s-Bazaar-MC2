@@ -7,8 +7,10 @@
 <div class="space-y-6" x-data="collectionForm({
         customerId: @js((int) old('customer_id', request('customer')) ?: null),
         invoices: @js($invoices),
+        preselectedInvoiceId: @js((int) ($preselectedInvoiceId ?? 0) ?: null),
+        initialAmount: @js((float) old('amount') ?: 0),
         allocations: @js(collect(old('allocations', []))->map(fn ($row) => ['sales_invoice_id' => (int) ($row['sales_invoice_id'] ?? 0), 'amount' => (float) ($row['amount'] ?? 0)])->values()->all())
-    })">
+    })" x-init="init()">
     {{-- Header --}}
     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
@@ -20,7 +22,7 @@
                 <span class="text-muted/60">/</span>
                 <span class="text-muted">Sales</span>
                 <span class="text-muted/60">/</span>
-                <a href="{{ route('customer-collections.index') }}" class="hover:text-brand-500 transition-colors">Collections</a>
+                <a href="{{ route('collections.index', ['tab' => 'payments']) }}" class="hover:text-brand-500 transition-colors">Collections</a>
                 <span class="text-muted/60">/</span>
                 <span class="font-medium text-ink">Record Payment</span>
             </nav>
@@ -38,7 +40,7 @@
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
-            <a href="{{ route('customer-collections.index') }}"
+            <a href="{{ route('collections.index', ['tab' => 'payments']) }}"
                class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
                 <x-svg.arrow-left class="size-4" />
                 <span>Back to Collections</span>
@@ -242,10 +244,12 @@
                                     <input type="number" min="0.01" step="0.01" :max="invoiceById(row.sales_invoice_id)?.payment_due"
                                            :name="`allocations[${index}][amount]`"
                                            x-model.number="row.amount"
+                                           @input="syncAmountFromAllocations()"
+                                           @change="clampAllocationAmount(row)"
                                            class="w-36 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink tabular-nums shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
                                 </td>
                                 <td class="py-3 px-5">
-                                    <button type="button" @click="row.amount = invoiceById(row.sales_invoice_id)?.payment_due || 0"
+                                    <button type="button" @click="row.amount = invoiceById(row.sales_invoice_id)?.payment_due || 0; syncAmountFromAllocations()"
                                             class="rounded-lg border border-line bg-soft px-2 py-1 text-[11px] font-semibold text-muted hover:border-brand-500 hover:text-brand-500 transition-colors cursor-pointer">
                                         Full Due
                                     </button>
@@ -296,7 +300,7 @@
 
             <div class="border-t border-line bg-canvas/30 px-5 sm:px-6 py-5">
                 <div class="flex items-center justify-end gap-2.5">
-                    <a href="{{ route('customer-collections.index') }}"
+                    <a href="{{ route('collections.index', ['tab' => 'payments']) }}"
                        class="btn-scale inline-flex items-center justify-center rounded-2xl border border-line bg-surface px-5 py-2.5 text-xs sm:text-sm font-semibold text-ink hover:bg-soft transition-colors">
                         Cancel
                     </a>
@@ -317,7 +321,22 @@ function collectionForm(state) {
         customerId: state.customerId || null,
         invoices: state.invoices || [],
         allocations: state.allocations || [],
-        amount: 0,
+        preselectedInvoiceId: state.preselectedInvoiceId || null,
+        amount: parseFloat(state.initialAmount) || 0,
+
+        init() {
+            // Deep link from an invoice page "Collect" button (?invoice=…):
+            // put that invoice straight into the allocation table with its
+            // full due, instead of leaving it as an "Add Another Invoice" chip.
+            if (this.preselectedInvoiceId
+                && ! this.allocations.some(row => row.sales_invoice_id === this.preselectedInvoiceId)) {
+                const invoice = this.invoiceById(this.preselectedInvoiceId);
+                if (invoice) {
+                    this.allocations.unshift({ sales_invoice_id: invoice.id, amount: parseFloat(invoice.payment_due) || 0 });
+                }
+            }
+            this.syncAmountFromAllocations();
+        },
 
         formatMoney(value) {
             if (typeof window.formatBDT === 'function') {
@@ -330,11 +349,31 @@ function collectionForm(state) {
             return this.invoices.find(invoice => invoice.id === id) || null;
         },
 
+        /** Keep the payable Amount equal to the total allocated across invoices. */
+        syncAmountFromAllocations() {
+            this.amount = Math.round(this.allocatedTotal * 100) / 100;
+        },
+
+        /** Clamp a typed allocation to the invoice's outstanding due (partial is fine). */
+        clampAllocationAmount(row) {
+            const due = parseFloat(this.invoiceById(row.sales_invoice_id)?.payment_due) || 0;
+            let value = parseFloat(row.amount);
+            if (isNaN(value) || value < 0) {
+                value = 0;
+            }
+            if (due > 0 && value > due) {
+                value = due;
+            }
+            row.amount = Math.round(value * 100) / 100;
+            this.syncAmountFromAllocations();
+        },
+
         async onCustomerChange() {
             this.allocations = [];
 
             if (! this.customerId) {
                 this.invoices = [];
+                this.syncAmountFromAllocations();
                 return;
             }
 
@@ -351,12 +390,13 @@ function collectionForm(state) {
             } catch (error) {
                 this.invoices = [];
             }
+            this.syncAmountFromAllocations();
         },
 
         addAllocation(invoice) {
             if (! this.allocations.some(row => row.sales_invoice_id === invoice.id)) {
-                this.allocations.push({ sales_invoice_id: invoice.id, amount: invoice.payment_due });
-                this.amount = this.allocatedTotal;
+                this.allocations.push({ sales_invoice_id: invoice.id, amount: parseFloat(invoice.payment_due) || 0 });
+                this.syncAmountFromAllocations();
             }
         },
 

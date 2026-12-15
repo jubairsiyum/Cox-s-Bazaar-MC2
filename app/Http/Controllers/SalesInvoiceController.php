@@ -11,6 +11,7 @@ use App\Exports\SalesInvoiceExport;
 use App\Http\Requests\SalesInvoice\StoreSalesInvoiceRequest;
 use App\Http\Requests\SalesInvoice\UpdateSalesInvoiceRequest;
 use App\Models\Customer;
+use App\Models\CustomerCollection;
 use App\Models\DsrProfile;
 use App\Models\Location;
 use App\Models\SalesInvoice;
@@ -27,6 +28,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -89,31 +91,57 @@ class SalesInvoiceController extends Controller
     }
 
     /**
-     * Collections — every distributor invoice in one list: generated from a
-     * sales order or rung up on the POS alike, scoped to the user's own
-     * branch/location like the rest of the sales section.
+     * Collections — the unified sales-collection hub. The "Invoices" tab lists
+     * every distributor invoice (orders and POS alike) with their due, and the
+     * "Payments" tab is the customer due-collection register formerly kept on
+     * its own screen. Both are scoped to the user's branch/location.
      */
     public function distributorIndex(Request $request): View
     {
         $this->authorize('viewAny', SalesInvoice::class);
+
+        $tab = $request->string('tab')->toString() === 'payments' ? 'payments' : 'invoices';
 
         $perPage = (int) $request->input('per_page', 25);
         if (! in_array($perPage, [10, 25, 50, 100], true)) {
             $perPage = 25;
         }
 
-        $invoices = $this->distributorQuery($request)
-            ->orderBy('invoice_date', 'desc')
-            ->paginate($perPage)
-            ->withQueryString();
+        $invoices = $tab === 'invoices'
+            ? $this->distributorQuery($request)
+                ->orderBy('invoice_date', 'desc')
+                ->paginate($perPage)
+                ->withQueryString()
+            : null;
+
+        $paymentTotals = null;
+        $payments = null;
+        if ($tab === 'payments') {
+            $payments = $this->collectionPaymentsQuery($request)
+                ->with(['customer', 'location', 'branch'])
+                ->withCount('allocations')
+                ->orderByDesc('collection_date')
+                ->paginate($perPage)
+                ->withQueryString();
+
+            $paymentTotalsQuery = $this->collectionPaymentsQuery($request);
+            $paymentTotals = [
+                'total' => (int) (clone $paymentTotalsQuery)->count(),
+                'amount' => round((float) (clone $paymentTotalsQuery)->sum('customer_collections.amount'), 2),
+            ];
+        }
 
         return view('collections.index', [
+            'tab' => $tab,
             'invoices' => $invoices,
+            'payments' => $payments,
             'perPage' => $perPage,
             'customers' => Customer::query()->active()->orderBy('name')->get(['id', 'name']),
             'locations' => SalesScope::scopeQuery(Location::query(), $request->user(), 'id')->active()->orderBy('name')->get(['id', 'name']),
             'statusOptions' => SalesInvoiceStatus::options(),
             'canFilterBranch' => ! SalesScope::isRestricted($request->user()),
+            'stats' => $this->collectionStats($request),
+            'paymentTotals' => $paymentTotals,
         ]);
     }
 
@@ -482,6 +510,50 @@ class SalesInvoiceController extends Controller
         return SalesInvoice::query()
             ->with(['customer' => fn ($q) => $q->withTrashed(), 'location', 'items.unit.product'])
             ->applyFilters($request->all(), $request->user());
+    }
+
+    /**
+     * The customer due-collection register (payments tab) with all filters
+     * applied and branch/location scoping for restricted users.
+     */
+    private function collectionPaymentsQuery(Request $request): Builder
+    {
+        $query = CustomerCollection::query()
+            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
+            ->when($request->filled('customer_id'), fn ($q) => $q->where('customer_id', (int) $request->input('customer_id')))
+            ->when($request->filled('method'), fn ($q) => $q->where('method', $request->string('method')->toString()))
+            ->when($request->filled('date_from'), fn ($q) => $q->where('collection_date', '>=', Carbon::parse($request->string('date_from')->toString())->toDateString()))
+            ->when($request->filled('date_to'), fn ($q) => $q->where('collection_date', '<', Carbon::parse($request->string('date_to')->toString())->addDay()->toDateString()));
+
+        $query = SalesScope::scopeQuery($query, $request->user());
+
+        return $query->when(
+            $request->filled('location_id') && ! SalesScope::isRestricted($request->user()),
+            fn (Builder $q) => $q->where('location_id', (int) $request->input('location_id'))
+        );
+    }
+
+    /**
+     * Hub summary numbers: outstanding due on posted invoices and the total
+     * collected through customer payments, both branch-scoped.
+     *
+     * @return array{outstanding_due: float, open_invoices: int, collected: float}
+     */
+    private function collectionStats(Request $request): array
+    {
+        $due = SalesScope::scopeQuery(SalesInvoice::query(), $request->user())
+            ->toBase()
+            ->selectRaw('coalesce(sum(case when status = ? then due_amount else 0 end), 0) as outstanding_due, sum(case when status = ? and due_amount > 0 then 1 else 0 end) as open_invoices', [
+                SalesInvoiceStatus::Posted->value,
+                SalesInvoiceStatus::Posted->value,
+            ])
+            ->first();
+
+        return [
+            'outstanding_due' => round((float) ($due->outstanding_due ?? 0), 2),
+            'open_invoices' => (int) ($due->open_invoices ?? 0),
+            'collected' => round((float) SalesScope::scopeQuery(CustomerCollection::query(), $request->user())->sum('amount'), 2),
+        ];
     }
 
     /**

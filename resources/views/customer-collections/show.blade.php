@@ -16,7 +16,7 @@
                 <span class="text-muted/60">/</span>
                 <span class="text-muted">Sales</span>
                 <span class="text-muted/60">/</span>
-                <a href="{{ route('customer-collections.index') }}" class="hover:text-brand-500 transition-colors">Collections</a>
+                <a href="{{ route('collections.index', ['tab' => 'payments']) }}" class="hover:text-brand-500 transition-colors">Collections</a>
                 <span class="text-muted/60">/</span>
                 <span class="font-medium text-ink">{{ $collection->collection_no }}</span>
             </nav>
@@ -31,7 +31,7 @@
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap shrink-0">
-            <a href="{{ route('customer-collections.index') }}"
+            <a href="{{ route('collections.index', ['tab' => 'payments']) }}"
                class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:bg-soft hover:text-brand-500 transition-colors">
                 <x-svg.arrow-left class="size-4" />
                 <span>Back</span>

@@ -78,14 +78,15 @@ it('scopes the collections list to the own location for outlet managers', functi
         ->assertDontSee($otherInvoice->invoice_no);
 });
 
-it('404s the retired customer collections screens', function () {
+it('redirects the retired due collections index into the unified collections hub', function () {
     actingAsSuperAdmin();
 
-    $this->get('/customer-collections')->assertNotFound();
+    $this->get('/customer-collections')->assertRedirect('/collections?tab=payments');
 
-    $this->get('/customer-collections/create')->assertNotFound();
-
-    $this->get('/customer-collections/customer-invoices')->assertNotFound();
+    $this->get(route('collections.index', ['tab' => 'payments']))
+        ->assertOk()
+        ->assertSee('Record Payment')
+        ->assertSee('No collections found.');
 });
 
 it('shows the complete display details for order-generated distributor invoices', function () {
@@ -304,4 +305,33 @@ it('filters collections by source, customer, walk-in, date range, and per_page',
         ->assertSee($posWalkinToday->invoice_no)
         ->assertSee($orderOther->invoice_no)
         ->assertDontSee($orderNamedOld->invoice_no);
+});
+
+it('deep-links the collect button invoice into the payment allocation state', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $customer = Customer::factory()->create();
+    $location = Location::factory()->create();
+
+    $invoice = SalesInvoice::factory()->posted()->create([
+        'customer_id' => $customer->id,
+        'location_id' => $location->id,
+        'subtotal' => 20000,
+        'grand_total' => 20000,
+        'paid_amount' => 0,
+        'due_amount' => 20000,
+    ]);
+    $invoice->items()->create(['unit_id' => $unit->id, 'quantity' => 2, 'unit_price' => 10000, 'discount' => 0, 'subtotal' => 20000]);
+
+    $this->get(route('customer-collections.create', ['customer' => $customer->id, 'invoice' => $invoice->id]))
+        ->assertOk()
+        ->assertSee('Record Customer Payment')
+        ->assertSee(sprintf('preselectedInvoiceId: %d', $invoice->id))
+        ->assertSee($invoice->invoice_no);
+
+    // A stale invoice param (paid off or another customer's) must not preselect.
+    $this->get(route('customer-collections.create', ['customer' => $customer->id, 'invoice' => 99999]))
+        ->assertOk()
+        ->assertSee('preselectedInvoiceId: null');
 });

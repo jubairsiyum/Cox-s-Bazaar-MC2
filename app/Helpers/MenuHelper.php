@@ -100,7 +100,6 @@ class MenuHelper
                     ['name' => 'Sales Invoices', 'path' => '/sales-invoices', 'canany' => ['sales-invoices.view', 'sales-invoices.manage', 'sales-invoices.post']],
                     ['name' => 'Sales Returns', 'path' => '/sales-returns', 'can' => 'sales-returns.manage'],
                     ['name' => 'Collections', 'path' => '/collections', 'canany' => ['sales-invoices.view', 'sales-invoices.manage', 'customer-collections.manage']],
-                    ['name' => 'Due Collections', 'path' => '/customer-collections', 'canany' => ['customer-collections.manage', 'sales-invoices.manage']],
                     ['name' => 'Monthly Targets', 'path' => '/branch-targets', 'canany' => ['sales-invoices.view', 'finance.view']],
                 ],
             ],
@@ -251,6 +250,11 @@ class MenuHelper
 
         // Route customer edit page to the "New Customer" (Add/Update Customers) menu item
         if ($trimmed === 'customers/create' && request()->routeIs('customers.edit')) {
+            return true;
+        }
+
+        // Customer collection payment screens live under the unified Collections hub
+        if ($trimmed === 'collections' && request()->is('customer-collections/*')) {
             return true;
         }
 

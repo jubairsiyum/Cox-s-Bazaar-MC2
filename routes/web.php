@@ -791,8 +791,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     /*
-    | Collections — every distributor (sales) invoice in one list, plus
-    | Customer Collections for settling Due invoices later.
+    | Collections — one unified section: every distributor (sales) invoice in
+    | the first tab and the customer payment (due collection) register in the
+    | second, plus recording collections against open invoices. The legacy
+    | standalone "Due Collections" register rolled into this single hub.
     */
     Route::middleware('permission:sales-invoices.view|sales-invoices.manage|customer-collections.manage')->group(function () use ($salesInvoiceController) {
         Route::get('collections', [$salesInvoiceController, 'distributorIndex'])->name('collections.index');
@@ -800,7 +802,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::middleware('permission:customer-collections.manage|sales-invoices.manage')->group(function () {
         $customerCollectionController = CustomerCollectionController::class;
-        Route::get('customer-collections', [$customerCollectionController, 'index'])->name('customer-collections.index');
+        // Rolled into the unified Collections section (payments tab).
+        Route::redirect('customer-collections', '/collections?tab=payments')->name('customer-collections.index');
         Route::get('customer-collections/create', [$customerCollectionController, 'create'])->name('customer-collections.create');
         Route::get('customer-collections/customer-invoices', [$customerCollectionController, 'customerInvoices'])->name('customer-collections.customer-invoices');
         Route::post('customer-collections', [$customerCollectionController, 'store'])->name('customer-collections.store');

@@ -37,6 +37,10 @@
         oldPaymentMethod: @js(old('payment_method', '')),
         oldAmountReceived: @js(old('amount_received', '')),
         customers: @js($customerDirectory),
+        initialCustomerName: @js(old('customer_name', $isEdit ? ($order->customer?->name ?? '') : '')),
+        initialCustomerId: @js(old('customer_id', $isEdit ? $order->customer_id : '')),
+        initialMobileNo: @js(old('mobile_no', $isEdit ? ($order->customer?->mobile ?? $order->customer?->tel_no ?? '') : '')),
+        initialCustomerEmail: @js(old('customer_email', $isEdit ? ($order->customer?->email ?? '') : '')),
         initialUnits: @js($initialUnits),
         locationId: @js($defaultLocationId),
         locations: @js($locations->map(fn ($l) => ['id' => (int) $l->id, 'name' => $l->name])->values())
@@ -129,25 +133,73 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     
-                    {{-- Customer Picker with datalist --}}
+                    {{-- Customer Picker — Select2-style searchable combobox --}}
                     <div>
-                        <label for="customer_name" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
+                        <label for="customer_picker_input" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                             Customer Name<span class="text-danger">*</span>
                         </label>
-                        <div class="relative">
-                            <input type="text" id="customer_name" name="customer_name" list="customer_options" autocomplete="off" required
-                                   @input="clearClientError('customer_name')"
-                                   value="{{ old('customer_name', $isEdit ? $order->customer?->name : '') }}"
-                                   placeholder="Search an existing customer or type a new name..."
-                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_name') border-danger @enderror"
+                        <div class="relative" @click.outside="closeCustomerPicker()">
+                            {{-- No name attr + readonly-until-interaction: stops the browser's autofill popup (email/profile suggestions). Value is submitted via the hidden customer_name field below. --}}
+                            <input type="text" id="customer_picker_input" autocomplete="off" required readonly
+                                   x-model="customerName"
+                                   @pointerdown="$el.removeAttribute('readonly')"
+                                   @focus="openCustomerPicker(); $el.removeAttribute('readonly')"
+                                   @input="onCustomerInput()"
+                                   @keydown="onCustomerKeydown($event)"
+                                   placeholder="Search by name or mobile, or type a new name..."
+                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 pr-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_name') border-danger @enderror"
                                    :class="clientErrors.customer_name ? 'border-danger ring-2 ring-danger/20' : ''">
-                            <datalist id="customer_options">
-                                @foreach($customerDirectory as $customer)
-                                    <option value="{{ $customer['name'] }}"></option>
-                                @endforeach
-                            </datalist>
+                            <x-icon name="search" class="size-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+                            <button type="button" x-show="customerName.trim() !== ''" x-cloak
+                                    @click="clearCustomer()"
+                                    class="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-muted hover:text-danger hover:bg-soft transition-colors cursor-pointer"
+                                    title="Clear customer">
+                                <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                            </button>
+
+                            {{-- Select2-style dropdown panel --}}
+                            <div x-show="customerPickerOpen" x-cloak
+                                 x-transition:enter="transition ease-out duration-100"
+                                 x-transition:enter-start="opacity-0 -translate-y-1"
+                                 x-transition:enter-end="opacity-100 translate-y-0"
+                                 @mousedown.prevent
+                                 class="absolute left-0 right-0 z-40 mt-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
+                                <div class="max-h-64 overflow-y-auto custom-scrollbar p-1.5">
+                                    <template x-for="(item, index) in customerOptions" :key="item.id">
+                                        <button type="button"
+                                                @click="chooseCustomer(item)"
+                                                @mouseenter="customerHighlight = index"
+                                                class="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer"
+                                                :class="customerHighlight === index ? 'bg-brand-500/10' : ''">
+                                            <div class="min-w-0">
+                                                <div class="truncate text-sm font-semibold text-ink" x-text="item.name"></div>
+                                                <div class="text-[11px] text-muted tabular-nums" x-text="item.mobile || item.tel_no || 'No phone'"></div>
+                                            </div>
+                                            <template x-if="(parseFloat(item.outstanding_due) || 0) > 0">
+                                                <span class="shrink-0 rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-bold text-warning ring-1 ring-warning/20 tabular-nums"
+                                                      x-text="'Due ' + formatMoney(item.outstanding_due)"></span>
+                                            </template>
+                                        </button>
+                                    </template>
+
+                                    <button type="button" x-show="canCreateCustomer" x-cloak
+                                            @click="createCustomerFromInput()"
+                                            @mouseenter="customerHighlight = customerOptions.length"
+                                            class="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-brand-500 hover:bg-brand-500/10 transition-colors cursor-pointer"
+                                            :class="customerHighlight === customerOptions.length ? 'bg-brand-500/10' : ''">
+                                        <x-icon name="plus" class="size-4 shrink-0" />
+                                        <span class="truncate">Create new customer “<span x-text="customerName.trim()"></span>”</span>
+                                    </button>
+
+                                    <div x-show="customerOptions.length === 0 && !canCreateCustomer" x-cloak
+                                         class="px-3 py-4 text-center text-xs text-muted">
+                                        No matching customers found.
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <input type="hidden" id="customer_id" name="customer_id" value="{{ old('customer_id', $isEdit ? $order->customer_id : '') }}">
+                        <input type="hidden" name="customer_name" x-model="customerName">
+                        <input type="hidden" id="customer_id" name="customer_id" x-model="selectedCustomerId">
                         <p class="mt-1.5 text-xs text-muted">Search an existing customer or type a new name to add one.</p>
                         <p x-show="clientErrors.customer_name" x-cloak x-text="clientErrors.customer_name" class="mt-1 text-xs font-semibold text-danger"></p>
                         @error('customer_id')
@@ -165,8 +217,8 @@
                         </label>
                         <div class="relative">
                             <input type="text" id="mobile_no" name="mobile_no" required
+                                   x-model="mobileNo"
                                    @input="clearClientError('mobile_no')"
-                                   value="{{ old('mobile_no', $isEdit ? ($order->customer?->mobile ?? $order->customer?->tel_no) : '') }}"
                                    placeholder="e.g. 018XXXXXXXX"
                                    class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('mobile_no') border-danger @enderror"
                                    :class="clientErrors.mobile_no ? 'border-danger ring-2 ring-danger/20' : ''">
@@ -186,7 +238,7 @@
                         </label>
                         <div class="relative">
                             <input type="email" id="customer_email" name="customer_email"
-                                   value="{{ old('customer_email', $isEdit ? $order->customer?->email : '') }}"
+                                   x-model="customerEmail"
                                    placeholder="customer@example.com"
                                    class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_email') border-danger @enderror">
                             <x-icon name="mail" class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -301,10 +353,10 @@
                                 <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                             </button>
                             <button type="button"
-                                    @click="openScanner()"
+                                    @click="startScanner()"
                                     :disabled="!hasBranch"
                                     class="inline-flex items-center gap-1 rounded-lg border border-brand-500/30 bg-brand-500/10 px-2.5 py-1 text-[11px] font-semibold text-brand-500 hover:bg-brand-500 hover:text-on-brand disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                                    title="Open Barcode / IMEI Scanner">
+                                    title="Activate IMEI / barcode scanner — scanned products are added automatically">
                                 <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"/>
                                 </svg>
@@ -316,9 +368,11 @@
                     {{-- Scan Feedback Banner --}}
                     <div x-show="scanFeedback.message !== ''" x-cloak
                          class="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all"
-                         :class="scanFeedback.type === 'success'
-                             ? 'border-success/30 bg-success/10 text-success'
-                             : 'border-danger/30 bg-danger/10 text-danger'">
+                         :class="{
+                             'border-success/30 bg-success/10 text-success': scanFeedback.type === 'success',
+                             'border-danger/30 bg-danger/10 text-danger': scanFeedback.type === 'error',
+                             'border-brand-500/30 bg-brand-500/10 text-brand-500': scanFeedback.type === 'info'
+                         }">
                         <span x-text="scanFeedback.message"></span>
                         <button type="button" @click="scanFeedback = { type: '', message: '' }" class="opacity-70 hover:opacity-100 cursor-pointer">&times;</button>
                     </div>
@@ -702,56 +756,6 @@
         </div>
     </div>
 
-    {{-- IMEI / Barcode Scanner Modal --}}
-    <div x-show="showScannerModal"
-         x-cloak
-         @keydown.escape.window="closeScanner()"
-         class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
-         role="dialog"
-         aria-modal="true">
-        <div x-show="showScannerModal"
-             x-transition.opacity
-             @click="closeScanner()"
-             class="fixed inset-0 bg-ink/50 backdrop-blur-xs"></div>
-
-        <div x-show="showScannerModal"
-             x-transition
-             class="relative z-10 w-full max-w-md rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-2xl space-y-4">
-            <div class="flex items-center justify-between gap-3 border-b border-line pb-3">
-                <div>
-                    <h3 class="text-base font-bold text-ink">Scan IMEI / Barcode</h3>
-                    <p class="text-xs text-muted" x-text="scannerStatus"></p>
-                </div>
-                <button type="button" @click="closeScanner()"
-                        class="rounded-xl p-1.5 text-muted hover:bg-soft hover:text-ink cursor-pointer">
-                    <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-
-            <div class="overflow-hidden rounded-2xl border border-line bg-black/90 aspect-video flex items-center justify-center">
-                <video x-ref="scannerVideo" class="w-full h-full object-cover" playsinline muted></video>
-            </div>
-
-            <div x-show="scanFeedback.message !== ''"
-                 class="rounded-xl border px-3 py-2 text-xs font-semibold"
-                 :class="scanFeedback.type === 'success' ? 'border-success/30 bg-success/10 text-success' : 'border-danger/30 bg-danger/10 text-danger'"
-                 x-text="scanFeedback.message"></div>
-
-            <div class="flex items-center gap-2">
-                <input type="text"
-                       x-ref="modalScannerInput"
-                       x-model="scannerInputValue"
-                       @keydown.enter.prevent="submitModalScanner()"
-                       placeholder="Scan with USB/Bluetooth scanner or type IMEI..."
-                       class="flex-1 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-muted focus:border-brand-500 focus:outline-hidden focus:ring-2 focus:ring-brand-500/20">
-                <button type="button" @click="submitModalScanner()"
-                        class="rounded-xl bg-brand-500 hover:bg-brand-600 px-4 py-2 text-xs font-semibold text-on-brand cursor-pointer">
-                    Add
-                </button>
-            </div>
-        </div>
-    </div>
-
     {{-- Executive Confirm Order & Payment Modal --}}
     <div x-show="showConfirmModal"
          x-cloak
@@ -1062,73 +1066,6 @@
     </div>
 </div>
 
-<script type="application/json" id="customer-contact-directory">@json($customerDirectory)</script>
-
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    var nameInput = document.getElementById('customer_name');
-    var idInput = document.getElementById('customer_id');
-    var mobileInput = document.getElementById('mobile_no');
-    var emailInput = document.getElementById('customer_email');
-    var directoryBlock = document.getElementById('customer-contact-directory');
-
-    if (!nameInput || !idInput || !mobileInput || !emailInput || !directoryBlock) {
-        return;
-    }
-
-    var directory = [];
-    try {
-        directory = JSON.parse(directoryBlock.textContent) || [];
-    } catch (error) {
-        directory = [];
-    }
-
-    function normalizeName(value) {
-        return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
-    }
-
-    function findCustomerByName(value) {
-        var key = normalizeName(value);
-        if (key === '') {
-            return null;
-        }
-
-        for (var i = 0; i < directory.length; i++) {
-            if (normalizeName(directory[i].name) === key) {
-                return directory[i];
-            }
-        }
-
-        return null;
-    }
-
-    var mobileAutofilled = false;
-
-    function syncCustomerFields() {
-        var customer = findCustomerByName(nameInput.value);
-
-        if (customer) {
-            idInput.value = String(customer.id);
-            mobileInput.value = customer.mobile || customer.tel_no || '';
-            emailInput.value = customer.email || '';
-            mobileAutofilled = true;
-            return;
-        }
-
-        idInput.value = '';
-
-        if (mobileAutofilled) {
-            mobileInput.value = '';
-            emailInput.value = '';
-            mobileAutofilled = false;
-        }
-    }
-
-    nameInput.addEventListener('input', syncCustomerFields);
-    nameInput.addEventListener('change', syncCustomerFields);
-});
-</script>
-
 <script>
 function orderForm(state) {
     const mapUnit = (unit) => ({
@@ -1182,6 +1119,13 @@ function orderForm(state) {
         modalCustomerMobile: '',
         modalCustomerEmail: '',
         customers: Array.isArray(state.customers) ? state.customers : [],
+        customerName: String(state.initialCustomerName || ''),
+        selectedCustomerId: state.initialCustomerId !== null && state.initialCustomerId !== undefined ? String(state.initialCustomerId) : '',
+        mobileNo: String(state.initialMobileNo || ''),
+        customerEmail: String(state.initialCustomerEmail || ''),
+        customerPickerOpen: false,
+        customerHighlight: 0,
+        mobileAutofilled: false,
         previousCustomerDue: 0,
         previousOpenInvoices: 0,
         settlePreviousDue: false,
@@ -1197,13 +1141,12 @@ function orderForm(state) {
         isSearching: false,
         barcodeUnit: null,
         scanFeedback: { type: '', message: '' },
-        showScannerModal: false,
-        scannerStatus: '',
-        scannerStream: null,
-        scannerTimer: null,
-        scannerInputValue: '',
 
         init() {
+            if (this.selectedCustomerId !== '') {
+                this.mobileAutofilled = true;
+            }
+
             if (this.hasBranch) {
                 if (!this.isCatalogueLoaded) {
                     this.loadCatalogue();
@@ -1222,6 +1165,138 @@ function orderForm(state) {
             this.searchQuery = '';
             this.barcodeUnit = null;
             this.loadCatalogue();
+        },
+
+        // ── Customer picker (Select2-style combobox) ────────────────
+
+        normalizeCustomerName(value) {
+            return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        },
+
+        get customerOptions() {
+            const term = this.customerName.trim().toLowerCase();
+            if (term === '') {
+                return this.customers;
+            }
+
+            return this.customers
+                .filter(c =>
+                    String(c.name || '').toLowerCase().includes(term)
+                    || String(c.mobile || '').toLowerCase().includes(term)
+                    || String(c.tel_no || '').toLowerCase().includes(term));
+        },
+
+        get exactCustomerMatch() {
+            const key = this.normalizeCustomerName(this.customerName);
+            if (key === '') return null;
+            return this.customers.find(c => this.normalizeCustomerName(c.name) === key) || null;
+        },
+
+        get canCreateCustomer() {
+            return this.customerName.trim() !== '' && !this.exactCustomerMatch;
+        },
+
+        openCustomerPicker() {
+            this.customerPickerOpen = true;
+            this.customerHighlight = 0;
+        },
+
+        closeCustomerPicker() {
+            this.customerPickerOpen = false;
+        },
+
+        onCustomerInput() {
+            this.openCustomerPicker();
+            this.clearClientError('customer_name');
+
+            const exact = this.exactCustomerMatch;
+            if (exact) {
+                this.selectedCustomerId = String(exact.id);
+                this.mobileNo = exact.mobile || exact.tel_no || '';
+                this.customerEmail = exact.email || '';
+                this.mobileAutofilled = true;
+                return;
+            }
+
+            this.selectedCustomerId = '';
+            if (this.mobileAutofilled) {
+                this.mobileNo = '';
+                this.customerEmail = '';
+                this.mobileAutofilled = false;
+            }
+        },
+
+        onCustomerKeydown(event) {
+            const total = this.customerOptions.length + (this.canCreateCustomer ? 1 : 0);
+
+            if (!this.customerPickerOpen) {
+                if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    this.openCustomerPicker();
+                }
+                return;
+            }
+
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                if (total > 0) {
+                    this.customerHighlight = (this.customerHighlight + 1) % total;
+                }
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                if (total > 0) {
+                    this.customerHighlight = (this.customerHighlight - 1 + total) % total;
+                }
+            } else if (event.key === 'Enter') {
+                if (total > 0) {
+                    event.preventDefault();
+                    if (this.customerHighlight < this.customerOptions.length) {
+                        this.chooseCustomer(this.customerOptions[this.customerHighlight]);
+                    } else if (this.canCreateCustomer) {
+                        this.createCustomerFromInput();
+                    }
+                } else {
+                    this.closeCustomerPicker();
+                }
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                this.closeCustomerPicker();
+            } else if (event.key === 'Tab') {
+                this.closeCustomerPicker();
+            }
+        },
+
+        chooseCustomer(item) {
+            this.customerName = item.name;
+            this.selectedCustomerId = String(item.id);
+            this.mobileNo = item.mobile || item.tel_no || '';
+            this.customerEmail = item.email || '';
+            this.mobileAutofilled = true;
+            this.clearClientError('customer_name');
+            this.closeCustomerPicker();
+        },
+
+        createCustomerFromInput() {
+            this.selectedCustomerId = '';
+            if (this.mobileAutofilled) {
+                this.mobileNo = '';
+                this.customerEmail = '';
+                this.mobileAutofilled = false;
+            }
+            this.clearClientError('customer_name');
+            this.closeCustomerPicker();
+            this.$nextTick(() => document.getElementById('mobile_no')?.focus());
+        },
+
+        clearCustomer() {
+            this.customerName = '';
+            this.selectedCustomerId = '';
+            if (this.mobileAutofilled) {
+                this.mobileNo = '';
+                this.customerEmail = '';
+                this.mobileAutofilled = false;
+            }
+            this.openCustomerPicker();
         },
 
         productSpecsText(unit) {
@@ -1415,79 +1490,18 @@ function orderForm(state) {
             await this.scanOrAddExactMatch();
         },
 
-        async openScanner() {
+        /**
+         * Arm the barcode/IMEI scanner: focus the scan input so the next
+         * hardware (keyboard-wedge) scan lands here and auto-adds the exact
+         * product with its IMEI. No camera preview is involved.
+         */
+        startScanner() {
             if (!this.hasBranch) return;
-            this.showScannerModal = true;
-            this.scannerInputValue = '';
-            this.scannerStatus = 'Ready — point camera at barcode/IMEI or scan with your scanner.';
-            this.$nextTick(() => this.$refs.modalScannerInput?.focus());
-
-            if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-                this.scannerStatus = 'Camera unavailable in this browser. Use your USB/Bluetooth scanner or type IMEI below.';
-                return;
-            }
-
-            try {
-                this.scannerStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: 'environment' },
-                    audio: false
-                });
-                await this.$nextTick();
-                const video = this.$refs.scannerVideo;
-                if (video) {
-                    video.srcObject = this.scannerStream;
-                    await video.play();
-                }
-
-                if ('BarcodeDetector' in window) {
-                    const detector = new window.BarcodeDetector({
-                        formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code', 'itf']
-                    });
-                    this.scannerStatus = 'Camera active — hold IMEI barcode in front of the camera.';
-                    this.scannerTimer = setInterval(async () => {
-                        if (!this.showScannerModal || !video || video.readyState < 2) return;
-                        try {
-                            const codes = await detector.detect(video);
-                            if (codes.length > 0 && codes[0].rawValue) {
-                                const detected = String(codes[0].rawValue).trim();
-                                if (detected) {
-                                    await this.handleHardwareScan(detected);
-                                }
-                            }
-                        } catch (e) {
-                            // Ignore transient frame decode errors
-                        }
-                    }, 350);
-                } else {
-                    this.scannerStatus = 'Camera preview active (auto-decode requires Chrome/Edge). You can also scan with a USB/Bluetooth scanner below.';
-                }
-            } catch (err) {
-                this.scannerStatus = 'Camera permission denied or no camera found. Scan with your USB/Bluetooth scanner or type IMEI below.';
-            }
-        },
-
-        closeScanner() {
-            this.showScannerModal = false;
-            if (this.scannerTimer) {
-                clearInterval(this.scannerTimer);
-                this.scannerTimer = null;
-            }
-            if (this.scannerStream) {
-                this.scannerStream.getTracks().forEach(t => t.stop());
-                this.scannerStream = null;
-            }
-            if (this.$refs.scannerVideo) {
-                this.$refs.scannerVideo.srcObject = null;
-            }
-            this.$nextTick(() => this.$refs.searchInput?.focus());
-        },
-
-        async submitModalScanner() {
-            const code = String(this.scannerInputValue || '').trim();
-            if (!code) return;
-            this.scannerInputValue = '';
-            await this.handleHardwareScan(code);
-            this.$nextTick(() => this.$refs.modalScannerInput?.focus());
+            this.scanFeedback = { type: 'info', message: 'Scanner ready — scan an IMEI / barcode with your device; the product will be added automatically.' };
+            this.$nextTick(() => {
+                this.$refs.searchInput?.focus();
+                this.$refs.searchInput?.select();
+            });
         },
 
         async scanOrAddExactMatch() {
@@ -1770,7 +1784,7 @@ function orderForm(state) {
                 return false;
             }
 
-            const nameEl = document.getElementById('customer_name');
+            const nameEl = document.getElementById('customer_picker_input');
             const mobileEl = document.getElementById('mobile_no');
             const emailEl = document.getElementById('customer_email');
             const customerName = (nameEl?.value || '').trim();
