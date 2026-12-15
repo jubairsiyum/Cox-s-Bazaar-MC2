@@ -16,7 +16,7 @@ return [
 
     'templates' => [
         'classic' => ['label' => 'Classic (BD Standard)', 'paper' => [210, 297]],
-        'cmc' => ['label' => "Cox's Bazar Mobile Center-2", 'paper' => [148, 210]],
+        'cmc' => ['label' => "Cox's Bazar Mobile Center-2", 'paper' => [210, 297]],
         'walton' => ['label' => 'Walton Store', 'paper' => [210, 297]],
         'realme' => ['label' => 'Realme Store', 'paper' => [210, 297]],
         'tecno' => ['label' => 'Tecno Store', 'paper' => [210, 297]],
