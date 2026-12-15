@@ -91,6 +91,15 @@
                 </a>
             @endif
 
+            <a href="{{ route('stocks.overview-sheet', array_filter(request()->only(['search', 'brand_id', 'category_id', 'stock_status', 'branch', 'location_id']))) }}"
+               target="_blank"
+               class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-brand-500/30 bg-brand-500/10 px-4 py-2.5 text-xs sm:text-sm font-semibold text-brand-600 hover:bg-brand-500 hover:text-on-brand transition-colors">
+                <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z" />
+                </svg>
+                <span>Stock Overview Sheet</span>
+            </a>
+
             <a href="{{ route('stocks.export', array_filter(request()->only(['search', 'brand_id', 'category_id', 'stock_status', 'branch', 'location_id', 'sort', 'direction']))) }}"
                class="btn-scale inline-flex items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-2.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs hover:border-brand-500/40 hover:text-brand-500 hover:bg-soft transition-colors">
                 <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

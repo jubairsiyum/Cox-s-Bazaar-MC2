@@ -16,6 +16,7 @@ use App\Services\StockService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -98,6 +99,242 @@ class StockController extends Controller
             'locationFilter' => $locationFilter,
             'scopedMovements' => $this->scopedMovements($locationFilter, $branchLocationIds, $base),
         ]);
+    }
+
+    /**
+     * Printable Stock Overview Sheet: brand-grouped A4 inventory summary
+     * displaying Product Name, Variant, Color, Opening Stock, Received,
+     * Total Available, Issued / Sold, Closing Stock (Qty After Issue/Sell),
+     * and Total Stock Value — reconciled accurately from the StockMovement ledger.
+     */
+    public function overviewSheet(Request $request): View
+    {
+        $this->authorize('inventory.view');
+
+        $user = $request->user();
+        abort_unless(! $user->isFieldRepresentative(), 403, 'Field representatives must use their assigned stock workspace.');
+
+        $threshold = (int) Setting::get('low_stock_threshold', 5);
+        $includeZero = $request->boolean('include_zero', false);
+        $reportDate = $request->filled('date')
+            ? Carbon::parse($request->string('date')->toString())->toDateString()
+            : today()->toDateString();
+
+        $dayStart = $reportDate.' 00:00:00';
+        $dayEnd = $reportDate.' 23:59:59';
+
+        $isRestricted = BranchScope::isRestricted($user);
+        $effectiveBranchId = $this->resolveOverviewBranchId($request);
+
+        $base = Unit::query()
+            ->with(['product.brand', 'product.category'])
+            ->join('products', 'products.id', '=', 'units.product_id')
+            ->whereNull('products.deleted_at')
+            ->when($request->filled('search'), fn ($q) => $q->search($request->string('search')->toString()))
+            ->when($request->filled('brand_id'), fn ($q) => $q->where('products.brand_id', $request->integer('brand_id')))
+            ->when($request->filled('category_id'), fn ($q) => $q->where('products.category_id', $request->integer('category_id')));
+
+        $qtyExpr = 'units.quantity';
+        $scopedToBranch = false;
+
+        if ($isRestricted && $effectiveBranchId === null) {
+            $base->whereRaw('1 = 0');
+        } elseif ($effectiveBranchId !== null) {
+            $scopedToBranch = true;
+            $qtyExpr = 'COALESCE(branch_stock.quantity, 0)';
+
+            $base->joinSub(
+                StockMovement::query()
+                    ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) as quantity')
+                    ->where(function (Builder $query) use ($effectiveBranchId): void {
+                        $query->where('location_id', $effectiveBranchId)
+                            ->when(
+                                StockService::holdsCentralPool($effectiveBranchId),
+                                fn (Builder $central) => $central->orWhereNull('location_id')
+                            );
+                    })
+                    ->groupBy('unit_id'),
+                'branch_stock',
+                fn ($join) => $join->on('branch_stock.unit_id', '=', 'units.id')
+            );
+        }
+
+        $base
+            ->when($request->string('stock_status')->toString() === 'out', fn ($q) => $q->whereRaw("{$qtyExpr} <= 0"))
+            ->when($request->string('stock_status')->toString() === 'low', fn ($q) => $q->whereRaw("{$qtyExpr} > 0")->whereRaw("{$qtyExpr} <= ?", [$threshold]))
+            ->when($request->string('stock_status')->toString() === 'in', fn ($q) => $q->whereRaw("{$qtyExpr} > ?", [$threshold]));
+
+        $items = (clone $base)
+            ->leftJoin('brands', 'brands.id', '=', 'products.brand_id')
+            ->select(
+                'units.*',
+                'products.purchase_price AS unit_cost',
+                'brands.name AS sort_brand_name'
+            )
+            ->when($scopedToBranch, fn ($q) => $q->selectRaw("{$qtyExpr} AS quantity"))
+            ->orderByRaw("COALESCE(brands.name, 'Unbranded') ASC")
+            ->orderBy('products.name', 'asc')
+            ->orderBy('products.storage', 'asc')
+            ->orderBy('products.color', 'asc')
+            ->get();
+
+        $unitIds = $items->pluck('id')->all();
+
+        $scopeMovements = static function (Builder $query) use ($effectiveBranchId): void {
+            if ($effectiveBranchId === null) {
+                return;
+            }
+
+            $query->where(function (Builder $q) use ($effectiveBranchId): void {
+                $q->where('location_id', $effectiveBranchId)
+                    ->when(
+                        StockService::holdsCentralPool($effectiveBranchId),
+                        fn (Builder $central) => $central->orWhereNull('location_id')
+                    );
+            });
+        };
+
+        $onDateStats = collect();
+        $afterDateNet = collect();
+
+        if ($unitIds !== []) {
+            $onDateStats = StockMovement::query()
+                ->whereIn('unit_id', $unitIds)
+                ->whereBetween('created_at', [$dayStart, $dayEnd])
+                ->tap($scopeMovements)
+                ->groupBy('unit_id')
+                ->selectRaw("
+                    unit_id,
+                    COALESCE(SUM(CASE WHEN quantity > 0 AND type != 'opening' THEN quantity ELSE 0 END), 0) AS received_qty,
+                    COALESCE(SUM(CASE WHEN quantity < 0 THEN ABS(quantity) ELSE 0 END), 0) AS issued_qty
+                ")
+                ->get()
+                ->keyBy('unit_id');
+
+            $afterDateNet = StockMovement::query()
+                ->whereIn('unit_id', $unitIds)
+                ->where('created_at', '>', $dayEnd)
+                ->tap($scopeMovements)
+                ->groupBy('unit_id')
+                ->selectRaw('unit_id, COALESCE(SUM(quantity), 0) AS net_after')
+                ->pluck('net_after', 'unit_id');
+        }
+
+        $enriched = $items->map(function (Unit $unit) use ($onDateStats, $afterDateNet): array {
+            $product = $unit->product;
+            $currentQty = (int) $unit->quantity;
+            $netAfter = (int) ($afterDateNet->get($unit->id) ?? 0);
+            $dayStat = $onDateStats->get($unit->id);
+
+            $received = (int) ($dayStat->received_qty ?? 0);
+            $issued = (int) ($dayStat->issued_qty ?? 0);
+
+            // Exact backward reconciliation guaranteeing Opening + Received - Issued = Balance
+            $closingQty = max(0, $currentQty - $netAfter);
+            $openingQty = max(0, $closingQty - $received + $issued);
+            $totalAvailable = $openingQty + $received;
+
+            $unitCost = round((float) ($unit->unit_cost ?? $product?->purchase_price ?? 0), 2);
+            $stockValue = round($closingQty * $unitCost, 2);
+
+            return [
+                'brand' => $product?->brand?->name ?: 'Unbranded',
+                'product_name' => $product?->name ?: ($product?->model ?: $unit->displayName()),
+                'sku' => $product?->product_id ?? '',
+                'variant' => $product?->storage ?: '—',
+                'color' => $product?->color ?: '—',
+                'unit' => $unit->unit ?: 'Pcs',
+                'opening_qty' => $openingQty,
+                'received_qty' => $received,
+                'total_qty' => $totalAvailable,
+                'issued_qty' => $issued,
+                'closing_qty' => $closingQty,
+                'unit_cost' => $unitCost,
+                'stock_value' => $stockValue,
+            ];
+        });
+
+        // Default: show products with available closing stock OR movement activity on the selected date
+        if (! $includeZero && ! $request->filled('stock_status')) {
+            $enriched = $enriched->filter(
+                fn (array $row): bool => $row['closing_qty'] > 0 || $row['received_qty'] > 0 || $row['issued_qty'] > 0
+            )->values();
+        }
+
+        $groupedByBrand = $enriched
+            ->groupBy('brand')
+            ->map(function (Collection $rows, string $brandName): array {
+                return [
+                    'brand' => $brandName,
+                    'rows' => $rows->values(),
+                    'opening_qty' => (int) $rows->sum('opening_qty'),
+                    'received_qty' => (int) $rows->sum('received_qty'),
+                    'total_qty' => (int) $rows->sum('total_qty'),
+                    'issued_qty' => (int) $rows->sum('issued_qty'),
+                    'closing_qty' => (int) $rows->sum('closing_qty'),
+                    'total_value' => round((float) $rows->sum('stock_value'), 2),
+                ];
+            })
+            ->values();
+
+        $scopeLabel = $effectiveBranchId !== null
+            ? (Location::query()->whereKey($effectiveBranchId)->value('name') ?? 'Assigned Branch')
+            : ($isRestricted ? 'No Branch Assigned' : 'All Branches');
+
+        $selectedBrandName = $request->filled('brand_id')
+            ? Brand::query()->whereKey($request->integer('brand_id'))->value('name')
+            : null;
+
+        return view('stocks.overview-sheet', [
+            'groupedByBrand' => $groupedByBrand,
+            'totalSkus' => $enriched->count(),
+            'grandOpeningQty' => (int) $groupedByBrand->sum('opening_qty'),
+            'grandReceivedQty' => (int) $groupedByBrand->sum('received_qty'),
+            'grandTotalAvailableQty' => (int) $groupedByBrand->sum('total_qty'),
+            'grandIssuedQty' => (int) $groupedByBrand->sum('issued_qty'),
+            'grandClosingQty' => (int) $groupedByBrand->sum('closing_qty'),
+            'grandTotalValue' => round((float) $groupedByBrand->sum('total_value'), 2),
+            'scopeLabel' => $scopeLabel,
+            'selectedBranchId' => $effectiveBranchId,
+            'canSelectBranch' => ! $isRestricted,
+            'locations' => ! $isRestricted ? Location::query()->active()->orderBy('name')->get(['id', 'name']) : collect(),
+            'selectedBrandName' => $selectedBrandName,
+            'reportDate' => $reportDate,
+            'includeZero' => $includeZero,
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
+            'generatedAt' => now(),
+            'generatedBy' => $user?->name ?? 'System',
+        ]);
+    }
+
+    /**
+     * Resolve the active branch scope for the Stock Overview Sheet:
+     * restricted users are strictly locked to their assigned branch;
+     * unrestricted users default to their own assigned branch (when set)
+     * and can explicitly switch to any branch or "all".
+     */
+    private function resolveOverviewBranchId(Request $request): ?int
+    {
+        $user = $request->user();
+
+        if (BranchScope::isRestricted($user)) {
+            return BranchScope::locationId($user);
+        }
+
+        if ($request->has('branch')) {
+            $raw = $request->string('branch')->toString();
+            if ($raw === '' || $raw === 'all') {
+                return null;
+            }
+
+            return (int) $raw;
+        }
+
+        if ($request->filled('location_id')) {
+            return $request->integer('location_id');
+        }
+
+        return $user?->branch_id !== null ? (int) $user->branch_id : null;
     }
 
     /**

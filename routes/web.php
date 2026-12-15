@@ -417,6 +417,7 @@ Route::middleware('auth')->group(function () {
     */
     Route::middleware(['verified', 'permission:inventory.view'])->group(function () {
         Route::get('stocks', [StockController::class, 'index'])->name('stocks.index');
+        Route::get('stocks/overview-sheet', [StockController::class, 'overviewSheet'])->name('stocks.overview-sheet');
         Route::get('stocks/export', [StockController::class, 'exportCsv'])->name('stocks.export');
         Route::get('stocks/{unit}/movements', [StockController::class, 'movements'])->name('stocks.movements');
     });
