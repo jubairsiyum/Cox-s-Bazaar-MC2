@@ -193,9 +193,13 @@ class PurchaseOrderController extends Controller
     /**
      * Display the specified purchase.
      */
-    public function show(PurchaseOrder $purchaseOrder): View
+    public function show(Request $request, PurchaseOrder $purchaseOrder): View|RedirectResponse
     {
         $this->authorize('view', $purchaseOrder);
+
+        if ($request->boolean('print')) {
+            return redirect()->route('purchase-invoices.print', $purchaseOrder);
+        }
 
         $purchaseOrder->load(['items.brand', 'items.product', 'items.unit.product', 'supplier', 'location', 'creator', 'invoiceItems.supplierInvoice']);
 
