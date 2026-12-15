@@ -19,7 +19,7 @@
                 <span class="font-medium text-ink">Sales Orders</span>
             </nav>
             <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">Sales Orders</h1>
-            <p class="text-xs sm:text-sm text-muted mt-1">Order capture with payment confirmation — the invoice is generated (paid in full) only once the payment is confirmed.</p>
+            <p class="text-xs sm:text-sm text-muted mt-1">Order capture, down payments, and instant invoice generation across branches.</p>
         </div>
 
         @can('create', \App\Models\SalesOrder::class)
@@ -148,22 +148,63 @@
                 </thead>
                 <tbody class="divide-y divide-line bg-surface">
                     @forelse($orders as $order)
+                        @php
+                            $primaryInvoice = $order->invoices->first();
+                            $hasDue = $primaryInvoice
+                                && $primaryInvoice->status === \App\Enums\SalesInvoiceStatus::Posted
+                                && (float) $primaryInvoice->payment_due > 0
+                                && $primaryInvoice->customer_id !== null
+                                && (auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']) ?? false);
+                        @endphp
                         <tr class="hover:bg-soft/40 transition-colors">
-                            <td class="py-3.5 px-5">
-                                <a href="{{ route('sales-orders.show', $order) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums">
+                            <td class="py-3.5 px-5 whitespace-nowrap">
+                                <a href="{{ route('sales-orders.show', $order) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums whitespace-nowrap">
                                     {{ $order->order_no }}
                                 </a>
                             </td>
-                            <td class="py-3.5 px-5 text-sm text-ink tabular-nums">{{ $order->order_date->format('d/m/Y H:i') }}</td>
+                            <td class="py-3.5 px-5 text-sm text-ink tabular-nums whitespace-nowrap">{{ $order->order_date->format('d/m/Y H:i') }}</td>
                             <td class="py-3.5 px-5 text-sm text-ink">{{ $order->customer?->name ?? '—' }}</td>
-                            <td class="py-3.5 px-5 text-sm text-muted tabular-nums">{{ $order->expected_date?->format('d/m/Y') ?? '—' }}</td>
+                            <td class="py-3.5 px-5 text-sm text-muted tabular-nums whitespace-nowrap">{{ $order->expected_date?->format('d/m/Y') ?? '—' }}</td>
                             <td class="py-3.5 px-5 text-sm text-muted">{{ $order->location?->name ?? '—' }}</td>
-                            <td class="py-3.5 px-5"><x-status-badge :status="$order->status->value" :label="$order->status->label()" /></td>
-                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($order->grand_total) }}</td>
-                            <td class="py-3.5 px-5">
-                                <div class="flex items-center justify-end gap-1.5">
+                            <td class="py-3.5 px-5 whitespace-nowrap">
+                                <x-status-badge :status="$order->status->value" :label="$order->status->label()" />
+                                @if($primaryInvoice && $primaryInvoice->status === \App\Enums\SalesInvoiceStatus::Posted && (float) $primaryInvoice->payment_due > 0)
+                                    <span class="block mt-1 text-[10px] font-semibold text-danger tabular-nums">Due {{ \App\Helpers\Money::format($primaryInvoice->payment_due) }}</span>
+                                @endif
+                            </td>
+                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-ink tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($order->grand_total) }}</td>
+                            <td class="py-3.5 px-5 text-end whitespace-nowrap">
+                                <x-table.action-menu :label="'Actions for ' . $order->order_no">
                                     <a href="{{ route('sales-orders.show', $order) }}" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">View</a>
-                                </div>
+                                    @if($hasDue)
+                                        <button type="button"
+                                                @click="$dispatch('open-collect-due', @js([
+                                                    'invoiceId' => $primaryInvoice->id,
+                                                    'invoiceNo' => $primaryInvoice->invoice_no,
+                                                    'customerId' => $primaryInvoice->customer_id,
+                                                    'customerName' => $order->customer?->name ?? 'Walk-in',
+                                                    'customerMobile' => $order->customer?->mobile ?? '',
+                                                    'locationId' => $primaryInvoice->location_id ?? $order->location_id,
+                                                    'locationName' => $order->location?->name ?? 'Assigned Branch',
+                                                    'grandTotal' => (float) $primaryInvoice->grand_total,
+                                                    'paidAmount' => (float) $primaryInvoice->paid_amount,
+                                                    'dueAmount' => (float) $primaryInvoice->payment_due,
+                                                ]))"
+                                                class="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1 text-[11px] font-semibold text-warning hover:bg-warning/15 transition-colors cursor-pointer">
+                                            Collect Due
+                                        </button>
+                                    @endif
+                                    @if($primaryInvoice)
+                                        @can('view', $primaryInvoice)
+                                            <a href="{{ route('sales-invoices.print', $primaryInvoice) }}" target="_blank" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">Print</a>
+                                        @endcan
+                                    @endif
+                                    @if($order->status->isEditable())
+                                        @can('update', $order)
+                                            <a href="{{ route('sales-orders.edit', $order) }}" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">Edit</a>
+                                        @endcan
+                                    @endif
+                                </x-table.action-menu>
                             </td>
                         </tr>
                     @empty
@@ -182,4 +223,8 @@
         </div>
     </div>
 </div>
+
+@if(auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']))
+    <x-sales.collect-due-modal />
+@endif
 @endsection

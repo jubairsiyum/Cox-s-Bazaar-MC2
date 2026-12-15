@@ -190,8 +190,8 @@
                 <tbody class="divide-y divide-line bg-surface">
                     @forelse($invoices as $invoice)
                         <tr class="hover:bg-soft/40 transition-colors">
-                            <td class="py-3.5 px-5">
-                                <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums">
+                            <td class="py-3.5 px-5 whitespace-nowrap">
+                                <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums whitespace-nowrap">
                                     {{ $invoice->invoice_no }}
                                 </a>
                                 <span class="mt-0.5 block text-[10px] font-semibold uppercase tracking-wide {{ $invoice->sales_order_id ? 'text-muted' : 'text-success' }}">
@@ -206,13 +206,31 @@
                             <td class="py-3.5 px-5 text-sm text-muted">{{ $invoice->location?->name ?? '—' }}</td>
                             <td class="py-3.5 px-5"><x-status-badge :status="$invoice->status->value" :label="$invoice->status->label()" /></td>
                             <td class="py-3.5 px-5"><x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" /></td>
-                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($invoice->grand_total) }}</td>
-                            <td class="py-3.5 px-5 text-right text-sm text-success tabular-nums">{{ \App\Helpers\Money::format($invoice->paid_amount) }}</td>
-                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-danger tabular-nums">{{ \App\Helpers\Money::format($invoice->payment_due) }}</td>
+                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-ink tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->grand_total) }}</td>
+                            <td class="py-3.5 px-5 text-right text-sm text-success tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->paid_amount) }}</td>
+                            <td class="py-3.5 px-5 text-right text-sm font-semibold text-danger tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->payment_due) }}</td>
                             <td class="py-3.5 px-5 text-end whitespace-nowrap">
                                 <x-table.action-menu :label="'Actions for ' . $invoice->invoice_no">
                                     <a href="{{ route('sales-invoices.show', $invoice) }}" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">View</a>
                                     <a href="{{ route('sales-invoices.print', $invoice) }}" target="_blank" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">Print</a>
+                                    @if($invoice->status->value === 'posted' && (float) $invoice->payment_due > 0 && $invoice->customer_id && auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']))
+                                        <button type="button"
+                                                @click="$dispatch('open-collect-due', @js([
+                                                    'invoiceId' => $invoice->id,
+                                                    'invoiceNo' => $invoice->invoice_no,
+                                                    'customerId' => $invoice->customer_id,
+                                                    'customerName' => $invoice->customer?->name ?? 'Walk-in',
+                                                    'customerMobile' => $invoice->customer?->mobile ?? '',
+                                                    'locationId' => $invoice->location_id,
+                                                    'locationName' => $invoice->location?->name ?? 'Assigned Branch',
+                                                    'grandTotal' => (float) $invoice->grand_total,
+                                                    'paidAmount' => (float) $invoice->paid_amount,
+                                                    'dueAmount' => (float) $invoice->payment_due,
+                                                ]))"
+                                                class="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1 text-[11px] font-semibold text-warning hover:bg-warning/15 transition-colors cursor-pointer">
+                                            Collect Due
+                                        </button>
+                                    @endif
                                     {{-- Edit/Delete only for draft invoices: the rule lives in the
                                          policy, but the Super Admin's Gate bypass makes @can always
                                          true, so the document state is checked explicitly too. --}}
@@ -267,4 +285,8 @@
         </div>
     </div>
 </div>
+
+@if(auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']))
+    <x-sales.collect-due-modal />
+@endif
 @endsection

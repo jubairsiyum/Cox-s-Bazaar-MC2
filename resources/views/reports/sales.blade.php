@@ -161,22 +161,22 @@
                     <tbody class="divide-y divide-line">
                         @forelse($invoices as $invoice)
                             <tr class="hover:bg-soft/40 transition-colors">
-                                <td class="py-3 px-5">
+                                <td class="py-3 px-5 whitespace-nowrap">
                                     @can('view', $invoice)
-                                        <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums">{{ $invoice->invoice_no }}</a>
+                                        <a href="{{ route('sales-invoices.show', $invoice) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums whitespace-nowrap">{{ $invoice->invoice_no }}</a>
                                     @else
-                                        <span class="text-sm font-semibold text-ink tabular-nums">{{ $invoice->invoice_no }}</span>
+                                        <span class="text-sm font-semibold text-ink tabular-nums whitespace-nowrap">{{ $invoice->invoice_no }}</span>
                                     @endcan
                                 </td>
-                                <td class="py-3 px-5 text-sm text-ink tabular-nums">
+                                <td class="py-3 px-5 text-sm text-ink tabular-nums whitespace-nowrap">
                                     <span>{{ $invoice->invoice_date->format('d/m/Y h:i A') }}</span>
                                     <span class="block text-[11px] font-medium text-brand-500">{{ $invoice->invoice_date->diffForHumans() }}</span>
                                 </td>
                                 <td class="py-3 px-5 text-sm text-ink">{{ $invoice->customer?->name ?? 'Walk-in' }}</td>
-                                <td class="py-3 px-5"><x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" /></td>
-                                <td class="py-3 px-5 text-right text-sm font-semibold text-ink tabular-nums">{{ \App\Helpers\Money::format($invoice->grand_total) }}</td>
-                                <td class="py-3 px-5 text-right text-sm text-success tabular-nums">{{ \App\Helpers\Money::format($invoice->paid_amount) }}</td>
-                                <td class="py-3 px-5 text-right text-sm font-semibold text-danger tabular-nums">{{ \App\Helpers\Money::format($invoice->due_amount) }}</td>
+                                <td class="py-3 px-5 whitespace-nowrap"><x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" /></td>
+                                <td class="py-3 px-5 text-right text-sm font-semibold text-ink tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->grand_total) }}</td>
+                                <td class="py-3 px-5 text-right text-sm text-success tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->paid_amount) }}</td>
+                                <td class="py-3 px-5 text-right text-sm font-semibold text-danger tabular-nums whitespace-nowrap">{{ \App\Helpers\Money::format($invoice->due_amount) }}</td>
                             </tr>
                         @empty
                             <tr>

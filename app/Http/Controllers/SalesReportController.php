@@ -41,8 +41,8 @@ class SalesReportController extends Controller
                  coalesce(sum(case when status != ? then credit_amount else 0 end), 0) as credit_amount,
                  coalesce(sum(case when status != ? then paid_amount else 0 end), 0) as paid_amount,
                  coalesce(sum(case when status != ? then due_amount else 0 end), 0) as due_amount,
-                 count(*) as total',
-                [$voided, $voided, $voided, $voided]
+                 coalesce(sum(case when status != ? then 1 else 0 end), 0) as total',
+                [$voided, $voided, $voided, $voided, $voided]
             )
             ->first();
 

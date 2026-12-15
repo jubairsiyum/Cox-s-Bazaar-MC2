@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\SalesInvoiceStatus;
+use App\Helpers\Money;
 use App\Http\Requests\CustomerCollection\StoreCustomerCollectionRequest;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
@@ -34,15 +35,19 @@ class CustomerCollectionController extends Controller
     {
         $this->authorize('create', CustomerCollection::class);
 
-        $customerId = (int) (old('customer_id') ?: $request->input('customer')) ?: null;
-        $invoice = SalesInvoice::query()->find($request->input('invoice'));
+        $invoice = SalesInvoice::query()->with('location')->find($request->input('invoice'));
+        $customerId = (int) (old('customer_id') ?: $request->input('customer') ?: ($invoice?->customer_id ?? 0)) ?: null;
+        $lockedLocation = ($invoice !== null && (int) $invoice->customer_id === $customerId && $invoice->location !== null)
+            ? $invoice->location
+            : null;
 
         return view('customer-collections.create', [
             'customers' => Customer::query()->active()->orderBy('name')->get(),
             'locations' => Location::query()->active()->orderBy('name')->get(['id', 'name']),
             'invoices' => $this->openInvoicesList($customerId, Auth::user()),
             'preselectedInvoiceId' => $invoice !== null && (int) $invoice->customer_id === $customerId ? $invoice->id : null,
-            'defaultLocationId' => old('location_id') ?: Auth::user()?->branch_id,
+            'defaultLocationId' => old('location_id') ?: ($lockedLocation?->id ?? Auth::user()?->branch_id),
+            'lockedLocation' => $lockedLocation,
         ]);
     }
 
@@ -122,11 +127,19 @@ class CustomerCollectionController extends Controller
         });
 
         if (! $collection->wasRecentlyCreated) {
+            if ($request->boolean('return_back')) {
+                return back()->with('success', "Collection '{$collection->collection_no}' was already recorded. No duplicate payment was created.");
+            }
+
             return redirect()->route('customer-collections.show', $collection)
                 ->with('success', "Collection '{$collection->collection_no}' was already recorded. No duplicate payment was created.");
         }
 
         AuditService::created($collection, "Collection '{$collection->collection_no}' recorded.");
+
+        if ($request->boolean('return_back')) {
+            return back()->with('success', "Payment '{$collection->collection_no}' of ".Money::format((float) $collection->amount).' collected successfully.');
+        }
 
         return redirect()->route('customer-collections.show', $collection)
             ->with('success', "Collection '{$collection->collection_no}' recorded successfully.");

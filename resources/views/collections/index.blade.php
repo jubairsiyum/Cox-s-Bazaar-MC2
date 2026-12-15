@@ -223,7 +223,22 @@
                                     <div class="flex items-center justify-end gap-1.5">
                                         @can('create', \App\Models\CustomerCollection::class)
                                             @if($invoice->status === \App\Enums\SalesInvoiceStatus::Posted && (float) $invoice->due_amount > 0 && $invoice->customer_id)
-                                                <a href="{{ route('customer-collections.create', ['invoice' => $invoice->id, 'customer' => $invoice->customer_id]) }}" class="rounded-lg border border-brand-500/30 bg-brand-500/10 px-2.5 py-1 text-[11px] font-semibold text-brand-500 hover:bg-brand-500 hover:text-on-brand transition-colors">Collect</a>
+                                                <button type="button"
+                                                        @click="$dispatch('open-collect-due', @js([
+                                                            'invoiceId' => $invoice->id,
+                                                            'invoiceNo' => $invoice->invoice_no,
+                                                            'customerId' => $invoice->customer_id,
+                                                            'customerName' => $invoice->customer?->name ?? 'Walk-in',
+                                                            'customerMobile' => $invoice->customer?->mobile ?? '',
+                                                            'locationId' => $invoice->location_id,
+                                                            'locationName' => $invoice->location?->name ?? 'Assigned Branch',
+                                                            'grandTotal' => (float) $invoice->grand_total,
+                                                            'paidAmount' => (float) $invoice->paid_amount,
+                                                            'dueAmount' => (float) $invoice->payment_due,
+                                                        ]))"
+                                                        class="rounded-lg border border-brand-500/30 bg-brand-500/10 px-2.5 py-1 text-[11px] font-semibold text-brand-500 hover:bg-brand-500 hover:text-on-brand transition-colors cursor-pointer">
+                                                    Collect
+                                                </button>
                                             @endif
                                         @endcan
                                         <a href="{{ route('sales-invoices.show', $invoice) }}" class="rounded-lg border border-line bg-soft px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand-500 hover:text-brand-500 transition-colors">View</a>
@@ -340,8 +355,8 @@
                     <tbody class="divide-y divide-line bg-surface">
                         @forelse($payments as $collection)
                             <tr class="hover:bg-soft/40 transition-colors">
-                                <td class="py-3.5 px-5">
-                                    <a href="{{ route('customer-collections.show', $collection) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums">
+                                <td class="py-3.5 px-5 whitespace-nowrap">
+                                    <a href="{{ route('customer-collections.show', $collection) }}" class="text-sm font-bold text-brand-500 hover:underline tabular-nums whitespace-nowrap">
                                         {{ $collection->collection_no }}
                                     </a>
                                 </td>
@@ -375,4 +390,8 @@
         </div>
     @endif
 </div>
+
+@can('create', \App\Models\CustomerCollection::class)
+    <x-sales.collect-due-modal />
+@endcan
 @endsection

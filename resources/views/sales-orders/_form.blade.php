@@ -217,10 +217,11 @@
                         </label>
                         <div class="relative">
                             <input type="text" id="mobile_no" name="mobile_no" required
+                                   value="{{ old('mobile_no', $isEdit ? ($order->customer?->mobile ?? $order->customer?->tel_no ?? '') : '') }}"
                                    x-model="mobileNo"
                                    @input="clearClientError('mobile_no')"
                                    placeholder="e.g. 018XXXXXXXX"
-                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('mobile_no') border-danger @enderror"
+                                   class="w-full rounded-xl border border-line bg-surface pl-9 pr-3 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('mobile_no') border-danger @enderror"
                                    :class="clientErrors.mobile_no ? 'border-danger ring-2 ring-danger/20' : ''">
                             <x-icon name="phone" class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                         </div>
@@ -238,9 +239,10 @@
                         </label>
                         <div class="relative">
                             <input type="email" id="customer_email" name="customer_email"
+                                   value="{{ old('customer_email', $isEdit ? ($order->customer?->email ?? '') : '') }}"
                                    x-model="customerEmail"
                                    placeholder="customer@example.com"
-                                   class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 pl-10 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_email') border-danger @enderror">
+                                   class="w-full rounded-xl border border-line bg-surface pl-9 pr-3 py-2.5 text-sm text-ink placeholder:text-muted shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_email') border-danger @enderror">
                             <x-icon name="mail" class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                         </div>
                         <p class="mt-1.5 text-xs text-muted">Optional. Auto-filled for existing customers.</p>
@@ -774,7 +776,7 @@
              x-transition:leave-start="opacity-100"
              x-transition:leave-end="opacity-0"
              @click="closeConfirmModal()"
-             class="fixed inset-0 bg-ink/50 backdrop-blur-xs"></div>
+             class="fixed inset-0 bg-black/60 backdrop-blur-sm"></div>
 
         {{-- Modal Panel --}}
         <div x-show="showConfirmModal"
@@ -819,8 +821,8 @@
                              x-text="(modalCustomerName || 'C').charAt(0).toUpperCase()"></div>
                         <div class="min-w-0">
                             <p class="text-[10px] font-bold uppercase tracking-wider text-muted">Customer</p>
-                            <p class="text-sm font-bold text-ink truncate" x-text="modalCustomerName"></p>
-                            <p class="text-xs text-muted tabular-nums truncate">
+                            <p class="text-sm font-bold text-ink break-words" x-text="modalCustomerName"></p>
+                            <p class="text-xs text-muted tabular-nums break-all">
                                 <span x-text="modalCustomerMobile"></span>
                                 <span x-show="modalCustomerEmail" x-text="' · ' + modalCustomerEmail"></span>
                             </p>

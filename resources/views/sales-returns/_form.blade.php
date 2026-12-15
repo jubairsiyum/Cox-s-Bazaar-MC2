@@ -324,6 +324,10 @@ function salesReturnForm(state) {
         invoice: state.invoice || null,
         loadingInvoices: false,
         loadingDetails: false,
+        lastFetchedCustomerId: state.customerId ? String(state.customerId) : '',
+        lastFetchedInvoiceId: state.invoiceId ? String(state.invoiceId) : '',
+        invoicesAbortController: null,
+        detailsAbortController: null,
 
         formatMoney(value) {
             if (typeof window.formatBDT === 'function') {
@@ -333,49 +337,78 @@ function salesReturnForm(state) {
         },
 
         async onCustomerChange() {
+            const nextCustomerId = this.customerId ? String(this.customerId) : '';
+            if (nextCustomerId === this.lastFetchedCustomerId && (this.loadingInvoices || this.invoices.length > 0)) {
+                return;
+            }
+            this.lastFetchedCustomerId = nextCustomerId;
+            this.lastFetchedInvoiceId = '';
+
             this.invoiceId = null;
             this.rows = [];
             this.invoice = null;
             this.invoices = [];
 
-            if (! this.customerId) {
+            if (this.invoicesAbortController) {
+                this.invoicesAbortController.abort();
+            }
+
+            if (! nextCustomerId) {
                 return;
             }
 
+            this.invoicesAbortController = new AbortController();
             this.loadingInvoices = true;
 
             try {
-                const response = await fetch(@js(route('sales-returns.customer-invoices')) + '?customer_id=' + encodeURIComponent(this.customerId), {
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                const response = await fetch(@js(route('sales-returns.customer-invoices')) + '?customer_id=' + encodeURIComponent(nextCustomerId), {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: this.invoicesAbortController.signal
                 });
                 const data = await response.json();
                 this.invoices = data.invoices || [];
             } catch (error) {
-                this.invoices = [];
+                if (error?.name !== 'AbortError') {
+                    this.invoices = [];
+                }
             } finally {
                 this.loadingInvoices = false;
             }
         },
 
         async onInvoiceChange() {
+            const nextInvoiceId = this.invoiceId ? String(this.invoiceId) : '';
+            if (nextInvoiceId === this.lastFetchedInvoiceId && (this.loadingDetails || this.invoice !== null)) {
+                return;
+            }
+            this.lastFetchedInvoiceId = nextInvoiceId;
+
             this.rows = [];
             this.invoice = null;
 
-            if (! this.invoiceId) {
+            if (this.detailsAbortController) {
+                this.detailsAbortController.abort();
+            }
+
+            if (! nextInvoiceId) {
                 return;
             }
 
+            this.detailsAbortController = new AbortController();
             this.loadingDetails = true;
 
             try {
-                const response = await fetch(@js(route('sales-returns.invoice-details')) + '?sales_invoice_id=' + encodeURIComponent(this.invoiceId), {
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                const response = await fetch(@js(route('sales-returns.invoice-details')) + '?sales_invoice_id=' + encodeURIComponent(nextInvoiceId), {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: this.detailsAbortController.signal
                 });
                 const data = await response.json();
                 this.invoice = data.invoice || null;
                 this.rows = (data.items || []).map(item => ({ ...item, return_qty: 0, condition: 'good', restock: true, reason: '' }));
             } catch (error) {
-                this.rows = [];
+                if (error?.name !== 'AbortError') {
+                    this.rows = [];
+                }
             } finally {
                 this.loadingDetails = false;
             }

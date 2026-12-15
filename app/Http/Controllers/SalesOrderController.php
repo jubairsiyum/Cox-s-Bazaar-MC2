@@ -73,6 +73,7 @@ class SalesOrderController extends Controller
         $direction = $request->string('direction')->toString() === 'asc' ? 'asc' : 'desc';
 
         $orders = $this->filteredQuery($request)
+            ->with('invoices')
             ->orderBy($sort, $direction)
             ->paginate($perPage)
             ->withQueryString();
@@ -233,7 +234,17 @@ class SalesOrderController extends Controller
     {
         $this->authorize('view', $salesOrder);
 
-        $salesOrder->load(['items.unit.product.brand', 'items.unit.product.category', 'customer', 'location', 'branch', 'creator', 'invoices']);
+        $salesOrder->load([
+            'items.unit.product.brand',
+            'items.unit.product.category',
+            'customer',
+            'location',
+            'branch',
+            'creator',
+            'invoices.location',
+            'invoices.allocations.customerCollection',
+            'invoices.returns',
+        ]);
 
         $invoiceNumbers = $salesOrder->invoices->pluck('invoice_no')->filter()->values()->all();
         $financeTransactions = $invoiceNumbers === []
@@ -244,9 +255,19 @@ class SalesOrderController extends Controller
                 ->latest('id')
                 ->get();
 
+        $customerPreviousDue = 0.0;
+        if ($salesOrder->customer_id !== null && in_array($salesOrder->status, [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed], true)) {
+            $customerPreviousDue = round((float) SalesInvoice::query()
+                ->where('customer_id', $salesOrder->customer_id)
+                ->where('status', SalesInvoiceStatus::Posted->value)
+                ->where('due_amount', '>', 0)
+                ->sum('due_amount'), 2);
+        }
+
         return view('sales-orders.show', [
             'order' => $salesOrder,
             'financeTransactions' => $financeTransactions,
+            'customerPreviousDue' => $customerPreviousDue,
         ]);
     }
 

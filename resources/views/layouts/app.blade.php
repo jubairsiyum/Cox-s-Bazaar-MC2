@@ -33,7 +33,12 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
     {{-- Title & Meta --}}
-    <title>@yield('title', 'Dashboard') — {{ config('app.name', 'ERP') }}</title>
+    @php
+        $__pageTitle = trim((string) $__env->yieldContent('title', 'Dashboard'));
+        $__appName = config('app.name', 'ERP');
+        $__fullTitle = str_contains($__pageTitle, '—') ? $__pageTitle : ($__pageTitle . ' — ' . $__appName);
+    @endphp
+    <title>{{ $__fullTitle }}</title>
     <meta name="description" content="@yield('meta_description', 'Cox\'s Bazaar Mobile Distribution ERP')">
     <link rel="manifest" href="/manifest.json">
     <link rel="icon" href="/favicon.ico" sizes="any">

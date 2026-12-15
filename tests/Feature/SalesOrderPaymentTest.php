@@ -229,3 +229,65 @@ it('keeps the POS quick sale as an already paid register sale', function () {
         ->and((float) $invoice->due_amount)->toBe(0.0)
         ->and($unit->fresh()->quantity)->toBe(49);
 });
+
+it('shows down payment and remaining due on both order and invoice pages and collects remaining due in place', function () {
+    actingAsSuperAdmin();
+
+    $unit = Unit::factory()->create(['quantity' => 50]);
+    $location = Location::factory()->create(['name' => 'Main Warehouse']);
+    stockAtLocation($unit, 5, $location->id);
+
+    $order = unpaidOrderWithItem($unit, 1, 20000);
+    $order->update(['location_id' => $location->id]);
+
+    // Confirm on Due with a 10,000 down payment out of 20,000.
+    $this->patch(route('sales-orders.confirm', $order), [
+        'payment_method' => 'due',
+        'amount_received' => 10000,
+    ])->assertRedirect(route('sales-orders.show', $order));
+
+    $invoice = SalesInvoice::query()->where('sales_order_id', $order->id)->firstOrFail();
+
+    expect((float) $invoice->paid_amount)->toBe(10000.0)
+        ->and((float) $invoice->due_amount)->toBe(10000.0);
+
+    // Order show displays the actual 10,000 down payment & 10,000 due, plus Collect Due modal.
+    $this->get(route('sales-orders.show', $order))
+        ->assertOk()
+        ->assertSee('Down Payment (At Sale)')
+        ->assertSee('10,000.00')
+        ->assertSee('Collect Due')
+        ->assertSee('open-collect-due', false);
+
+    // Invoice show also displays the 10,000 down payment even before any follow-up collections.
+    $this->get(route('sales-invoices.show', $invoice))
+        ->assertOk()
+        ->assertSee('Down Payment (At Sale)')
+        ->assertSee('10,000.00')
+        ->assertSee('open-collect-due', false);
+
+    // Standalone collection create locks the location to the invoice's branch.
+    $this->get(route('customer-collections.create', ['customer' => $invoice->customer_id, 'invoice' => $invoice->id]))
+        ->assertOk()
+        ->assertViewHas('lockedLocation', fn (?Location $loc): bool => $loc?->id === $location->id)
+        ->assertSee('Locked');
+
+    // Collecting remaining due with return_back=1 (modal submission) redirects back cleanly.
+    $this->from(route('sales-orders.show', $order))
+        ->post(route('customer-collections.store'), [
+            'return_back' => 1,
+            'customer_id' => $invoice->customer_id,
+            'location_id' => $location->id,
+            'collection_date' => now()->format('Y-m-d\TH:i'),
+            'method' => 'bkash',
+            'amount' => 10000,
+            'reference_no' => 'BKASH-TEST-991',
+            'allocations' => [
+                ['sales_invoice_id' => $invoice->id, 'amount' => 10000],
+            ],
+        ])
+        ->assertRedirect(route('sales-orders.show', $order));
+
+    expect((float) $invoice->fresh()->paid_amount)->toBe(20000.0)
+        ->and((float) $invoice->fresh()->due_amount)->toBe(0.0);
+});

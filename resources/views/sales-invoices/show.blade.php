@@ -4,6 +4,26 @@
 @section('page_title', 'Sales Invoices')
 
 @section('content')
+@php
+    $allocationsTotal = round((float) $invoice->allocations->sum('amount'), 2);
+    $initialDownPayment = max(0.0, round((float) $invoice->paid_amount - $allocationsTotal, 2));
+    $canCollectDue = $invoice->status->value === 'posted'
+        && (float) $invoice->payment_due > 0
+        && $invoice->customer_id !== null
+        && (auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']) ?? false);
+    $collectDuePayload = $canCollectDue ? [
+        'invoiceId' => $invoice->id,
+        'invoiceNo' => $invoice->invoice_no,
+        'customerId' => $invoice->customer_id,
+        'customerName' => $invoice->customer?->name ?? 'Walk-in Customer',
+        'customerMobile' => $invoice->customer?->mobile ?? '',
+        'locationId' => $invoice->location_id,
+        'locationName' => $invoice->location?->name ?? 'Assigned Branch',
+        'grandTotal' => (float) $invoice->grand_total,
+        'paidAmount' => (float) $invoice->paid_amount,
+        'dueAmount' => (float) $invoice->payment_due,
+    ] : null;
+@endphp
 <div class="space-y-6">
     {{-- Header --}}
     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -28,7 +48,7 @@
             </nav>
 
             <div class="flex items-center gap-3 flex-wrap">
-                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">{{ $invoice->invoice_no }}</h1>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink whitespace-nowrap tabular-nums">{{ $invoice->invoice_no }}</h1>
                 <x-status-badge :status="$invoice->status->value" :label="$invoice->status->label()" />
                 <x-status-badge :status="$invoice->payment_status->badge()" :label="$invoice->payment_status->label()" />
             </div>
@@ -51,12 +71,13 @@
                 <x-icon name="enquiries" class="size-4" />
                 <span>Print Invoice</span>
             </a>
-            @if($invoice->status->value === 'posted' && (float) $invoice->due_amount > 0 && auth()->user()?->canAny(['customer-collections.manage', 'sales-invoices.manage']))
-                <a href="{{ route('customer-collections.create', ['customer' => $invoice->customer_id, 'invoice' => $invoice->id]) }}"
-                   class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-warning hover:bg-warning/90 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors">
+            @if($canCollectDue)
+                <button type="button"
+                        @click="$dispatch('open-collect-due', @js($collectDuePayload))"
+                        class="btn-scale inline-flex items-center gap-2 rounded-2xl bg-warning hover:bg-warning/90 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer">
                     <x-icon name="wallet" class="size-4" />
-                    <span>Collect Due (৳{{ number_format((float) $invoice->due_amount, 2) }})</span>
-                </a>
+                    <span>Collect Due ({{ \App\Helpers\Money::format($invoice->payment_due) }})</span>
+                </button>
             @endif
             {{-- Edit only for draft invoices: the rule lives in the policy, but
                  the Super Admin's Gate bypass makes @can always true, so the
@@ -225,23 +246,83 @@
                 </div>
             </div>
 
-            @if($invoice->allocations->isNotEmpty())
+            @if($initialDownPayment > 0 || $invoice->allocations->isNotEmpty())
                 <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">
-                    <h2 class="text-base font-bold text-ink pb-4 mb-4 border-b border-line">Payments &amp; Collections</h2>
+                    <div class="flex items-center justify-between gap-2 pb-4 mb-4 border-b border-line">
+                        <h2 class="text-base font-bold text-ink">Payments &amp; Down Payment</h2>
+                        @if($canCollectDue)
+                            <button type="button"
+                                    @click="$dispatch('open-collect-due', @js($collectDuePayload))"
+                                    class="text-xs font-semibold text-warning hover:underline cursor-pointer">
+                                + Collect Due
+                            </button>
+                        @endif
+                    </div>
                     <ul class="space-y-3 text-sm">
-                        @foreach($invoice->allocations as $allocation)
-                            @php $collection = $allocation->customerCollection; @endphp
-                            <li class="flex items-center justify-between gap-3">
+                        @if($initialDownPayment > 0)
+                            <li class="flex items-center justify-between gap-3 rounded-2xl border border-success/20 bg-success/5 px-3.5 py-2.5">
                                 <div class="min-w-0">
-                                    <p class="font-semibold text-ink tabular-nums">{{ $collection?->collection_no ?? 'Collection #'.$allocation->customer_collection_id }}</p>
+                                    <p class="font-bold text-ink">
+                                        {{ ((float) $invoice->payment_due > 0 || $invoice->allocations->isNotEmpty()) ? 'Down Payment (At Sale)' : 'Paid at Sale' }}
+                                    </p>
                                     <p class="text-xs text-muted tabular-nums">
-                                        {{ $collection?->collection_date?->format('d/m/Y H:i') ?? '—' }}
-                                        @if($collection?->method)
-                                            · {{ $collection->method->label() }}
+                                        {{ $invoice->invoice_date->format('d/m/Y h:i A') }}
+                                        @if($invoice->salesOrder?->payment_method)
+                                            · {{ \App\Enums\PaymentMethod::tryFrom($invoice->salesOrder->payment_method)?->label() ?? $invoice->salesOrder->payment_method }}
                                         @endif
                                     </p>
                                 </div>
-                                <span class="font-bold text-success tabular-nums shrink-0">{{ \App\Helpers\Money::format($allocation->amount) }}</span>
+                                <span class="font-extrabold text-success tabular-nums shrink-0">+{{ \App\Helpers\Money::format($initialDownPayment) }}</span>
+                            </li>
+                        @endif
+                        @foreach($invoice->allocations as $allocation)
+                            @php $collection = $allocation->customerCollection; @endphp
+                            <li class="flex items-center justify-between gap-3 rounded-2xl border border-line bg-soft/40 px-3.5 py-2.5">
+                                <div class="min-w-0">
+                                    @if($collection)
+                                        <a href="{{ route('customer-collections.show', $collection) }}" class="font-semibold text-brand-500 hover:underline tabular-nums">{{ $collection->collection_no }}</a>
+                                    @else
+                                        <p class="font-semibold text-ink tabular-nums">Collection #{{ $allocation->customer_collection_id }}</p>
+                                    @endif
+                                    <p class="text-xs text-muted tabular-nums">
+                                        {{ $collection?->collection_date?->format('d/m/Y h:i A') ?? '—' }}
+                                        @if($collection?->method)
+                                            · {{ $collection->method->label() }}
+                                        @endif
+                                        @if(filled($collection?->reference_no))
+                                            · Ref: {{ $collection->reference_no }}
+                                        @endif
+                                    </p>
+                                </div>
+                                <span class="font-bold text-success tabular-nums shrink-0">+{{ \App\Helpers\Money::format($allocation->amount) }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+
+            @if(isset($financeTransactions) && $financeTransactions->isNotEmpty())
+                <div class="rounded-3xl border border-line bg-surface p-5 sm:p-6 shadow-card">
+                    <div class="flex items-center justify-between gap-2 pb-4 mb-4 border-b border-line">
+                        <h2 class="text-base font-bold text-ink">Finance Ledger</h2>
+                        @can('viewAny', \App\Models\AccountTransaction::class)
+                            <a href="{{ route('transactions.index', ['search' => $invoice->invoice_no]) }}"
+                               class="text-xs font-semibold text-brand-500 hover:underline">
+                                View in Finance
+                            </a>
+                        @endcan
+                    </div>
+                    <ul class="space-y-2.5">
+                        @foreach($financeTransactions as $tx)
+                            <li class="rounded-2xl border border-line bg-soft/50 p-3 text-xs space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-bold text-ink tabular-nums">{{ $tx->reference_no }}</span>
+                                    <span class="font-bold text-success tabular-nums">+{{ \App\Helpers\Money::format($tx->amount) }}</span>
+                                </div>
+                                <div class="flex items-center justify-between gap-2 text-muted">
+                                    <span>{{ $tx->account?->name ?? '—' }} · {{ $tx->category }}</span>
+                                    <x-status-badge :status="$tx->status->value" :label="$tx->status->label()" />
+                                </div>
                             </li>
                         @endforeach
                     </ul>
@@ -268,4 +349,8 @@
         </div>
     </div>
 </div>
+
+@if($canCollectDue)
+    <x-sales.collect-due-modal />
+@endif
 @endsection

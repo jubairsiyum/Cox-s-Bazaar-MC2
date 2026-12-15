@@ -140,7 +140,16 @@
                     <label for="location_id" class="block text-xs font-semibold uppercase tracking-wider text-ink mb-1.5">
                         Business Location<span class="text-danger">*</span>
                     </label>
-                    @if (!$isCustCollAdmin && $userAssignedLocId)
+                    @if (isset($lockedLocation) && $lockedLocation !== null)
+                        <div class="w-full rounded-xl border border-brand-500/25 bg-brand-500/10 px-3.5 py-2.5 text-sm text-ink shadow-2xs flex items-center justify-between gap-2">
+                            <span class="inline-flex items-center gap-2 min-w-0">
+                                <x-icon name="store" class="size-4 text-brand-500 shrink-0" />
+                                <span class="font-semibold truncate">{{ $lockedLocation->name }}</span>
+                            </span>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-500 shrink-0">Locked</span>
+                        </div>
+                        <input type="hidden" id="location_id" name="location_id" value="{{ $lockedLocation->id }}">
+                    @elseif (!$isCustCollAdmin && $userAssignedLocId)
                         <div class="w-full rounded-xl border border-line bg-soft/50 px-3.5 py-2.5 text-sm text-ink shadow-2xs flex items-center gap-2">
                             <x-icon name="store" class="size-4 text-brand-500" />
                             <span class="font-semibold">{{ $locations->firstWhere('id', $userAssignedLocId)?->name ?? 'Assigned Outlet' }}</span>

@@ -137,7 +137,7 @@ it('excludes voided invoices from sales report summary totals', function () {
 
     $this->get(route('reports.sales'))
         ->assertOk()
-        ->assertViewHas('totals', fn (array $totals): bool => $totals['count'] === 2
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['count'] === 1
             && $totals['grand_total'] === 1200.0
             && $totals['paid_amount'] === 1200.0
             && $totals['due_amount'] === 0.0);

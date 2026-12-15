@@ -10,6 +10,7 @@ use App\Exceptions\InsufficientStockException;
 use App\Exports\SalesInvoiceExport;
 use App\Http\Requests\SalesInvoice\StoreSalesInvoiceRequest;
 use App\Http\Requests\SalesInvoice\UpdateSalesInvoiceRequest;
+use App\Models\AccountTransaction;
 use App\Models\Customer;
 use App\Models\CustomerCollection;
 use App\Models\DsrProfile;
@@ -244,8 +245,15 @@ class SalesInvoiceController extends Controller
 
         $salesInvoice->load(['items.unit', 'customer', 'location', 'branch', 'creator', 'salesOrder', 'returns', 'allocations.customerCollection']);
 
+        $financeTransactions = AccountTransaction::query()
+            ->with('account')
+            ->where('reference_no', $salesInvoice->invoice_no)
+            ->latest('id')
+            ->get();
+
         return view('sales-invoices.show', [
             'invoice' => $salesInvoice,
+            'financeTransactions' => $financeTransactions,
         ]);
     }
 

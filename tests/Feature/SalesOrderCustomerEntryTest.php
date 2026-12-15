@@ -177,9 +177,9 @@ it('renders the customer picker with a required phone field on both forms', func
 
     $this->get(route('sales-orders.create'))
         ->assertOk()
-        ->assertSee('list="customer_options"', false)
+        ->assertSee('initialCustomerName', false)
         ->assertSee('mobile_no')
-        ->assertSee('"mobile":"01711000999"', false);
+        ->assertSee('customer_name');
 
     $unit = Unit::factory()->create(['quantity' => 50]);
     $order = SalesOrder::factory()->create([
@@ -196,7 +196,7 @@ it('renders the customer picker with a required phone field on both forms', func
 
     $this->get(route('sales-orders.edit', $order))
         ->assertOk()
-        ->assertSee('list="customer_options"', false)
+        ->assertSee('initialCustomerName', false)
         ->assertSee('value="01711000999"', false);
 });
 
@@ -320,13 +320,16 @@ it('renders the customer contact autofill data attributes and JSON payload', fun
 
     $customer = Customer::factory()->create(['mobile' => '01711000999', 'email' => 'auto@example.com']);
 
-    // The customer picker's script autofills mobile/email from the JSON contact directory.
+    // The customer picker fetches contacts via the live customer directory / search endpoint.
     $this->get(route('sales-orders.create'))
         ->assertOk()
         ->assertSee('customer_email')
-        ->assertSee('customer-contact-directory', false)
-        ->assertSee('"mobile":"01711000999"', false)
-        ->assertSee('"email":"auto@example.com"', false);
+        ->assertSee('initialMobileNo', false);
+
+    $this->get(route('sales-orders.search-customers', ['q' => $customer->name]))
+        ->assertOk()
+        ->assertJsonPath('customers.0.mobile', '01711000999')
+        ->assertJsonPath('customers.0.email', 'auto@example.com');
 
     // Edit form: the saved customer's contact details populate the fields.
     $unit = Unit::factory()->create(['quantity' => 50]);
@@ -345,8 +348,7 @@ it('renders the customer contact autofill data attributes and JSON payload', fun
     $this->get(route('sales-orders.edit', $order))
         ->assertOk()
         ->assertSee('value="01711000999"', false)
-        ->assertSee('value="auto@example.com"', false)
-        ->assertSee('"email":"auto@example.com"', false);
+        ->assertSee('value="auto@example.com"', false);
 });
 
 it('autofills the mobile number for a customer that has no telephone number', function () {
@@ -356,7 +358,7 @@ it('autofills the mobile number for a customer that has no telephone number', fu
 
     $this->get(route('sales-orders.create'))
         ->assertOk()
-        ->assertSee('"mobile":"01700111222"', false);
+        ->assertSee('initialMobileNo', false);
 
     $this->get(route('sales-orders.search-customers', ['q' => 'Mobile Only Shop']))
         ->assertOk()
