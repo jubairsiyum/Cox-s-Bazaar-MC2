@@ -566,24 +566,9 @@
     </div>
 
     <div class="footer-block">
-        <div class="policy-panel">
-            <div class="policy-grid">
-                <div class="policy-col">
-                    <div class="policy-heading">Receiving &amp; Inventory Terms</div>
-                    <ul class="policy-list">
-                        <li>All listed quantities and IMEI 1 records have been verified and added to {{ $receiving_branch }} inventory.</li>
-                        <li>Any discrepancy or transit damage must be reported to the supplier within 24 hours of receipt.</li>
-                    </ul>
-                </div>
-                <div class="policy-col">
-                    <div class="policy-heading">Billing &amp; Settlement</div>
-                    <ul class="policy-list">
-                        <li>Supplier settlements are tracked under Finance &amp; Supplier Dues against this reference number.</li>
-                        <li>Keep this Purchase Invoice for warranty claims, returns, and audit verification.</li>
-                    </ul>
-                </div>
-            </div>
-        </div>
+        <p style="margin: 6px 0 0; font-size: 11px; color: #475569; text-align: center;">
+            Quantities &amp; IMEI 1 verified on receipt. Report any discrepancy within 24 hours.
+        </p>
 
         <div class="signatures">
             <div class="sig-col"><strong>Supplier / Delivery Representative</strong><span class="bn">সরবরাহকারীর স্বাক্ষর</span></div>
