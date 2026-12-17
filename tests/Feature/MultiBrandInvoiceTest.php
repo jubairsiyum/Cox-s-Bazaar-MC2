@@ -648,3 +648,69 @@ it('shows branch products with IMEIs and specs on sales-orders/create for super 
         ->assertSee('356666777788881')
         ->assertSee('data-paid-seal="true"', false);
 });
+
+it('carries forward a retailer previous outstanding due onto subsequent sales invoices without double counting', function () {
+    $admin = User::factory()->create();
+    $admin->assignRole('Super Admin');
+
+    $warehouse = Location::where('name', Location::MAIN_WAREHOUSE_NAME)->firstOrFail();
+    $retailer = Customer::factory()->create(['name' => 'Teknaf Mobile Point', 'mobile' => '01819000111']);
+    $sameDay = now();
+
+    // First due invoice on the same day: 25,000 total, 0 paid => 25,000 due
+    $first = SalesInvoice::factory()->create([
+        'location_id' => $warehouse->id,
+        'customer_id' => $retailer->id,
+        'invoice_date' => $sameDay,
+        'status' => SalesInvoiceStatus::Posted,
+        'subtotal' => 25000,
+        'grand_total' => 25000,
+        'paid_amount' => 0,
+        'due_amount' => 25000,
+    ]);
+
+    // Second due invoice on the exact same day: 15,000 total, 5,000 paid => 10,000 current due
+    $second = SalesInvoice::factory()->create([
+        'location_id' => $warehouse->id,
+        'customer_id' => $retailer->id,
+        'invoice_date' => $sameDay,
+        'status' => SalesInvoiceStatus::Posted,
+        'subtotal' => 15000,
+        'grand_total' => 15000,
+        'paid_amount' => 5000,
+        'due_amount' => 10000,
+    ]);
+
+    // Database figures stay independent (zero double-counting).
+    expect((float) $second->fresh()->grand_total)->toBe(15000.0)
+        ->and((float) $second->fresh()->due_amount)->toBe(10000.0);
+
+    // First invoice has no previous due.
+    $this->actingAs($admin)
+        ->get(route('sales-invoices.print', $first))
+        ->assertOk()
+        ->assertDontSee('Previous Due');
+
+    // Second invoice carries forward 25,000 previous due + 10,000 current due = 35,000 total outstanding.
+    $this->actingAs($admin)
+        ->get(route('sales-invoices.show', $second))
+        ->assertOk()
+        ->assertSee('Previous Due')
+        ->assertSee('25,000.00')
+        ->assertSee('Total Outstanding')
+        ->assertSee('35,000.00');
+
+    $this->actingAs($admin)
+        ->get(route('sales-invoices.print', $second))
+        ->assertOk()
+        ->assertSee('Previous Due')
+        ->assertSee('25,000.00')
+        ->assertSee('Total Outstanding')
+        ->assertSee('35,000.00');
+
+    // Create screen preloads the retailer's combined 35,000 outstanding due for any 3rd invoice.
+    $this->actingAs($admin)
+        ->get(route('sales-invoices.create'))
+        ->assertOk()
+        ->assertViewHas('customerDues', fn (array $dues): bool => ($dues[$retailer->id] ?? 0.0) === 35000.0);
+});

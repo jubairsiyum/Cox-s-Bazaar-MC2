@@ -3,12 +3,16 @@
     $dateValue = old('invoice_date', $isEdit ? $invoice->invoice_date->format('Y-m-d\TH:i') : now()->format('Y-m-d\TH:i'));
     $taxRateValue = old('tax_rate', $isEdit ? $invoice->tax_rate : 0);
     $paidValue = old('paid_amount', $isEdit ? $invoice->paid_amount : 0);
+    $customerDuesMap = $customerDues ?? [];
+    $selectedCustomerId = (string) old('customer_id', $invoice->customer_id ?? '');
 @endphp
 
 <div x-data="invoiceForm({
         rows: @js($rows),
         taxRate: @js((float) $taxRateValue),
-        paidAmount: @js((float) $paidValue)
+        paidAmount: @js((float) $paidValue),
+        selectedCustomerId: @js($selectedCustomerId),
+        customerDues: @js($customerDuesMap)
     })" class="space-y-6">
 
     @if ($errors->any())
@@ -47,12 +51,20 @@
                     Customer<span class="text-danger">*</span>
                 </label>
                 <select id="customer_id" name="customer_id" required
+                        x-model="selectedCustomerId"
                         class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink shadow-2xs focus:border-brand-500 focus:outline-hidden focus:ring-3 focus:ring-brand-500/20 transition-all @error('customer_id') border-danger @enderror">
                     <option value="">Please Select</option>
                     @foreach($customers as $customer)
-                        <option value="{{ $customer->id }}" @selected((int) old('customer_id', $invoice->customer_id) === $customer->id)>{{ $customer->name }}</option>
+                        @php $custDue = (float) ($customerDuesMap[$customer->id] ?? 0); @endphp
+                        <option value="{{ $customer->id }}" @selected((int) old('customer_id', $invoice->customer_id) === $customer->id)>
+                            {{ $customer->name }}@if($custDue > 0) (Prev. Due: {{ \App\Helpers\Money::format($custDue) }})@endif
+                        </option>
                     @endforeach
                 </select>
+                <div x-show="previousDue > 0" x-cloak class="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-danger/25 bg-danger/10 px-3 py-1.5 text-xs font-semibold text-danger tabular-nums">
+                    <x-icon name="alert-triangle" class="size-3.5 shrink-0" />
+                    <span>Previous Outstanding Due: <strong x-text="formatMoney(previousDue)"></strong></span>
+                </div>
                 @error('customer_id')
                     <p class="mt-1.5 text-xs font-medium text-danger">{{ $message }}</p>
                 @enderror
@@ -265,6 +277,13 @@
                         <div class="text-[11px] font-semibold uppercase tracking-wider text-brand-500">Grand Total</div>
                         <div class="mt-1 text-xl font-extrabold text-brand-500 tabular-nums" x-text="formatMoney(grandTotal)"></div>
                     </div>
+                    <div x-show="previousDue > 0" x-cloak class="rounded-2xl bg-danger/10 border border-danger/25 p-3.5 sm:col-span-2">
+                        <div class="text-[11px] font-semibold uppercase tracking-wider text-danger">Previous Due Carried Forward</div>
+                        <div class="mt-1 flex items-baseline justify-between gap-2">
+                            <span class="text-base font-extrabold text-danger tabular-nums" x-text="formatMoney(previousDue)"></span>
+                            <span class="text-xs font-semibold text-ink tabular-nums">Total Outstanding: <strong class="text-danger" x-text="formatMoney(totalOutstandingDue)"></strong></span>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="flex items-center justify-end gap-2.5">
@@ -289,6 +308,8 @@ function invoiceForm(state) {
         rows: state.rows || [],
         taxRate: parseFloat(state.taxRate) || 0,
         paidAmount: parseFloat(state.paidAmount) || 0,
+        selectedCustomerId: state.selectedCustomerId ? String(state.selectedCustomerId) : '',
+        customerDues: state.customerDues || {},
         searchQuery: '',
         results: [],
 
@@ -342,6 +363,19 @@ function invoiceForm(state) {
 
         get grandTotal() {
             return this.subtotal + this.taxAmount;
+        },
+
+        get previousDue() {
+            if (!this.selectedCustomerId) return 0;
+            return parseFloat(this.customerDues[this.selectedCustomerId] || 0) || 0;
+        },
+
+        get currentDue() {
+            return Math.max(0, this.grandTotal - (parseFloat(this.paidAmount) || 0));
+        },
+
+        get totalOutstandingDue() {
+            return this.previousDue + this.currentDue;
         }
     };
 }

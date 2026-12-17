@@ -278,6 +278,10 @@ class InvoicePdfService
             && $invoice->payment_status === SalesPaymentStatus::Paid
             && round((float) $invoice->due_amount, 2) <= 0.0;
 
+        $previousDue = SalesInvoiceService::previousDueBeforeInvoice($invoice);
+        $currentDue = round((float) $invoice->due_amount, 2);
+        $totalDue = round($currentDue + $previousDue, 2);
+
         return $this->compose(
             snapshot: $this->snapshotOf($invoice),
             number: (string) $invoice->invoice_no,
@@ -295,7 +299,9 @@ class InvoicePdfService
                 'tax' => (float) $invoice->tax_amount,
                 'total' => (float) $invoice->grand_total,
                 'paid' => (float) $invoice->paid_amount,
-                'due' => (float) $invoice->due_amount,
+                'due' => $currentDue,
+                'previous_due' => $previousDue,
+                'total_due' => $totalDue,
             ],
             note: $cleanNote !== '' ? $cleanNote : null,
             expectedDate: $invoice->salesOrder?->expected_date,

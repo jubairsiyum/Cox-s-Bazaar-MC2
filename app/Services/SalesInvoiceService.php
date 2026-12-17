@@ -516,4 +516,62 @@ class SalesInvoiceService
             $order->update(['status' => $target]);
         }
     }
+
+    /**
+     * Sum of unpaid due_amount on all prior Posted invoices for the same
+     * customer/retailer (strictly before this invoice chronologically, using id
+     * as tie-breaker when multiple invoices are created on the same day).
+     *
+     * Keeps each invoice's own database grand_total/due_amount independent so
+     * ledgers, reports, and collection allocations never double-count.
+     */
+    public static function previousDueBeforeInvoice(SalesInvoice $invoice): float
+    {
+        if ($invoice->customer_id === null || $invoice->status === SalesInvoiceStatus::Voided) {
+            return 0.0;
+        }
+
+        $query = SalesInvoice::query()
+            ->where('customer_id', $invoice->customer_id)
+            ->where('status', SalesInvoiceStatus::Posted)
+            ->where('due_amount', '>', 0);
+
+        if ($invoice->exists) {
+            $query->where('id', '!=', $invoice->id);
+
+            if ($invoice->invoice_date !== null) {
+                $invoiceDate = $invoice->invoice_date->format('Y-m-d H:i:s');
+                $query->where(function ($q) use ($invoiceDate, $invoice): void {
+                    $q->where('invoice_date', '<', $invoiceDate)
+                        ->orWhere(function ($sameDay) use ($invoiceDate, $invoice): void {
+                            $sameDay->where('invoice_date', '=', $invoiceDate)
+                                ->where('id', '<', $invoice->id);
+                        });
+                });
+            } else {
+                $query->where('id', '<', $invoice->id);
+            }
+        }
+
+        return round((float) $query->sum('due_amount'), 2);
+    }
+
+    /**
+     * Current outstanding due across all Posted invoices, keyed by customer_id.
+     *
+     * @return array<int, float>
+     */
+    public static function currentOutstandingDueByCustomer(?int $excludeInvoiceId = null): array
+    {
+        return SalesInvoice::query()
+            ->whereNotNull('customer_id')
+            ->where('status', SalesInvoiceStatus::Posted)
+            ->where('due_amount', '>', 0)
+            ->when($excludeInvoiceId !== null, fn ($q) => $q->where('id', '!=', $excludeInvoiceId))
+            ->groupBy('customer_id')
+            ->selectRaw('customer_id, COALESCE(SUM(due_amount), 0) AS total_due')
+            ->pluck('total_due', 'customer_id')
+            ->map(fn ($amount): float => round((float) $amount, 2))
+            ->all();
+    }
 }

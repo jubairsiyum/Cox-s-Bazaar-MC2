@@ -227,9 +227,19 @@
                         <dd class="font-semibold text-success tabular-nums">{{ \App\Helpers\Money::format($invoice->paid_amount) }}</dd>
                     </div>
                     <div class="flex items-center justify-between">
-                        <dt class="font-bold text-ink">Due</dt>
+                        <dt class="font-bold text-ink">{{ ($previousDue ?? 0) > 0 ? 'Current Invoice Due' : 'Due' }}</dt>
                         <dd class="text-lg font-extrabold text-danger tabular-nums">{{ \App\Helpers\Money::format($invoice->payment_due) }}</dd>
                     </div>
+                    @if(($previousDue ?? 0) > 0)
+                        <div class="flex items-center justify-between pt-2 border-t border-dashed border-line">
+                            <dt class="font-semibold text-muted">Previous Due</dt>
+                            <dd class="font-bold text-danger tabular-nums">{{ \App\Helpers\Money::format($previousDue) }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between rounded-xl bg-danger/10 border border-danger/20 px-3 py-2">
+                            <dt class="font-bold text-danger">Total Outstanding</dt>
+                            <dd class="text-lg font-extrabold text-danger tabular-nums">{{ \App\Helpers\Money::format((float) $invoice->payment_due + (float) $previousDue) }}</dd>
+                        </div>
+                    @endif
                 </dl>
             </div>
 
