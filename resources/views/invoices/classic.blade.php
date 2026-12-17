@@ -6,6 +6,8 @@
     $settings = $shop['settings'] ?? [];
     $logoUri = ! empty($shop['logo_uri']) ? $shop['logo_uri'] : ($brand_logos['cmc'] ?? null);
     $due = (float) ($totals['due'] ?? 0);
+    $previousDue = (float) ($totals['previous_due'] ?? 0);
+    $totalDue = (float) ($totals['total_due'] ?? ($due + $previousDue));
     $paid = (float) ($totals['paid'] ?? 0);
     $isPaid = (bool) ($is_paid ?? false);
     $status = match (true) {
@@ -575,7 +577,13 @@
             @endif
             <tr class="grand"><td>Net Payable</td><td>৳ {{ $fmt($totals['total']) }}</td></tr>
             <tr><td>Paid Amount</td><td>৳ {{ $fmt($totals['paid']) }}</td></tr>
-            <tr class="due"><td>{{ $due > 0 ? 'Balance Due' : 'Balance' }}</td><td>৳ {{ $fmt($totals['due']) }}</td></tr>
+            @if ($previousDue > 0)
+                <tr><td>Current Invoice Due</td><td>৳ {{ $fmt($due) }}</td></tr>
+                <tr><td>Previous Due</td><td style="color:#b91c1c;">৳ {{ $fmt($previousDue) }}</td></tr>
+                <tr class="due" style="border-top: 1.5px solid var(--accent);"><td>Total Outstanding</td><td style="color:#b91c1c;">৳ {{ $fmt($totalDue) }}</td></tr>
+            @else
+                <tr class="due"><td>{{ $due > 0 ? 'Balance Due' : 'Balance' }}</td><td>৳ {{ $fmt($due) }}</td></tr>
+            @endif
         </table>
     </div>
 

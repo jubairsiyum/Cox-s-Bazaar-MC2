@@ -159,6 +159,7 @@ class SalesInvoiceController extends Controller
 
         return view('sales-invoices.create', [
             'customers' => Customer::query()->active()->orderBy('name')->get(),
+            'customerDues' => SalesInvoiceService::currentOutstandingDueByCustomer(),
             'locations' => SalesScope::scopeQuery(Location::query(), $request->user(), 'id')->active()->orderBy('name')->get(['id', 'name']),
             'salesOrder' => $order,
             'rows' => $this->itemRows($order, $this->oldItems()),
@@ -253,6 +254,7 @@ class SalesInvoiceController extends Controller
 
         return view('sales-invoices.show', [
             'invoice' => $salesInvoice,
+            'previousDue' => SalesInvoiceService::previousDueBeforeInvoice($salesInvoice),
             'financeTransactions' => $financeTransactions,
         ]);
     }
@@ -300,6 +302,7 @@ class SalesInvoiceController extends Controller
         return view('sales-invoices.edit', [
             'invoice' => $salesInvoice,
             'customers' => Customer::query()->active()->orderBy('name')->get(),
+            'customerDues' => SalesInvoiceService::currentOutstandingDueByCustomer($salesInvoice->id),
             'locations' => SalesScope::scopeQuery(Location::query(), $request->user(), 'id')->active()->orderBy('name')->get(['id', 'name']),
             'salesOrder' => $order,
             'rows' => $this->itemRows($order, $this->oldItems($salesInvoice)),
