@@ -374,9 +374,6 @@
                 @if (! empty($expected_date))
                     <tr><td>Expected:</td><td>{{ $expected_date->format('d/m/Y') }}</td></tr>
                 @endif
-                @if (! empty($order_reference))
-                    <tr><td>Reference</td><td>{{ str_replace('Generated from Sales Order ', '', $order_reference) }}</td></tr>
-                @endif
             </table>
         </div>
     </div>
@@ -431,10 +428,6 @@
                 <div class="micro">Amount in Words</div>
                 <div class="words-val">{{ $in_words }}</div>
             </div>
-
-            @if (! empty($shop['bank_info']))
-                <div class="extra-note"><span class="micro" style="display:block;margin-bottom:2px">Bank Details</span>{{ str_replace(' | ', "\n", $shop['bank_info']) }}</div>
-            @endif
 
             @if (! empty($note))
                 <div class="extra-note bn"><span class="micro" style="display:block;margin-bottom:2px">Invoice Notes</span>{{ $note }}</div>
