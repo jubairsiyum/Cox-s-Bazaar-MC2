@@ -354,3 +354,48 @@ it('paginates unified transactions and transfers across pages via SQL UNION ALL 
         ->assertSee('EXP-UNION-07')
         ->assertDontSee('TRF-UNION-07');
 });
+
+it('only displays approve and reject actions for pending transactions', function () {
+    actingAsSuperAdmin();
+
+    $cash = Account::factory()->cash()->withBalance(50000)->create();
+
+    $pendingTx = AccountTransaction::factory()->pending()->create([
+        'account_id' => $cash->id,
+        'type' => AccountTransactionType::Income,
+        'category' => 'Sales Order',
+        'amount' => 10000,
+    ]);
+
+    $completedTx = AccountTransaction::factory()->completed()->create([
+        'account_id' => $cash->id,
+        'type' => AccountTransactionType::Income,
+        'category' => 'Sales Order',
+        'amount' => 10000,
+    ]);
+
+    $cancelledTx = AccountTransaction::factory()->create([
+        'account_id' => $cash->id,
+        'type' => AccountTransactionType::Income,
+        'category' => 'Sales Order',
+        'amount' => 10000,
+        'status' => AccountEntryStatus::Cancelled,
+    ]);
+
+    $this->get(route('transactions.index'))
+        ->assertOk()
+        ->assertSee(route('transactions.approve', $pendingTx))
+        ->assertSee(route('transactions.reject', $pendingTx))
+        ->assertDontSee(route('transactions.approve', $completedTx))
+        ->assertDontSee(route('transactions.reject', $completedTx))
+        ->assertDontSee(route('transactions.approve', $cancelledTx))
+        ->assertDontSee(route('transactions.reject', $cancelledTx));
+
+    $this->patch(route('transactions.approve', $pendingTx))
+        ->assertSessionHas('success');
+
+    $this->get(route('transactions.index'))
+        ->assertOk()
+        ->assertDontSee(route('transactions.approve', $pendingTx))
+        ->assertDontSee(route('transactions.reject', $pendingTx));
+});

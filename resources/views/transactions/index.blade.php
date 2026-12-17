@@ -334,25 +334,27 @@
                                                 label="Delete" />
                                         @endcan
                                     @else
-                                        @can('approve', $transaction)
-                                            <form method="POST" action="{{ route('transactions.approve', $transaction) }}">
-                                                @csrf
-                                                @method('PATCH')
-                                                <button type="submit"
-                                                        class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-success/30 bg-success/10 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success hover:text-on-brand transition-colors cursor-pointer">
-                                                    <x-svg.check class="size-3.5" />
-                                                    <span>Approve</span>
-                                                </button>
-                                            </form>
-                                            <form method="POST" action="{{ route('transactions.reject', $transaction) }}">
-                                                @csrf
-                                                @method('PATCH')
-                                                <button type="submit"
-                                                        class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-danger hover:text-danger transition-colors cursor-pointer">
-                                                    <span>Reject</span>
-                                                </button>
-                                            </form>
-                                        @endcan
+                                        @if($transaction->status === \App\Enums\AccountEntryStatus::Pending)
+                                            @can('approve', $transaction)
+                                                <form method="POST" action="{{ route('transactions.approve', $transaction) }}">
+                                                    @csrf
+                                                    @method('PATCH')
+                                                    <button type="submit"
+                                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-success/30 bg-success/10 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success hover:text-on-brand transition-colors cursor-pointer">
+                                                        <x-svg.check class="size-3.5" />
+                                                        <span>Approve</span>
+                                                    </button>
+                                                </form>
+                                                <form method="POST" action="{{ route('transactions.reject', $transaction) }}">
+                                                    @csrf
+                                                    @method('PATCH')
+                                                    <button type="submit"
+                                                            class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-danger hover:text-danger transition-colors cursor-pointer">
+                                                        <span>Reject</span>
+                                                    </button>
+                                                </form>
+                                            @endcan
+                                        @endif
                                         @can('update', $transaction)
                                             <a href="{{ route('transactions.edit', $transaction) }}"
                                                class="btn-scale inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:border-brand-500 hover:text-brand-500 hover:bg-soft transition-colors">
